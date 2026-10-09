@@ -159,15 +159,30 @@ não há registro do que aquelas 3 chamadas pediram nem se o resultado foi o
 esperado. Três chamadas provam que o cano não está entupido, não que a água
 sai limpa.
 
-### Cinco ferramentas pedidas não existem
+### Três ferramentas pedidas não existem
 
 Deliberadamente fora do catálogo, para a IA não fingir que executou:
-iluminação (exige GPU NVIDIA), música de fundo, kit da marca, zoom por trecho
-(o zoom é global) e marcação manual de palavra para destaque (o destaque é
-automático por lista de palavras-chave).
+iluminação (exige GPU NVIDIA), música de fundo e kit da marca.
 
-Ordem combinada para implementar: zoom por trecho → destaque manual → kit da
-marca → música → iluminação (só com aviso de GPU).
+Ordem combinada para implementar: kit da marca → música → iluminação (só com
+aviso de GPU).
+
+**Feitas em 09/10/2026, as duas primeiras da fila:**
+
+* **zoom por trecho** — `zoom_em_trecho` grava `auto.zoom_trechos`, e
+  `motor.expressao_zoom` vira uma expressão de `zoompan` por faixa de tempo,
+  usada pelos dois pipelines (simples e composição). Os tempos entram em tempo
+  da FONTE e passam por `tempo.fonte_para_saida`, senão a ênfase cairia no
+  lugar errado em qualquer projeto com corte.
+* **destaque manual de palavra** — `destacar_palavra` grava `destaque: true`
+  na palavra do `transcript.json`, e `caption_styles.reforco_destaque` honra
+  essa marca ao lado da lista automática, com peso maior (12 contra 4). O
+  gêmeo em JS (`legenda.js`) tem um teste que lê os pesos do próprio Python,
+  para preview e render não divergirem.
+
+Falta nos dois: o **preview do navegador não mostra zoom** — nem o global, que
+já era assim antes, nem o por trecho. A ênfase na legenda, essa sim, aparece
+no preview.
 
 ---
 

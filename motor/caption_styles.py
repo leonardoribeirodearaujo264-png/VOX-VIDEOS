@@ -64,6 +64,31 @@ def eh_chave(w: str) -> bool:
     return re.sub(r"[^\w]", "", sem_acento(w)).lower() in CHAVE
 
 
+def reforco_destaque(palavra: dict, p: dict) -> int:
+    """Quanto esta palavra cresce a mais, em pontos de escala do \\fscx.
+
+    DUAS ORIGENS, PESOS DIFERENTES:
+
+      manual (12)   `destaque: true` gravado na palavra do transcript.json,
+                    que e o que o chat escreve quando alguem pede "destaca a
+                    palavra importante". Vale SOZINHO, mesmo com o
+                    `destaque_chave` desligado: se dependesse dele, a
+                    ferramenta gravaria a marca e a tela nao mudaria nada --
+                    o botao falso que este projeto nao aceita. E pesa mais
+                    porque foi alguem escolhendo uma palavra, uma vez; tem
+                    de dar para ver qual foi.
+
+      automatica (4)  a palavra caiu na lista CHAVE. Acontece em varias
+                      palavras do video, entao um reforco discreto: o
+                      mesmo que ja existia antes desta funcao.
+    """
+    if palavra.get("destaque"):
+        return 12
+    if p.get("destaque_chave") and eh_chave(palavra.get("text") or ""):
+        return 4
+    return 0
+
+
 def ts(t: float) -> str:
     t = max(0.0, t)
     h, r = divmod(t, 3600)
@@ -228,7 +253,7 @@ def gerar(p: dict, words: list[dict], inicio: float) -> str:
                 if p["maiusculas"]:
                     t = t.upper()
                 t = t.replace("{", "(").replace("}", ")")
-                chave = p.get("destaque_chave") and eh_chave(x["text"])
+                reforco = reforco_destaque(x, p)
                 # Rotacao "aleatoria" por palavra: derivada do indice, nunca
                 # de random(). Cada palavra ativa reemite o bloco inteiro, e um
                 # angulo sorteado de novo a cada dialogo faria o texto tremer.
@@ -237,7 +262,7 @@ def gerar(p: dict, words: list[dict], inicio: float) -> str:
                     g_ = float(p["giro_graus"])
                     giro = "\\frz%.1f" % (((k * 2654435761) % 2001 / 1000.0 - 1) * g_)
                 if k == j:
-                    esc = p["intensidade"] + (4 if chave else 0)
+                    esc = p["intensidade"] + reforco
                     tags = "\\c%s%s" % (dest, giro)
                     if p.get("destaque_fonte"):
                         tags += "\\fn%s" % p["destaque_fonte"]
@@ -297,7 +322,7 @@ def gerar(p: dict, words: list[dict], inicio: float) -> str:
                     if p.get("caixa") or p["animacao"] == "glow":
                         fecha += "\\3c%s\\bord%d" % (borda_normal, p["contorno_px"])
                     partes.append("{%s}%s{%s}" % (tags, t, fecha))
-                elif chave:
+                elif reforco:
                     partes.append("{\\c%s%s}%s{\\c%s}" % (dest, giro, t, prim))
                 elif p["animacao"] == "alternada" and k % 2 == 1:
                     # linhas/palavras alternando entre a cor base e a de

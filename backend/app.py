@@ -1529,6 +1529,22 @@ def _ctx_chat(pid: str):
         dados["words"][i]["text"] = texto
         tr.write_text(json.dumps(dados, ensure_ascii=False), encoding="utf-8")
 
+    def marcar_palavra(i, ligado):
+        """Destaque manual de UMA palavra, na propria transcricao.
+
+        Fica na palavra, e nao no project.json, porque quem desenha a legenda
+        e o `caption_styles` -- e ele le as palavras daqui. Guardar em outro
+        lugar exigiria casar dois arquivos pelo indice, que muda quando a
+        transcricao e refeita.
+        """
+        tr = d / "captions" / "transcript.json"
+        dados = json.loads(tr.read_text(encoding="utf-8"))
+        if ligado:
+            dados["words"][i]["destaque"] = True
+        else:
+            dados["words"][i].pop("destaque", None)
+        tr.write_text(json.dumps(dados, ensure_ascii=False), encoding="utf-8")
+
     def tarefa(nome, args):
         """Tarefas longas nao travam o chat: comecam e a barra mostra."""
         if nome == "exportar":
@@ -1545,7 +1561,11 @@ def _ctx_chat(pid: str):
         raise ferramentas.ErroFerramenta("tarefa desconhecida: %s" % nome)
 
     return d, {"projeto": projeto, "palavras": palavras, "aplicar": aplicar,
-               "gravar_palavra": gravar_palavra, "tarefa": tarefa}
+               "gravar_palavra": gravar_palavra,
+               "marcar_palavra": marcar_palavra, "tarefa": tarefa,
+               # a pasta do projeto: as ferramentas precisam dela para medir
+               # o audio da fonte e para guardar a pilha de desfazer
+               "pasta": d}
 
 
 @app.post("/api/projetos/{pid}/chat")

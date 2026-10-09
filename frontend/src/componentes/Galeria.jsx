@@ -81,7 +81,7 @@ export default function Galeria({ projeto, estilos, atual, aoEscolher, palavras,
                 <div style={{ ...estilosDoPreset(p, escala), fontSize: `${p.tamanho * escala}px` }}>
                   {palavrasCard.map((w, i) => (
                     <span key={i} style={estiloPalavra(p, escala, {
-                      ativa: i === idx, chave: ehChave(w.text), indice: i,
+                      ativa: i === idx, chave: ehChave(w.text), manual: !!w.destaque, indice: i,
                       progresso: i < idx ? 1 : i > idx ? 0 : 0.5,
                     })}>{w.text}{i < palavrasCard.length - 1 ? " " : ""}</span>
                   ))}

@@ -135,11 +135,23 @@ function hexParaRgba(c, a) {
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a.toFixed(3)})`;
 }
 
+/** Quanto a palavra cresce a mais, em pontos de escala.
+ *
+ *  GEMEO EXATO de reforco_destaque() em motor/caption_styles.py: `manual` e o
+ *  `destaque: true` gravado na palavra pelo chat e pesa 12; a palavra-chave
+ *  automatica pesa 4. Os dois numeros tem de bater com o Python, senao o
+ *  preview mostra uma enfase e o arquivo exportado mostra outra. */
+export function reforcoDestaque(p, { chave, manual }) {
+  if (manual) return 12;
+  return chave && p.destaque_chave ? 4 : 0;
+}
+
 /** Estilo da palavra: ativa, chave ou normal. `progresso` (0..1) so e usado
  *  pelo karaoke. */
-export function estiloPalavra(p, escala, { ativa, chave, progresso, indice }) {
+export function estiloPalavra(p, escala, { ativa, chave, manual, progresso, indice }) {
   const e = (n) => n * escala;
   const s = {};
+  const reforco = reforcoDestaque(p, { chave, manual });
   if (p.animacao === "karaoke") {
     // \kf do ASS: preenche da cor secundaria para a primaria conforme a fala.
     const pct = Math.round(Math.max(0, Math.min(1, progresso ?? 0)) * 100);
@@ -159,7 +171,7 @@ export function estiloPalavra(p, escala, { ativa, chave, progresso, indice }) {
     s.display = "inline-block";
   }
   if (!ativa) {
-    if (chave && p.destaque_chave) s.color = hex(p.cor_destaque);
+    if (reforco) s.color = hex(p.cor_destaque);
     else if (p.animacao === "alternada" && indice % 2 === 1) {
       s.color = hex(p.cor_destaque);
     }
@@ -176,7 +188,7 @@ export function estiloPalavra(p, escala, { ativa, chave, progresso, indice }) {
     // o ASS finge caixa por palavra com um contorno grosso na cor da caixa
     Object.assign(s, contorno(Math.max(e(10), e(p.contorno_px) * 2), p.caixa_cor));
   }
-  const alvo = (p.intensidade + (chave && p.destaque_chave ? 4 : 0)) / 100;
+  const alvo = (p.intensidade + reforco) / 100;
   const ms = p.pop_ms || 100;
   switch (p.animacao) {
     case "escala": case "suave": case "pop":

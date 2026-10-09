@@ -23,6 +23,7 @@ from pathlib import Path
 
 import composicao as C
 import layout as L
+import motor as MT
 import tempo as T
 
 TONEMAP = ("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
@@ -150,13 +151,16 @@ def montar(q: dict, ass: Path | None, marca: Path | None,
     # avanca -- um erro que cresce ao longo do video, dificil de notar no
     # primeiro quadro e obvio no ultimo.
     zoom = ""
-    if auto.get("zoom_dinamico"):
+    # A expressao vem de motor.py: e a MESMA que o caminho simples usa. Zoom
+    # global e zoom por trecho sairiam diferentes nos dois pipelines se cada
+    # um montasse a sua, e a diferenca so apareceria em projeto com fundo
+    # trocado -- justo o caso mais dificil de notar.
+    z_expr = MT.expressao_zoom(q, blocos)
+    if z_expr:
         # zoompan e nao crop: crop so aceita x/y variaveis no tempo, nao w/h
-        fim = max(1.0, float(v.get("duracao") or 1))
-        k = float(auto.get("zoom_intensidade") or 1.06)
-        zoom = ("zoompan=z='min(1+(%0.4f-1)*it/%0.2f,%0.4f)':d=1:"
+        zoom = ("zoompan=z='%s':d=1:"
                 "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%s"
-                % (k, fim, k, larg, alt, fps))
+                % (z_expr, larg, alt, fps))
         base.append(zoom)
     partes.append("[0:v]" + ",".join(base) + "[pessoa0]")
 
