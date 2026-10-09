@@ -10,4 +10,8 @@ export default defineConfig({
     proxy: { '/api': { target: 'http://127.0.0.1:8000', changeOrigin: true } },
   },
   build: { outDir: 'dist' },
+  // Os testes de `e2e/` sao do Playwright (`npm run test:e2e`), nao do
+  // vitest: sem esta exclusao o `npm run test` tentava rodar os dois e
+  // quebrava em `page is not defined`.
+  test: { exclude: ['e2e/**', 'node_modules/**', 'dist/**'] },
 })
