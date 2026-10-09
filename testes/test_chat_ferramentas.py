@@ -593,7 +593,7 @@ def test_exportar_entre_a_rodada_e_o_desfazer_nao_atrapalha(ctx):
     ferramentas.executar("zoom_em_trecho", {"t0": 2.0, "t1": 3.0}, d)
     ferramentas.executar("zoom_em_trecho", {"t0": 5.0, "t1": 6.0}, d)
     ctx.p["ultimo_render"] = {"em": "2026-10-09T20:01:00", "arquivo": "final.mp4"}
-    ctx.p["render"]["qualidade"] = "media"
+    ctx.p["render"] = {"qualidade": "media", "fps": None, "hardware": "auto"}
     d["rodada"] = "r2"
     resumo, _ = ferramentas.executar("desfazer", {}, d)
     assert not ctx.p["auto"].get("zoom_trechos"), resumo
