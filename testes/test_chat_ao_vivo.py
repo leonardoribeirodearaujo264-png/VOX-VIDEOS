@@ -241,13 +241,17 @@ def test_acao_leva_o_patch_e_as_areas(falso, ctx):
     """O patch e o que deixa o preview tocando: a interface o funde no projeto
     que ja tem, entao `proxy` -- de onde sai o src do <video> -- nao e tocado.
     Mandar o projeto inteiro trocava o objeto e reiniciava o player."""
-    falso(_quadros(*_pede("cortar_silencios", {})),
+    # definir_formato, e nao cortar_silencios: desde o Agente A o
+    # cortar_silencios MEDE o audio de verdade (um flag nao mudava um quadro
+    # do render), e este projeto de mentira nao tem arquivo. O que se testa
+    # aqui e o formato do evento, nao a ferramenta.
+    falso(_quadros(*_pede("definir_formato", {"formato": "1:1"})),
           _quadros(*_texto("feito")))
     acoes = [e for e in _rodar(ctx) if e["tipo"] == "acao"]
     assert len(acoes) == 1
-    assert acoes[0]["patch"] == {"auto": {"remover_silencios": True}}
-    assert acoes[0]["areas"] == ["audio"]
-    assert acoes[0]["rotulo"] == "cortando silêncios"
+    assert acoes[0]["patch"] == {"formato": "1:1"}
+    assert acoes[0]["areas"] == ["formato"]
+    assert acoes[0]["rotulo"] == "mudando o formato"
     # o projeto inteiro continua indo como rede de seguranca
     assert acoes[0]["projeto"]["id"] == "p1"
 
