@@ -190,8 +190,47 @@ def derivados(d: Path) -> Path:
     Sao arquivos que se refazem a partir do video original. Mante-los na
     pasta de projetos faria o cliente carregar centenas de MB de derivado
     no backup e na sincronizacao da nuvem sem nenhum ganho.
+
+    REGRESSAO CORRIGIDA (09/10/2026): quando os derivados mudaram de lugar,
+    a migracao levou as pastas dos projetos e DEIXOU proxy e miniaturas
+    para tras. O app passou a procurar no cache, nao achava, e o preview
+    ficava sem video -- com isso a legenda travava na primeira frase e a
+    galeria de estilos ficava vazia. Tres projetos reais nesse estado.
+
+    `mudar_derivados_de_lugar` resolve de vez, trazendo o que ficou. Aqui
+    fica so a chamada, barata e idempotente: depois da primeira vez ela
+    apenas confere que a marca existe.
     """
-    return locais.cache_do_projeto(d.name)
+    alvo = locais.cache_do_projeto(d.name)
+    _trazer_derivados(d, alvo)
+    return alvo
+
+
+def _trazer_derivados(projeto: Path, cache: Path) -> None:
+    """Move proxy/thumbnails que ficaram na pasta do projeto, uma vez."""
+    marca = cache / ".movido"
+    if marca.exists():
+        return
+    try:
+        for sub in ("proxy", "thumbnails", "previas"):
+            velho = projeto / sub
+            if not velho.is_dir():
+                continue
+            novo = cache / sub
+            novo.mkdir(parents=True, exist_ok=True)
+            for f in velho.iterdir():
+                destino = novo / f.name
+                if destino.exists():
+                    continue
+                shutil.move(str(f), str(destino))
+            try:
+                velho.rmdir()        # so sai se ficou vazia
+            except OSError:
+                pass
+        marca.write_text("ok", encoding="utf-8")
+    except Exception:
+        logging.getLogger("vox").exception(
+            "nao consegui trazer os derivados de %s", projeto)
 
 
 def ler(pid: str) -> dict:
@@ -504,8 +543,36 @@ async def atualizar(pid: str, patch: dict):
 
 @app.delete("/api/projetos/{pid}")
 def remover(pid: str):
-    shutil.rmtree(proj_dir(pid), ignore_errors=True)
-    return {"ok": True}
+    """Apaga o projeto E os derivados dele.
+
+    REGRESSAO CORRIGIDA (09/10/2026): isto fazia so
+    `shutil.rmtree(proj_dir(pid), ignore_errors=True)`. Funcionava enquanto
+    proxy e miniaturas moravam dentro da pasta do projeto; depois que
+    passaram para o cache, apagar um projeto deixava o cache para tras.
+    Medido na maquina da cliente: 14 pastas orfas, 36 MB.
+
+    O `ignore_errors=True` piorava: a rota respondia `{"ok": true}` mesmo
+    sem ter apagado nada. Agora confere o disco e diz a verdade -- arquivo
+    preso por outro programa e o caso comum, e o cliente precisa saber.
+    """
+    d = proj_dir(pid)
+    cache = locais.cache_do_projeto(pid)
+    faltou = []
+    for alvo in (d, cache):
+        shutil.rmtree(alvo, ignore_errors=True)
+        if alvo.exists():
+            faltou.append(str(alvo))
+
+    if faltou:
+        logging.getLogger("vox").error("nao apaguei tudo de %s: %s",
+                                       pid, faltou)
+        raise HTTPException(
+            409,
+            "Não consegui apagar tudo do projeto. Normalmente é porque "
+            "algum arquivo está aberto em outro programa.\n\nFicou para "
+            "trás:\n" + "\n".join(faltou))
+    logging.getLogger("vox").info("projeto %s apagado (projeto + cache)", pid)
+    return {"ok": True, "apagados": [str(d), str(cache)]}
 
 
 @app.post("/api/projetos/{pid}/proxy")

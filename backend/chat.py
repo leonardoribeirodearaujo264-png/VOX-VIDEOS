@@ -73,17 +73,93 @@ def _arquivo(pasta: Path) -> Path:
     return pasta / "chat.json"
 
 
+def sanear(msgs: list[dict]) -> list[dict]:
+    """Tira do historico o que a API recusa, antes de ela recusar.
+
+    POR QUE EXISTE: o modelo as vezes devolve um bloco de texto VAZIO. Nos
+    gravavamos esse bloco no chat.json e o reenviavamos no pedido seguinte
+    -- e a API responde
+
+        400: messages: text content blocks must be non-empty
+
+    Resultado medido em 09/10/2026: o chat funcionava UMA vez por projeto e
+    depois ficava morto para sempre, porque o historico envenenado estava
+    em disco. Dois projetos reais nesse estado, com o mesmo padrao no log:
+    200, 200, 400.
+
+    Sanear na LEITURA tambem conserta os projetos que ja estao quebrados,
+    sem ninguem precisar apagar nada.
+
+    Tira tambem `tool_result` orfao: um resultado cujo `tool_use` sumiu na
+    poda do historico faz a API recusar do mesmo jeito.
+    """
+    limpas: list[dict] = []
+    ids_abertos: set[str] = set()
+
+    for m in msgs:
+        papel = m.get("role")
+        conteudo = m.get("content")
+
+        if isinstance(conteudo, str):
+            if conteudo.strip():
+                limpas.append({"role": papel, "content": conteudo})
+            continue
+
+        if not isinstance(conteudo, list):
+            continue
+
+        blocos = []
+        for b in conteudo:
+            if not isinstance(b, dict):
+                continue
+            t = b.get("type")
+            if t == "text":
+                if (b.get("text") or "").strip():
+                    blocos.append(b)
+                continue
+            if t == "tool_result":
+                if b.get("tool_use_id") not in ids_abertos:
+                    continue          # orfao: o pedido nao esta mais aqui
+                ids_abertos.discard(b["tool_use_id"])
+                # conteudo vazio tambem e recusado
+                if not str(b.get("content") or "").strip():
+                    b = {**b, "content": "(sem retorno)"}
+                blocos.append(b)
+                continue
+            if t == "tool_use":
+                ids_abertos.add(b.get("id"))
+            blocos.append(b)
+
+        if blocos:
+            limpas.append({"role": papel, "content": blocos})
+
+    # Um `tool_use` sem resposta no fim do historico tambem derruba o
+    # proximo pedido. Corta a cauda ate sobrar conversa valida.
+    while limpas:
+        ultimo = limpas[-1]
+        c = ultimo.get("content")
+        if isinstance(c, list) and any(
+                b.get("type") == "tool_use" and b.get("id") in ids_abertos
+                for b in c):
+            limpas.pop()
+            continue
+        break
+    return limpas
+
+
 def historico(pasta: Path) -> list[dict]:
     f = _arquivo(pasta)
     if not f.exists():
         return []
     try:
-        return json.loads(f.read_text(encoding="utf-8")).get("mensagens") or []
+        bruto = json.loads(f.read_text(encoding="utf-8")).get("mensagens") or []
     except (ValueError, OSError):
         return []
+    return sanear(bruto)
 
 
 def gravar_historico(pasta: Path, mensagens: list[dict]) -> None:
+    msgs = sanear(msgs)
     try:
         pasta.mkdir(parents=True, exist_ok=True)
         _arquivo(pasta).write_text(json.dumps(
@@ -177,7 +253,9 @@ def conversar(*, pasta: Path, projeto_fn, palavras_fn, tempo: float,
             "system": SISTEMA + "\n\nESTADO AGORA:\n"
                       + _contexto(projeto, palavras_fn(), tempo),
             "tools": ferramentas.para_api(),
-            "messages": msgs[-MAX_MENSAGENS:],
+            # sanear de novo aqui: o bloco vazio pode nascer NESTA
+            # volta, antes de o historico ser gravado.
+            "messages": sanear(msgs)[-MAX_MENSAGENS:],
             "stream": True,
         }
 
