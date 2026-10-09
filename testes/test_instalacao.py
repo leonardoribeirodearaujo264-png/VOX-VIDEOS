@@ -214,3 +214,40 @@ def test_sem_rede_nao_e_erro(monkeypatch):
 
     monkeypatch.setattr(at, "_pedir", estoura)
     assert at.ultima() is None
+
+
+# -------------------------------------------- instalador nao pode travar ---
+def test_toda_caixa_do_instalador_respeita_modo_silencioso():
+    """`/SUPPRESSMSGBOXES` silencia as caixas DO INNO, nao as do [Code].
+
+    Um MsgBox sem guarda trava a instalacao silenciosa para sempre: no CI a
+    esteira fica pendurada esperando um clique que ninguem vai dar, e numa
+    instalacao automatizada o administrador ve o processo parado sem
+    explicacao. Aqui, quatro ciclos de teste empilharam quatro caixas na
+    tela da usuaria.
+    """
+    iss = (RAIZ / "instalador" / "vox.iss").read_text(encoding="utf-8")
+    linhas = iss.splitlines()
+    for i, linha in enumerate(linhas):
+        sem_comentario = linha.split("{")[0]
+        if "MsgBox(" not in sem_comentario:
+            continue
+        # a guarda pode estar na propria linha ou nas 6 anteriores
+        vizinhanca = "\n".join(linhas[max(0, i - 6):i + 1])
+        assert "WizardSilent" in vizinhanca, (
+            "MsgBox na linha %d do vox.iss sem guarda de WizardSilent()" % (i + 1))
+
+
+def test_instalador_nao_baixa_em_modo_silencioso():
+    """Puxar 130 MB sem ninguem olhando e abusar da maquina alheia."""
+    iss = (RAIZ / "instalador" / "vox.iss").read_text(encoding="utf-8")
+    assert "if (not WizardSilent()) and TemInternet() then" in iss, (
+        "o download do WebView2 precisa ser pulado em modo silencioso")
+
+
+def test_instalador_le_as_duas_visoes_do_registro():
+    """O EdgeUpdate e 32 bits e registra em WOW6432Node; o instalador roda
+    em 64 e nao o encontrava. Media: HKLM=0, HKLM32=1 na mesma maquina."""
+    iss = (RAIZ / "instalador" / "vox.iss").read_text(encoding="utf-8")
+    for vista in ("HKLM32", "HKLM64", "HKCU32", "HKCU64"):
+        assert vista in iss, "falta conferir %s" % vista

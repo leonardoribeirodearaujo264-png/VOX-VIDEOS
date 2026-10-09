@@ -177,7 +177,11 @@ begin
   if TemWebView2() then
     Exit;
 
-  if TemInternet() then
+  { Em modo silencioso NAO se baixa nada. Instalacao silenciosa e o que o
+    CI e um administrador de rede usam: ninguem esta olhando, e puxar
+    130 MB sem aviso e abusar da maquina de outra pessoa. O app detecta a
+    ausencia sozinho e abre no navegador. }
+  if (not WizardSilent()) and TemInternet() then
   begin
     try
       InstalarWebView2();
@@ -198,7 +202,15 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if (CurStep = ssPostInstall) and AvisouSemWebView2 then
+  { WizardSilent() e obrigatorio aqui. `/SUPPRESSMSGBOXES` silencia as
+    caixas DO INNO, nao as que o [Code] abre: este MsgBox aparecia mesmo
+    numa instalacao silenciosa.
+
+    Duas consequencias, as duas medidas em 09/10/2026: no CI a esteira
+    ficaria pendurada para sempre esperando um clique, e aqui quatro
+    ciclos de teste empilharam quatro caixas na tela da usuaria. }
+  if (CurStep = ssPostInstall) and AvisouSemWebView2
+     and (not WizardSilent()) then
     MsgBox('O {#Nome} foi instalado.' + #13#10 + #13#10 +
            'Não foi possível preparar o componente de janela (WebView2) ' +
            'nesta máquina. Não tem problema: o editor vai abrir no seu ' +
