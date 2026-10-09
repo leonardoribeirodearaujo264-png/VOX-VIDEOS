@@ -102,7 +102,11 @@ def test_transcricao_vazia_nao_e_erro(tmp_path, monkeypatch):
         stdout = "0 words"
         stderr = ""
 
-    monkeypatch.setattr(m, "ferramenta", lambda *a, **k: Falso())
+    # `rodar_ao_vivo` e nao `ferramenta`: a transcricao passou a ser lida
+    # linha a linha enquanto roda, para dar progresso num video longo.
+    # `ferramenta` so devolve quando o processo acaba, e numa transcricao de
+    # meia hora o progresso chegava todo no fim.
+    monkeypatch.setattr(m, "rodar_ao_vivo", lambda *a, **k: Falso())
     dados = m.transcrever(tmp_path / "v.mp4", tmp_path / "transcript.json")
     assert dados["words"] == []
     assert (tmp_path / "transcript.json").exists()
@@ -117,7 +121,7 @@ def test_sem_json_nenhum_continua_sendo_erro(tmp_path, monkeypatch):
         stdout = ""
         stderr = ""
 
-    monkeypatch.setattr(m, "ferramenta", lambda *a, **k: Falso())
+    monkeypatch.setattr(m, "rodar_ao_vivo", lambda *a, **k: Falso())
     with pytest.raises(RuntimeError):
         m.transcrever(tmp_path / "v.mp4", tmp_path / "transcript.json")
 
