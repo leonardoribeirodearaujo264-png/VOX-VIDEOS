@@ -583,3 +583,18 @@ def test_desfazer_rodada_que_comecou_no_fim_da_anterior(ctx):
     ferramentas.executar("desfazer", {}, d)
     assert not ctx.p["auto"].get("zoom_trechos")
     assert ctx.p["formato"] == "1:1"
+
+
+def test_exportar_entre_a_rodada_e_o_desfazer_nao_atrapalha(ctx):
+    """Visto ao vivo: export grava `ultimo_render`; o desfazer achava que a
+    ultima mudanca viera de fora e desfazia o registro do render."""
+    d = ctx.como_dict()
+    d["rodada"] = "r1"
+    ferramentas.executar("zoom_em_trecho", {"t0": 2.0, "t1": 3.0}, d)
+    ferramentas.executar("zoom_em_trecho", {"t0": 5.0, "t1": 6.0}, d)
+    ctx.p["ultimo_render"] = {"em": "2026-10-09T20:01:00", "arquivo": "final.mp4"}
+    ctx.p["render"]["qualidade"] = "media"
+    d["rodada"] = "r2"
+    resumo, _ = ferramentas.executar("desfazer", {}, d)
+    assert not ctx.p["auto"].get("zoom_trechos"), resumo
+    assert ctx.p["ultimo_render"]["arquivo"] == "final.mp4"   # nao e edicao

@@ -504,8 +504,14 @@ def _exigir_sobra(novos: list[list[float]], dur: float, oque: str) -> float:
 # funcionar tambem quando a ultima mudanca veio de fora destas ferramentas --
 # do navegador (manter_trechos) ou da propria timeline. Nesse caso o topo da
 # pilha ja e o estado anterior aquela mudanca, e desfazer para ali.
-_FORA_DO_ESTADO = ("id", "atualizado_em", "etapas", "video", "analise",
-                   "proxy", "transcricao")
+# O que NAO e edicao e fica fora do desfazer. `ultimo_render` e `render`
+# entraram depois da passada manual de 09/10/2026: uma exportacao entre a
+# rodada e o "desfaz o ultimo" gravava `ultimo_render`, o desfazer via o
+# projeto diferente do topo da pilha, concluia que "a ultima mudanca veio de
+# fora" e desfazia... o registro do render. Os zooms ficavam.
+_FORA_DO_ESTADO = ("id", "criado_em", "atualizado_em", "nome", "etapas",
+                   "video", "analise", "proxy", "preview", "transcricao",
+                   "render", "ultimo_render")
 
 
 def _sem_nones(v):
