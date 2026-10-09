@@ -156,3 +156,37 @@ def test_apagar_nao_mente_quando_falha():
     corpo = fonte[i:i + 2000]
     assert "alvo.exists()" in corpo or "faltou" in corpo, (
         "a rota nao confere o disco depois de apagar")
+
+
+def test_gravar_historico_nao_estoura(tmp_path):
+    """A funcao que grava o chat tem de RODAR.
+
+    Ela ja esteve com `msgs = sanear(msgs)` -- parametro chamado
+    `mensagens`, variavel `msgs` inexistente. Toda chamada levantava
+    UnboundLocalError e o gerador do SSE morria no meio: o navegador
+    recebia metade do stream e nunca o evento de fim. O chat parecia
+    simplesmente nao fazer nada.
+
+    Nenhum teste pegou porque nenhum chamava a funcao. Este chama.
+    """
+    import chat
+    chat.gravar_historico(tmp_path, [
+        {"role": "user", "content": "oi"},
+        {"role": "assistant", "content": [{"type": "text", "text": "ola"}]},
+    ])
+    gravado = json.loads((tmp_path / "chat.json").read_text(encoding="utf-8"))
+    assert len(gravado["mensagens"]) == 2
+
+
+def test_gravar_historico_saneia_antes_do_disco(tmp_path):
+    """O que a API recusa nao pode nem chegar ao arquivo."""
+    import chat
+    chat.gravar_historico(tmp_path, [
+        {"role": "user", "content": "oi"},
+        {"role": "assistant", "content": [{"type": "text", "text": ""}]},
+    ])
+    gravado = json.loads((tmp_path / "chat.json").read_text(encoding="utf-8"))
+    for m in gravado["mensagens"]:
+        if isinstance(m["content"], list):
+            for b in m["content"]:
+                assert b.get("text", "x").strip(), "bloco vazio foi para o disco"

@@ -159,7 +159,14 @@ def historico(pasta: Path) -> list[dict]:
 
 
 def gravar_historico(pasta: Path, mensagens: list[dict]) -> None:
-    msgs = sanear(msgs)
+    # Sanear ANTES de gravar, para o disco nunca guardar o que a API recusa.
+    #
+    # Esta linha ja esteve escrita como `msgs = sanear(msgs)` -- nome errado
+    # do parametro e resultado jogado fora. `msgs` nao existe aqui, entao
+    # TODA chamada estourava UnboundLocalError e o gerador do SSE morria
+    # calado: o navegador recebia metade do stream e nunca o `fim`. Nenhum
+    # teste pegou porque nenhum chamava esta funcao. Agora ha um.
+    mensagens = sanear(mensagens)
     try:
         pasta.mkdir(parents=True, exist_ok=True)
         _arquivo(pasta).write_text(json.dumps(
