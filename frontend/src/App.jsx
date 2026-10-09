@@ -37,6 +37,54 @@ const ABAS = [
   { id: "audio", nome: "Áudio", icone: Ic.Onda },
 ];
 
+/** O foco esta num lugar onde a pessoa ESCREVE?
+ *
+ *  Atalho de tecla solta (Espaco, s, Delete, setas) nao pode disparar
+ *  enquanto alguem digita: no chat, um paragrafo comum tem dezenas de
+ *  espacos e varios "s", e cada um viraria play/pause e divisao da
+ *  timeline.
+ *
+ *  Olhar so `tagName` nao basta por dois motivos:
+ *
+ *  - campo `contenteditable` nao e INPUT nem TEXTAREA, e dentro dele o
+ *    alvo costuma ser um <span> ou <div> filho -- `isContentEditable`
+ *    responde por toda a arvore editavel de uma vez;
+ *  - dentro de shadow DOM `e.target` vem reescrito para o host, entao o
+ *    campo de verdade so aparece em `composedPath()[0]`.
+ *
+ *  `isComposing` cobre o teclado de IME (japones, chines, coreano), onde
+ *  a tecla pertence a composicao e nao ao aplicativo.
+ */
+/** Os campos que sao do SERVIDOR, e nao da edicao.
+ *
+ *  Mesma lista que `gravar` tira antes de mandar o PATCH, mais `proxy`:
+ *  sao coisas que o backend calcula (o que o video e, que etapas ja
+ *  rodaram, em que resolucao a copia de edicao saiu). Nenhuma delas
+ *  pertence ao passo de edicao, entao nenhuma delas volta no tempo.
+ *
+ *  Sem isto, o Ctrl+Z apagava o preview: `abrir` semeia a pilha ANTES do
+ *  proxy existir, com `etapas.proxy === false` e sem a chave `proxy`.
+ *  Desfazer ate o fundo da pilha restaurava esse estado antigo, `urlVideo`
+ *  virava null e o <video> saia do DOM -- o mesmo sintoma de tela preta,
+ *  por outro caminho. Mesmo semeando a pilha depois, qualquer passo
+ *  gravado antes de um render ou de uma troca de qualidade do proxy
+ *  traria de volta um `etapas`/`proxy` velho; e por isso que a guarda
+ *  fica aqui, na volta, e nao na semeadura.
+ */
+function doServidor(p) {
+  if (!p) return {};
+  const { id, criado_em, atualizado_em, video, etapas, proxy } = p;
+  return { id, criado_em, atualizado_em, video, etapas, proxy };
+}
+
+function digitando(e) {
+  if (e.isComposing || e.keyCode === 229) return true;
+  const alvo = (e.composedPath?.()[0]) || e.target;
+  if (!alvo || alvo.nodeType !== 1) return false;
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(alvo.tagName)) return true;
+  return !!alvo.isContentEditable;
+}
+
 export default function App() {
   const [saude, setSaude] = useState(null);
   const [caps, setCaps] = useState(null);
@@ -183,13 +231,47 @@ export default function App() {
     const alvo = h.pos + d;
     if (alvo < 0 || alvo >= h.pilha.length) return;
     h.pos = alvo;
-    const p = JSON.parse(h.pilha[alvo]);
+    const p = { ...JSON.parse(h.pilha[alvo]), ...doServidor(projetoRef.current) };
     aplicarProjeto(p);
     setSujo(true);
     sincronizarHistorico();
     clearTimeout(timerSalvar.current);
     timerSalvar.current = setTimeout(() => gravar(p), 400);
   }, [gravar, sincronizarHistorico, aplicarProjeto]);
+
+  /**
+   * O que o chat da IA aplica no projeto.
+   *
+   * Sao DUAS perguntas independentes, e e por isso que isto nao cabe numa
+   * linha so:
+   *
+   * COMO APLICAR. A IA manda ora um PATCH (so `{cortes}`, por exemplo),
+   * ora o PROJETO INTEIRO que o backend acabou de gravar. Patch funde;
+   * projeto inteiro SUBSTITUI. Fundir um projeto inteiro parece dar no
+   * mesmo e nao da: `funde` so troca um objeto aninhado quando ele vem
+   * vazio, entao uma chave que a IA TIROU sobrevive. Caso real: com
+   * `legenda.ajustes` em `{tamanho:120, cor:"FF0000"}`, a IA devolvendo
+   * `{tamanho:120}` deixaria o vermelho na tela depois de a pessoa pedir
+   * para tirar a cor. Alem disso, projeto inteiro ja esta gravado no
+   * disco: passar por `mudar` marcaria "nao salvo" e regravaria de volta.
+   *
+   * SE ENTRA NO HISTORICO. `semHistorico` deixa o chat juntar a rodada
+   * toda num unico passo de desfazer, em vez de um Ctrl+Z por ferramenta
+   * executada.
+   *
+   * O `x?.id` e rede: projeto vindo do backend SEMPRE tem `id`, e patch
+   * nenhum tem. Se o sinalizador se perder numa mudanca do painel, o
+   * projeto inteiro continua sendo substituido, e nao fundido.
+   */
+  const aplicarDoChat = useCallback((x, o) => {
+    if (!x) return;
+    if (o?.completo || x.id) {
+      aplicarProjeto(x);
+      if (!o?.semHistorico) registrar(x);
+      return;
+    }
+    mudar(x, { semHistorico: o?.semHistorico });
+  }, [aplicarProjeto, registrar, mudar]);
 
   // ----------------------------------------------------------- projeto ----
   const abrir = useCallback(async (id) => {
@@ -554,8 +636,8 @@ export default function App() {
   // ----------------------------------------------------------- atalhos ----
   useEffect(() => {
     const k = (e) => {
-      const campo = ["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName);
-      if (campo) return;
+      // regra firme: com o foco num campo de texto, NENHUM atalho dispara
+      if (digitando(e)) return;
       const ctrl = e.ctrlKey || e.metaKey;
       if (ctrl && e.key.toLowerCase() === "s") { e.preventDefault(); gravar(projeto); return; }
       if (ctrl && e.key.toLowerCase() === "z") {
@@ -647,14 +729,7 @@ export default function App() {
                       <PainelChat projeto={projeto} api={api}
                         tempoAtual={tempoAtual} avisar={avisar}
                         aoDesfazer={() => andarHistorico(-1)}
-                        aoAplicarProjeto={(x, o) => {
-                          // A IA manda ora um patch, ora o projeto inteiro.
-                          // Os dois entram pelo MESMO caminho das edicoes
-                          // manuais, entao cada acao vira um passo do
-                          // historico e o Ctrl+Z desfaz uma de cada vez.
-                          if (o?.completo) aplicarProjeto(registrar(x));
-                          else mudar(x);
-                        }} />
+                        aoAplicarProjeto={aplicarDoChat} />
                     )}
                     {aba === "estilos" && (
                       <>

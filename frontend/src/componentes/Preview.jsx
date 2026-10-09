@@ -24,6 +24,20 @@ export default function Preview({
 }) {
   const video = useRef(null);
   const palco = useRef(null);
+  /** O <video> so existe depois que o proxy fica pronto, e isso acontece
+   *  DEPOIS deste componente montar. Um `useRef` sozinho nao avisa ninguem
+   *  quando o elemento aparece: os efeitos do relogio e do play rodavam uma
+   *  vez com `video.current === null`, voltavam no `if (!v) return` e nunca
+   *  mais rodavam -- as dependencias deles sao so setters estaveis. Resultado
+   *  medido: o video tocava, mas `tempoAtual` ficava preso em 0, o contador
+   *  marcava 00:00:00:00, a agulha da timeline nao andava e a legenda nao
+   *  acompanhava. O ref de callback publica o elemento em estado, e ai os
+   *  efeitos rodam de novo na hora em que ele entra no DOM. */
+  const [elVideo, setElVideo] = useState(null);
+  const guardarVideo = useCallback((el) => {
+    video.current = el;
+    setElVideo(el);
+  }, []);
   const [cx, setCx] = useState({ l: 0, a: 0 });
   const [areaSegura, setAreaSegura] = useState(true);
   const [grade, setGrade] = useState(false);
@@ -60,7 +74,7 @@ export default function Preview({
 
   // relogio: o video manda, a interface so acompanha
   useEffect(() => {
-    const v = video.current;
+    const v = elVideo;
     if (!v) return;
     const t = () => aoMudarTempo(v.currentTime);
     const p = () => aoTocar(true);
@@ -75,20 +89,20 @@ export default function Preview({
       v.removeEventListener("pause", s);
       v.removeEventListener("ended", s);
     };
-  }, [aoMudarTempo, aoTocar]);
+  }, [elVideo, aoMudarTempo, aoTocar]);
 
   // quem comanda o play e o estado do app (atalho de teclado, botao, timeline)
   useEffect(() => {
-    const v = video.current;
+    const v = elVideo;
     if (!v) return;
     if (tocando && v.paused) v.play().catch(() => aoTocar(false));
     if (!tocando && !v.paused) v.pause();
-  }, [tocando, aoTocar]);
+  }, [elVideo, tocando, aoTocar]);
 
   useEffect(() => {
-    const v = video.current;
+    const v = elVideo;
     if (v && Math.abs(v.currentTime - tempoAtual) > 0.25) v.currentTime = tempoAtual;
-  }, [tempoAtual]);
+  }, [elVideo, tempoAtual]);
 
   // Fade em volta do salto. MESMO numero do export (FADE_EMENDA em
   // backend/motor.py): mudou la, muda aqui.
@@ -116,7 +130,7 @@ export default function Preview({
   const fps = projeto?.video?.fps || 30;
   const cortes = projeto?.cortes;
   useEffect(() => {
-    const v = video.current;
+    const v = elVideo;
     if (!v || !tocando) return;
     let vivo = true;
     let id = null;
@@ -183,7 +197,7 @@ export default function Preview({
       if (temRVFC) v.cancelVideoFrameCallback?.(id);
       else cancelAnimationFrame(id);
     };
-  }, [tocando, cortes, dur, fps, aoMudarTempo, aoTocar]);
+  }, [elVideo, tocando, cortes, dur, fps, aoMudarTempo, aoTocar]);
 
   const blocos = palavras?.length && preset
     ? montarBlocos(palavras, preset.max_palavras) : [];
@@ -295,7 +309,7 @@ export default function Preview({
                   o filter_complex usa. Com object-cover fixo, uma gravacao
                   vertical indo para 16:9 aparecia cortada aqui e inteira no
                   MP4 -- ou o contrario, sem nada que explicasse. */}
-              <video ref={video} src={urlVideo} playsInline preload="auto"
+              <video ref={guardarVideo} src={urlVideo} playsInline preload="auto"
                 className={`h-full w-full bg-black ${
                   modoDoQuadro(projeto?.video?.largura, projeto?.video?.altura,
                     baseL, baseA, compondo) === "contain"

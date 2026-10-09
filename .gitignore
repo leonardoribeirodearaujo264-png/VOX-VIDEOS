@@ -48,6 +48,9 @@ venv/
 # --- builds e saidas ---
 frontend/dist/
 frontend/.vite/
+frontend/test-results/
+frontend/playwright-report/
+frontend/blob-report/
 build/
 dist/
 *.egg-info/
