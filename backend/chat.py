@@ -35,6 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "motor"))
 import cofre  # noqa: E402
 import ferramentas  # noqa: E402
 import ia  # noqa: E402
+import tarefas  # noqa: E402
 
 URL = "https://api.anthropic.com/v1/messages"
 VERSAO = "2023-06-01"
@@ -92,6 +93,17 @@ def sanear(msgs: list[dict], cortar_pendente: bool = True) -> list[dict]:
 
     Tira tambem `tool_result` orfao: um resultado cujo `tool_use` sumiu na
     poda do historico faz a API recusar do mesmo jeito.
+
+    E tira `thinking` VAZIO, pela mesma razao e com o mesmo efeito medido em
+    09/10/2026: o modelo manda o raciocinio em deltas proprios, nos nao os
+    juntavamos, e o bloco ia para o disco com `thinking: ""`. O pedido
+    seguinte levava
+
+        400: each thinking block must contain thinking
+
+    -- de novo o chat vivo UMA vez por projeto. O conserto de verdade e juntar
+    os deltas (ver `conversar`); isto aqui conserta os chat.json que ja estao
+    envenenados, sem ninguem precisar apagar nada.
     """
     limpas: list[dict] = []
     ids_abertos: set[str] = set()
@@ -115,6 +127,12 @@ def sanear(msgs: list[dict], cortar_pendente: bool = True) -> list[dict]:
             t = b.get("type")
             if t == "text":
                 if (b.get("text") or "").strip():
+                    blocos.append(b)
+                continue
+            if t == "thinking":
+                # sem conteudo OU sem assinatura a API recusa: ela precisa
+                # poder verificar que o raciocinio e mesmo dela
+                if (b.get("thinking") or "").strip() and b.get("signature"):
                     blocos.append(b)
                 continue
             if t == "tool_result":
@@ -174,18 +192,30 @@ def historico(pasta: Path) -> list[dict]:
 
 
 def gravar_historico(pasta: Path, mensagens: list[dict]) -> None:
-    # Sanear ANTES de gravar, para o disco nunca guardar o que a API recusa.
-    #
-    # Esta linha ja esteve escrita como `msgs = sanear(msgs)` -- nome errado
-    # do parametro e resultado jogado fora. `msgs` nao existe aqui, entao
-    # TODA chamada estourava UnboundLocalError e o gerador do SSE morria
-    # calado: o navegador recebia metade do stream e nunca o `fim`. Nenhum
-    # teste pegou porque nenhum chamava esta funcao. Agora ha um.
-    mensagens = sanear(mensagens, cortar_pendente=False)
+    """Grava o historico JA SANEADO.
+
+    O saneamento na gravacao nao e redundante com o da leitura: o bloco de
+    texto vazio nasce NESTA rodada, e se ele chegasse ao disco o projeto
+    ficaria envenenado ate alguem reler. Sanear nos dois lados custa nada e
+    fecha o ciclo.
+
+    CUIDADO: esta funcao era `msgs = sanear(msgs)` -- `msgs` nao existia aqui,
+    entao TODA chamada estourava UnboundLocalError. E ela e chamada em quatro
+    pontos de `conversar`, inclusive no `return` que entrega as ferramentas do
+    navegador e no fim normal do laco. O efeito era o gerador do SSE morrer
+    calado: o navegador recebia metade do stream, nunca o evento `fim` nem o
+    `aguardando_navegador`, e nenhum corte chegava a timeline. Nada na tela
+    dizia que algo havia falhado.
+
+    cortar_pendente=False: a pausa para o navegador termina de proposito com
+    um `tool_use` em aberto. Cortar esse pedido aqui faria o resultado que
+    chega depois virar orfao e o modelo repetir a ferramenta ate o limite.
+    """
+    msgs = sanear(mensagens, cortar_pendente=False)
     try:
         pasta.mkdir(parents=True, exist_ok=True)
         _arquivo(pasta).write_text(json.dumps(
-            {"mensagens": mensagens,
+            {"mensagens": msgs,
              "em": datetime.now().isoformat(timespec="seconds")},
             ensure_ascii=False), encoding="utf-8")
     except OSError:
@@ -220,18 +250,136 @@ def _contexto(projeto: dict, palavras: list[dict], tempo: float) -> str:
     return "\n".join(linhas)
 
 
+# ============================================================== rotulos =====
+# O nome da ferramenta e para o modelo, nao para quem edita video. Sem esta
+# traducao a linha de status dizia "aplicar_estilo_legenda" -- o nome de uma
+# funcao interna numa tela de produto. A pessoa tem de LER o que esta
+# acontecendo, nao decifrar.
+ROTULOS = {
+    "ler_transcricao": "analisando o áudio",
+    "ler_timeline": "conferindo a timeline",
+    "listar_estilos": "escolhendo o estilo de legenda",
+    "listar_elementos": "procurando elementos gráficos",
+    "aplicar_estilo_legenda": "trocando o estilo da legenda",
+    "editar_texto_legenda": "corrigindo a legenda",
+    "adicionar_elemento": "colocando elemento na tela",
+    "remover_elemento": "tirando elemento da tela",
+    "definir_formato": "mudando o formato",
+    "trocar_fundo": "trocando o fundo",
+    "aplicar_marca_dagua": "pondo a marca d'água",
+    "configurar_audio": "ajustando o áudio",
+    "configurar_zoom": "ajustando o zoom",
+    "cortar_silencios": "cortando silêncios",
+    "manter_trechos": "aplicando os cortes na timeline",
+    "dividir_em": "dividindo a timeline",
+    "excluir_trecho": "removendo um trecho",
+    "editar_automaticamente": "planejando a edição inteira",
+    "gerar_tres_versoes": "montando as três versões",
+    "escolher_versao": "aplicando a versão escolhida",
+    "exportar": "começando a exportação",
+}
+
+
+def rotulo_de(nome: str, args: dict | None = None) -> str:
+    """Frase em portugues para a linha de status, com a conta quando existe.
+
+    A conta sai dos ARGUMENTOS, nao de um palpite: `manter_trechos` com 12
+    pares vira "aplicando 12 cortes na timeline". E a unica contagem honesta
+    disponivel daqui -- o progresso DENTRO de uma ferramenta (silencio 3 de
+    12) teria de vir de `ferramentas.py`, que nao e deste agente.
+    """
+    base = ROTULOS.get(nome) or (nome or "").replace("_", " ")
+    a = args or {}
+    if nome == "manter_trechos":
+        n = len(a.get("trechos") or [])
+        if n:
+            return "aplicando %d corte%s na timeline" % (n, "" if n == 1 else "s")
+    if nome == "dividir_em":
+        try:
+            return "dividindo a timeline em %.1fs" % float(a.get("tempo"))
+        except (TypeError, ValueError):
+            pass
+    if nome == "adicionar_elemento" and a.get("icone"):
+        return "colocando %s na tela" % a["icone"]
+    if nome == "aplicar_estilo_legenda" and a.get("estilo"):
+        return "aplicando a legenda %s" % a["estilo"]
+    return base
+
+
+# Que parte da TELA cada campo do projeto muda. O frontend usa isto para
+# destacar o lugar certo: mexer em `cortes` tem de acender a timeline, mexer
+# em `legenda` tem de acender a trilha de legenda. Sem o mapa, o painel teria
+# de adivinhar pelo nome da ferramenta -- e `editar_automaticamente` mexe em
+# tudo de uma vez.
+AREAS = {
+    "cortes": "timeline",
+    "elementos": "elementos",
+    "cenas": "elementos",
+    "legenda": "legenda",
+    "marca": "marca",
+    "auto": "audio",
+    "fundo": "fundo",
+    "formato": "formato",
+}
+
+
+def areas_do_patch(patch: dict | None) -> list[str]:
+    """Areas tocadas, sem repetir e em ordem estavel."""
+    fora: list[str] = []
+    for campo in (patch or {}):
+        a = AREAS.get(campo)
+        if a and a not in fora:
+            fora.append(a)
+    return fora
+
+
 # ================================================================ laco ======
 def _sse(tipo: str, **dados) -> str:
     return "data: " + json.dumps({"tipo": tipo, **dados},
                                  ensure_ascii=False) + "\n\n"
 
 
+def _cancelar_pendentes(blocos: list[dict], respondidos: set[str]) -> list[dict]:
+    """Fecha com `tool_result` todo `tool_use` que ficou sem resposta.
+
+    A API exige que CADA `tool_use` tenha o seu `tool_result` na vez seguinte.
+    Parar no meio de uma leva de ferramentas deixa pedidos em aberto, e sem
+    isto o proximo pedido da pessoa levaria 400 -- a mesma familia de defeito
+    que `sanear` existe para evitar. Aqui fechamos na hora, com a razao
+    escrita, em vez de deixar `sanear` cortar a cauda e a IA perder o que fez.
+    """
+    faltam = [b for b in blocos
+              if b.get("type") == "tool_use" and b.get("id") not in respondidos]
+    return [{"type": "tool_result", "tool_use_id": b["id"],
+             "content": "cancelado: a pessoa interrompeu a edição."}
+            for b in faltam]
+
+
 def conversar(*, pasta: Path, projeto_fn, palavras_fn, tempo: float,
-              texto: str | None, resultados: list[dict] | None, ctx: dict):
+              texto: str | None, resultados: list[dict] | None, ctx: dict,
+              rodada: str | None = None):
     """Gerador de eventos SSE. Cada `yield` e uma linha para o navegador.
 
     `texto` inicia um pedido novo; `resultados` retoma um laco que havia
     parado esperando o navegador.
+
+    `rodada` e a chave de cancelamento, criada pelo NAVEGADOR e repetida em
+    todas as chamadas do mesmo pedido -- inclusive nas retomadas depois de uma
+    ferramenta do navegador. Tem de ser do navegador porque uma rodada vira
+    varias requisicoes HTTP, e quem clica em Parar precisa de uma chave unica
+    que valha para todas elas.
+
+    EVENTOS (o painel de chat depende desta lista):
+      rodada                a chave em uso, antes de qualquer trabalho
+      etapa                 linha de status: o que esta acontecendo agora
+      pensando              o modelo comecou a pedir uma ferramenta
+      texto                 pedaco da resposta escrita
+      acao                  ferramenta executada: patch, areas e projeto
+      navegador             ferramenta que so o navegador sabe executar
+      aguardando_navegador  o laco parou; o navegador executa e devolve
+      aviso / erro          o de sempre
+      cancelado             parou por pedido da pessoa
+      fim                   acabou, com o gasto e o projeto final
     """
     chave = cofre.chave()
     if not chave:
@@ -257,9 +405,29 @@ def conversar(*, pasta: Path, projeto_fn, palavras_fn, tempo: float,
     acoes = 0
     gasto = {"entrada": 0, "saida": 0}
 
+    # Primeiro evento do stream. Vai antes de qualquer trabalho de proposito:
+    # o botao Parar tem de existir na tela ANTES da primeira ferramenta rodar,
+    # senao a janela em que nao da para cancelar e justamente a mais longa.
+    yield _sse("rodada", id=rodada or "")
+    yield _sse("etapa", rotulo="pensando no pedido", feito=0)
+
+    # Pedido ja cancelado antes de comecar: a pessoa desistiu enquanto o POST
+    # ia pela rede. Nao gastamos uma chamada de API para descobrir isso.
+    if tarefas.cancelado(rodada):
+        gravar_historico(pasta, msgs)
+        yield _sse("cancelado", acoes=0, projeto=projeto_fn())
+        return
+
     import httpx
 
     while True:
+        if tarefas.cancelado(rodada):
+            # Entre voltas o historico ja esta coerente: a ultima mensagem e
+            # do usuario (texto ou resultados). Grava e sai.
+            gravar_historico(pasta, msgs)
+            yield _sse("cancelado", acoes=acoes, projeto=projeto_fn())
+            return
+
         if acoes >= ferramentas.LIMITE_ACOES:
             msgs.append({"role": "assistant",
                          "content": "Parei: passei de %d ações num pedido só."
@@ -284,6 +452,7 @@ def conversar(*, pasta: Path, projeto_fn, palavras_fn, tempo: float,
         blocos: list[dict] = []     # o que o modelo produziu nesta volta
         parcial = {}                # bloco em construcao
         motivo = None
+        interrompido = False        # cancelado NO MEIO do stream do modelo
 
         try:
             with httpx.stream("POST", URL, json=corpo, timeout=180.0,
@@ -296,6 +465,13 @@ def conversar(*, pasta: Path, projeto_fn, palavras_fn, tempo: float,
                     yield _sse("erro", texto=str(e), acao=e.acao)
                     return
                 for linha in r.iter_lines():
+                    # Cancelar enquanto o modelo ESCREVE tambem para na hora.
+                    # Sem esta checagem, Parar durante uma resposta longa
+                    # ficava sem efeito visivel ate o texto acabar -- e e
+                    # justamente ai que a pessoa clica.
+                    if tarefas.cancelado(rodada):
+                        interrompido = True
+                        break
                     if not linha.startswith("data:"):
                         continue
                     try:
@@ -308,7 +484,8 @@ def conversar(*, pasta: Path, projeto_fn, palavras_fn, tempo: float,
                         b = ev.get("content_block") or {}
                         parcial = {**b, "_json": ""}
                         if b.get("type") == "tool_use":
-                            yield _sse("pensando", ferramenta=b.get("name"))
+                            yield _sse("pensando", ferramenta=b.get("name"),
+                                       rotulo=rotulo_de(b.get("name")))
 
                     elif t == "content_block_delta":
                         d = ev.get("delta") or {}
@@ -317,6 +494,23 @@ def conversar(*, pasta: Path, projeto_fn, palavras_fn, tempo: float,
                             yield _sse("texto", delta=d["text"])
                         elif d.get("type") == "input_json_delta":
                             parcial["_json"] += d.get("partial_json", "")
+                        # O raciocinio do modelo chega em deltas proprios. Sem
+                        # junta-los, o bloco ia para o historico com
+                        # `thinking` vazio e o pedido SEGUINTE levava
+                        #
+                        #   400: each thinking block must contain thinking
+                        #
+                        # -- a mesma doenca do bloco de texto vazio, em outro
+                        # tipo de bloco: o chat funcionava uma vez e morria.
+                        # A assinatura vem junto e tem de voltar intacta,
+                        # senao a API recusa o bloco por nao poder verifica-lo.
+                        elif d.get("type") == "thinking_delta":
+                            parcial["thinking"] = (parcial.get("thinking") or "") \
+                                + d.get("thinking", "")
+                            yield _sse("pensando", rotulo="raciocinando")
+                        elif d.get("type") == "signature_delta":
+                            parcial["signature"] = (parcial.get("signature") or "") \
+                                + d.get("signature", "")
 
                     elif t == "content_block_stop":
                         if parcial.get("type") == "tool_use":
@@ -346,6 +540,20 @@ def conversar(*, pasta: Path, projeto_fn, palavras_fn, tempo: float,
             gravar_historico(pasta, msgs)
             return
 
+        if interrompido:
+            # A vez do modelo ficou pela metade. Nao guardamos os `tool_use`
+            # truncados: eles pediriam resultado que nunca existiu. Guardamos
+            # o texto que ele chegou a escrever e a nota do cancelamento, para
+            # a IA saber na proxima vez que foi interrompida -- e nao que fez.
+            escrito = "".join(b.get("text") or "" for b in blocos
+                              if b.get("type") == "text").strip()
+            msgs.append({"role": "assistant", "content": (
+                (escrito + "\n\n" if escrito else "")
+                + "(interrompido pela pessoa antes de eu terminar)")})
+            gravar_historico(pasta, msgs)
+            yield _sse("cancelado", acoes=acoes, projeto=projeto_fn())
+            return
+
         msgs.append({"role": "assistant", "content": blocos})
 
         pedidos = [b for b in blocos if b.get("type") == "tool_use"]
@@ -355,9 +563,24 @@ def conversar(*, pasta: Path, projeto_fn, palavras_fn, tempo: float,
         # --- executa o que e do backend; para no primeiro do navegador ---
         respostas = []
         para_navegador = []
-        for b in pedidos:
+        total = len(pedidos)
+        for i, b in enumerate(pedidos, start=1):
             nome, args = b.get("name"), b.get("input") or {}
+
+            if tarefas.cancelado(rodada):
+                # Para ANTES de rodar a proxima ferramenta. O que ja rodou
+                # fica: o projeto no disco e a timeline na tela concordam, e a
+                # pessoa desfaz num passo se quiser voltar.
+                respostas += _cancelar_pendentes(
+                    blocos, {r["tool_use_id"] for r in respostas})
+                msgs.append({"role": "user", "content": respostas})
+                gravar_historico(pasta, msgs)
+                yield _sse("cancelado", acoes=acoes, projeto=projeto_fn())
+                return
+
             acoes += 1
+            yield _sse("etapa", rotulo=rotulo_de(nome, args), ferramenta=nome,
+                       i=i, n=total, feito=acoes)
             try:
                 lugar = ferramentas.onde(nome)
             except ferramentas.ErroFerramenta as e:
@@ -375,7 +598,17 @@ def conversar(*, pasta: Path, projeto_fn, palavras_fn, tempo: float,
                 resumo, patch = ferramentas.executar(nome, args, ctx)
                 respostas.append({"type": "tool_result", "tool_use_id": b["id"],
                                   "content": resumo})
+                # O PATCH vai junto, e nao so o projeto inteiro. E ele que
+                # deixa a tela mudar sem recarregar: a interface funde o patch
+                # no projeto que ja tem, entao os campos que a edicao nao
+                # tocou -- o `proxy`, de onde sai o src do <video> -- mantem o
+                # mesmo valor e o player nao reinicia. `areas` diz o que
+                # acender na tela; `projeto` continua indo como rede de
+                # seguranca para as ferramentas que mudam o disco sem patch
+                # (escolher_versao recarrega o projeto inteiro).
                 yield _sse("acao", ferramenta=nome, args=args, resumo=resumo,
+                           rotulo=rotulo_de(nome, args),
+                           patch=patch or {}, areas=areas_do_patch(patch),
                            projeto=projeto_fn())
             except ferramentas.ErroFerramenta as e:
                 # Erro de parametro volta PARA O MODELO corrigir. O editor
@@ -403,8 +636,10 @@ def conversar(*, pasta: Path, projeto_fn, palavras_fn, tempo: float,
             return
 
         msgs.append({"role": "user", "content": respostas})
+        yield _sse("etapa", rotulo="decidindo o próximo passo", feito=acoes)
 
     gravar_historico(pasta, msgs)
+    tarefas.esquecer_cancelamento(rodada)
     yield _sse("fim", uso={"tokens_entrada": gasto["entrada"],
                            "tokens_saida": gasto["saida"], "acoes": acoes},
                projeto=projeto_fn())

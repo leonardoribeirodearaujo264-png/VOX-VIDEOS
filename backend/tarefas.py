@@ -6,11 +6,19 @@ percentual, que o frontend acompanha por polling.
 
 Nada aqui e persistido: tarefa e estado de sessao. O resultado do trabalho
 mora no projeto, no disco.
+
+AQUI TAMBEM MORA O CANCELAMENTO DA RODADA DO CHAT. A rodada do chat nao e uma
+Tarefa -- ela nao faz polling, empurra eventos por SSE -- mas precisa da mesma
+coisa que uma tarefa precisaria: um lugar FORA da requisicao onde quem cancela
+escreve e quem trabalha le. O pedido de cancelar chega por OUTRA conexao HTTP
+enquanto o stream ainda esta aberto, entao nao ha como resolver isso dentro do
+gerador. Mesma categoria: estado de sessao de trabalho em andamento.
 """
 
 from __future__ import annotations
 
 import threading
+import time
 import traceback
 import uuid
 from datetime import datetime
@@ -99,3 +107,51 @@ def do_projeto(pid: str) -> list[dict]:
     with _LOCK:
         return [dict(d) for d in _TAREFAS.values()
                 if d.get("projeto") == pid and d["estado"] == "rodando"]
+
+
+# ====================================================== cancelar rodada =====
+# chave da rodada -> instante em que o cancelamento foi pedido
+_CANCELADAS: dict[str, float] = {}
+# Um cancelamento vive por pouco tempo de proposito. A rodada pode ter
+# acabado ANTES do pedido chegar (a pessoa clica em Parar no instante em que
+# a IA termina); se a marca ficasse para sempre, a rodada seguinte que
+# reusasse a chave nasceria cancelada. Dez minutos cobrem a rodada mais longa
+# que este editor consegue produzir e depois a marca some.
+_VALIDADE_S = 600
+
+
+def _podar(agora: float) -> None:
+    for k, t in list(_CANCELADAS.items()):
+        if agora - t > _VALIDADE_S:
+            del _CANCELADAS[k]
+
+
+def pedir_cancelamento(chave: str) -> bool:
+    """Marca a rodada para parar. Devolve False se a chave for vazia.
+
+    Nao verifica se a rodada existe: o pedido pode chegar antes do primeiro
+    evento ser emitido, e nesse caso o gerador tem de ver a marca ja posta.
+    """
+    if not chave:
+        return False
+    agora = time.time()
+    with _LOCK:
+        _podar(agora)
+        _CANCELADAS[chave] = agora
+    return True
+
+
+def cancelado(chave: str | None) -> bool:
+    """Quem trabalha chama isto entre as etapas. Sem chave, nunca cancela."""
+    if not chave:
+        return False
+    with _LOCK:
+        return chave in _CANCELADAS
+
+
+def esquecer_cancelamento(chave: str | None) -> None:
+    """Fim da rodada: a marca sai para a chave poder ser reusada."""
+    if not chave:
+        return
+    with _LOCK:
+        _CANCELADAS.pop(chave, None)

@@ -3,11 +3,54 @@ import * as Ic from "../icones.jsx";
 import { IconeBotao, tempo } from "../ui.jsx";
 import { montarBlocos } from "../legenda.js";
 import { trechos as fatiar } from "../cortes.js";
+import { assinaturas, novidades } from "../aovivo.js";
 import MenuAdicionar from "./MenuAdicionar.jsx";
 
 // Trilhas mais altas: com 44/30/26 as tres ficavam espremidas num notebook
 // e a de legenda encostava na borda da janela.
 const ALTURA = { V1: 58, A1: 38, CC: 34, EL: 34 };
+
+// Quanto tempo o destaque fica aceso. Curto demais e a pessoa pisca e perde;
+// longo demais e, numa rodada de IA com oito acoes, a timeline fica acesa de
+// ponta a ponta e o destaque deixa de destacar.
+const DESTAQUE_MS = 1600;
+const NENHUM = new Set();
+
+/**
+ * Acende o que acabou de mudar e apaga sozinho.
+ *
+ * A dependencia e a assinatura SERIALIZADA, nao o objeto: as listas da
+ * timeline sao remontadas a cada render (`fatiar` devolve array novo), entao
+ * comparar identidade reacenderia tudo a cada render e o destaque ficaria
+ * permanentemente ligado -- que e o mesmo que nao existir.
+ */
+function useDestaque(atual, ms = DESTAQUE_MS) {
+  const chave = JSON.stringify(atual);
+  const anterior = useRef(null);
+  const [acesos, setAcesos] = useState(NENHUM);
+  const relogio = useRef(null);
+
+  useEffect(() => {
+    const antes = anterior.current;
+    anterior.current = chave;
+    // Primeira carga (abrir o projeto) nao acende nada: ali tudo e "novo", e
+    // a timeline inteira piscando ao abrir nao informa coisa alguma.
+    if (antes === null || antes === chave) return;
+    const novos = novidades(JSON.parse(antes), JSON.parse(chave));
+    if (!novos.length) return;
+    setAcesos(new Set(novos));
+    clearTimeout(relogio.current);
+    relogio.current = setTimeout(() => setAcesos(NENHUM), ms);
+  }, [chave, ms]);
+
+  useEffect(() => () => clearTimeout(relogio.current), []);
+  return acesos;
+}
+
+// Anel grosso em amarelo: destoa do azul dos cortes, do violeta do audio, do
+// ambar dos elementos e do verde da selecao, entao nao se confunde com "este
+// esta selecionado".
+const ACESO = "ring-2 ring-amber-300 ring-offset-1 ring-offset-[#0d0d10] z-10";
 
 /** Timeline com regua, playhead e tres trilhas. Os blocos de legenda sao os
  *  mesmos que o render vai desenhar: vem do agrupamento do preset, nao de uma
@@ -72,6 +115,10 @@ export default function Timeline({
   const podeDividir = faixas.some(
     (c) => tempoAtual > c.inicio + 0.05 && tempoAtual < c.fim - 0.05);
 
+  // O que acabou de mudar. Com a IA editando, isto acende ação por ação --
+  // os cortes aparecendo, o elemento entrando, a trilha de legenda trocando.
+  const aceso = useDestaque(assinaturas(projeto, faixas, blocos));
+
   return (
     <section className="flex h-full flex-col bg-[#0d0d10]">
       <div className="flex shrink-0 items-center gap-1.5 border-b border-zinc-800 px-3 py-1.5">
@@ -79,6 +126,15 @@ export default function Timeline({
         <span className="mx-1 text-[10px] font-semibold uppercase tracking-[.14em] text-zinc-500">
           Timeline
         </span>
+        {/* Conta o que esta aceso agora. Numa rodada de IA isto pisca a cada
+            acao, e e o que diz "algo mudou" para quem estava olhando o
+            preview em vez da timeline. */}
+        {aceso.size > 0 && (
+          <span className="rounded-full border border-amber-400/50 bg-amber-500/15
+            px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-amber-200">
+            {aceso.size} mudança{aceso.size === 1 ? "" : "s"} agora
+          </span>
+        )}
         <IconeBotao icone={Ic.Tesoura}
           dica={podeDividir ? "Dividir no playhead (S)"
             : "Mova o playhead para dentro de um trecho para poder dividir"}
@@ -155,9 +211,11 @@ export default function Timeline({
                 <div key={c.id} onMouseDown={() => aoSelecionar("corte:" + c.id)}
                   className={`absolute top-0 flex h-full items-center overflow-hidden rounded
                     border bg-gradient-to-b from-sky-500/35 to-sky-600/25 px-2
+                    transition-shadow duration-200
                     ${selecao === "corte:" + c.id
                       ? "border-emerald-400 ring-1 ring-emerald-400"
-                      : "border-sky-400/40 hover:border-sky-300"}`}
+                      : "border-sky-400/40 hover:border-sky-300"}
+                    ${aceso.has("corte:" + c.id) ? ACESO : ""}`}
                   style={{ left: emX(c.inicio), width: Math.max(2, emX(c.fim - c.inicio)) }}>
                   <span className="truncate text-[10px] text-sky-100">
                     {projeto?.video?.arquivo}
@@ -197,17 +255,21 @@ export default function Timeline({
                   onMouseDown={(e) => { e.stopPropagation(); aoSelecionar("elemento:" + el.id); }}
                   className={`absolute top-0 flex h-full items-center gap-1
                     overflow-hidden rounded-sm border px-1.5
+                    transition-shadow duration-200
                     ${selecao === "elemento:" + el.id
                       ? "border-emerald-400 bg-emerald-500/25"
-                      : "border-amber-400/40 bg-amber-500/20 hover:bg-amber-500/30"}`}
+                      : "border-amber-400/40 bg-amber-500/20 hover:bg-amber-500/30"}
+                    ${aceso.has("el:" + el.id) ? ACESO : ""}`}
                   style={{ left: emX(el.t0), width: Math.max(8, emX(el.t1 - el.t0)) }}>
                   <span className="truncate text-[9px] text-amber-100">{el.icone}</span>
                 </div>
               ))}
               {(projeto?.cenas || []).filter((c) => c.arquivo).map((c) => (
                 <div key={c.id} title={c.arquivo}
-                  className="absolute top-0 h-full overflow-hidden rounded-sm border
-                    border-sky-400/40 bg-sky-500/20 px-1.5"
+                  className={`absolute top-0 h-full overflow-hidden rounded-sm border
+                    border-sky-400/40 bg-sky-500/20 px-1.5
+                    transition-shadow duration-200
+                    ${aceso.has("cena:" + c.id) ? ACESO : ""}`}
                   style={{ left: emX(c.t0), width: Math.max(8, emX(c.t1 - c.t0)) }}>
                   <span className="truncate text-[9px] leading-[34px] text-sky-100">
                     {c.modo === "cobrir" ? "B-roll" : "cena"}
@@ -216,8 +278,11 @@ export default function Timeline({
               ))}
             </Trilha>
 
-            {/* CC */}
-            <Trilha altura={ALTURA.CC}>
+            {/* CC. O destaque e da TRILHA, nao de cada bloco: trocar o estilo
+                muda os quarenta de uma vez, e acender todos nao diria mais
+                do que acender a faixa. */}
+            <Trilha altura={ALTURA.CC}
+              className={aceso.has("legenda") ? ACESO + " rounded" : ""}>
               {blocos.length === 0 && (
                 <span className="pl-2 text-[10px] leading-[26px] text-zinc-600">
                   transcreva para ver os blocos de legenda
@@ -259,9 +324,10 @@ export default function Timeline({
  * erro em segundos mudava com o zoom. Agora os rotulos ficam numa coluna
  * FORA da rolagem e tudo que mede tempo compartilha a mesma origem X.
  */
-function Trilha({ altura, children }) {
+function Trilha({ altura, children, className = "" }) {
   return (
-    <div className="relative" style={{ height: altura }}>{children}</div>
+    <div className={`relative transition-shadow duration-200 ${className}`}
+      style={{ height: altura }}>{children}</div>
   );
 }
 
