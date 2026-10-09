@@ -226,16 +226,6 @@ export default function App() {
     timerSalvar.current = setTimeout(() => gravar(novo), 700);
   }, [registrar, gravar, aplicarProjeto]);
 
-  const aplicarDoChat = useCallback((x, o) => {
-    if (!x) return;
-    if (o?.completo || x.id) {
-      aplicarProjeto(x);
-      if (!o?.semHistorico) registrar(x);
-      return;
-    }
-    mudar(x, { semHistorico: o?.semHistorico });
-  }, [aplicarProjeto, registrar, mudar]);
-
   const andarHistorico = useCallback((d) => {
     const h = historico.current;
     const alvo = h.pos + d;
