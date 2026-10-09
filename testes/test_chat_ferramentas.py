@@ -507,3 +507,19 @@ def test_prompt_do_chat_manda_perguntar_e_dar_os_tempos():
         assert proibido in s, "o prompt tem de continuar negando %s" % proibido
     assert "zoom em um trecho" not in s, \
         "zoom por trecho existe agora; o prompt nao pode negar"
+
+
+def test_aplicar_estilo_legenda_aceita_tamanho(ctx):
+    """'deixa a legenda amarela e MAIOR': a IA respondia que nao havia ajuste
+    de tamanho. Havia -- faltava a ferramenta expor."""
+    resumo, patch = rodar(
+        "aplicar_estilo_legenda",
+        {"estilo": "02-reels-amarelo", "cor_destaque": "FFD400", "tamanho": 104},
+        ctx)
+    assert patch["legenda"]["ajustes"]["tamanho"] == 104
+    assert ctx.p["legenda"]["ajustes"]["tamanho"] == 104
+    assert "104 px" in resumo
+    # fora da faixa nao passa calado nem estoura: cai no limite
+    _, patch = rodar("aplicar_estilo_legenda",
+                     {"estilo": "02-reels-amarelo", "tamanho": 999}, ctx)
+    assert patch["legenda"]["ajustes"]["tamanho"] == 200

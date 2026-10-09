@@ -123,14 +123,20 @@ def _catalogo() -> list[dict]:
         {
             "nome": "aplicar_estilo_legenda", "onde": "backend",
             "desc": "Troca o estilo da legenda e, opcionalmente, a cor de "
-                    "destaque e a altura.",
+                    "destaque, a altura e o TAMANHO da letra. Para 'maior' "
+                    "ou 'menor' sem numero, use ~1,3x ou ~0,8x do tamanho "
+                    "atual que ler_timeline mostra (presets ficam entre 60 "
+                    "e 110 px).",
             "args": {"type": "object", "properties": {
                 "estilo": {"type": "string", "enum": estilos},
                 "cor_destaque": {"type": "string",
                                  "description": "hex RRGGBB, sem #"},
                 "y_pct": {"type": "integer", "minimum": 0, "maximum": 100,
                           "description": "altura contada do TOPO; "
-                                         "62 e alto, 82 e baixo"}},
+                                         "62 e alto, 82 e baixo"},
+                "tamanho": {"type": "integer", "minimum": 30, "maximum": 200,
+                            "description": "tamanho da letra em px num "
+                                           "quadro de 1080 de largura"}},
                 "required": ["estilo"]},
         },
         {
@@ -641,9 +647,18 @@ def _executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
         y = _faixa(args.get("y_pct"), 0, 100, int)
         if y is not None:
             aj["y_pct"] = y
+        # "deixa a legenda maior" caia aqui sem ter como: a ferramenta so
+        # expunha estilo, cor e altura, e a IA respondia que o editor nao
+        # tinha ajuste de tamanho -- tinha, o preview e o caption_styles ja
+        # honram `tamanho` nos ajustes. Visto na passada manual de 09/10.
+        tam = _faixa(args.get("tamanho"), 30, 200, int)
+        if tam is not None:
+            aj["tamanho"] = tam
         patch = {"legenda": {"estilo": est, "ajustes": aj, "ativa": True}}
         ctx["aplicar"](patch)
-        return ("legenda no estilo %s%s" % (est, ", cor #" + cor if cor else ""),
+        return ("legenda no estilo %s%s%s"
+                % (est, ", cor #" + cor if cor else "",
+                   ", %d px" % tam if tam is not None else ""),
                 patch)
 
     if nome == "editar_texto_legenda":
