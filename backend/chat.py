@@ -73,7 +73,7 @@ def _arquivo(pasta: Path) -> Path:
     return pasta / "chat.json"
 
 
-def sanear(msgs: list[dict]) -> list[dict]:
+def sanear(msgs: list[dict], cortar_pendente: bool = True) -> list[dict]:
     """Tira do historico o que a API recusa, antes de ela recusar.
 
     POR QUE EXISTE: o modelo as vezes devolve um bloco de texto VAZIO. Nos
@@ -133,17 +133,30 @@ def sanear(msgs: list[dict]) -> list[dict]:
         if blocos:
             limpas.append({"role": papel, "content": blocos})
 
-    # Um `tool_use` sem resposta no fim do historico tambem derruba o
-    # proximo pedido. Corta a cauda ate sobrar conversa valida.
-    while limpas:
-        ultimo = limpas[-1]
-        c = ultimo.get("content")
-        if isinstance(c, list) and any(
-                b.get("type") == "tool_use" and b.get("id") in ids_abertos
-                for b in c):
-            limpas.pop()
-            continue
-        break
+    # Um `tool_use` sem resposta no fim derruba o proximo pedido -- MAS so
+    # quando ninguem vai responde-lo.
+    #
+    # CUIDADO, custou caro: a pausa para o navegador termina de proposito
+    # com um `tool_use` em aberto. Quando o navegador devolve o resultado,
+    # `conversar()` chama `historico()` e DEPOIS anexa o `tool_result`.
+    # Cortando a cauda na leitura, o pedido sumia, o resultado que chegava
+    # virava orfao e era descartado tambem -- o modelo recebia o pedido
+    # original de novo, sem saber que ja tinha agido, e repetia a
+    # ferramenta ate o limite. Medido: 12 e 20 repeticoes. As tres
+    # ferramentas de navegador ficaram inutilizaveis assim.
+    #
+    # Por isso a leitura e a gravacao passam `cortar_pendente=False`: o
+    # pedido em aberto e PARTE do estado, nao sujeira. Só o envio corta,
+    # porque ali a conversa ja esta fechada.
+    if cortar_pendente:
+        while limpas:
+            c = limpas[-1].get("content")
+            if isinstance(c, list) and any(
+                    b.get("type") == "tool_use" and b.get("id") in ids_abertos
+                    for b in c):
+                limpas.pop()
+                continue
+            break
     return limpas
 
 
@@ -155,7 +168,9 @@ def historico(pasta: Path) -> list[dict]:
         bruto = json.loads(f.read_text(encoding="utf-8")).get("mensagens") or []
     except (ValueError, OSError):
         return []
-    return sanear(bruto)
+    # cortar_pendente=False: um tool_use esperando o navegador e estado
+    # valido, nao sujeira. Ver o comentario em sanear().
+    return sanear(bruto, cortar_pendente=False)
 
 
 def gravar_historico(pasta: Path, mensagens: list[dict]) -> None:
@@ -166,7 +181,7 @@ def gravar_historico(pasta: Path, mensagens: list[dict]) -> None:
     # TODA chamada estourava UnboundLocalError e o gerador do SSE morria
     # calado: o navegador recebia metade do stream e nunca o `fim`. Nenhum
     # teste pegou porque nenhum chamava esta funcao. Agora ha um.
-    mensagens = sanear(mensagens)
+    mensagens = sanear(mensagens, cortar_pendente=False)
     try:
         pasta.mkdir(parents=True, exist_ok=True)
         _arquivo(pasta).write_text(json.dumps(

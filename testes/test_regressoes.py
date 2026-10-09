@@ -190,3 +190,47 @@ def test_gravar_historico_saneia_antes_do_disco(tmp_path):
         if isinstance(m["content"], list):
             for b in m["content"]:
                 assert b.get("text", "x").strip(), "bloco vazio foi para o disco"
+
+
+def test_retomada_do_navegador_nao_perde_o_pedido(tmp_path):
+    """A pausa para o navegador termina com um `tool_use` EM ABERTO.
+
+    Cortar esse pedido na leitura fazia o resultado que chegava virar
+    orfao, o modelo nao sabia que ja tinha agido, e repetia a ferramenta
+    ate o limite -- medido: 12 e 20 repeticoes. As tres ferramentas de
+    navegador ficaram inutilizaveis assim.
+    """
+    import chat
+    (tmp_path / "chat.json").write_text(json.dumps({"mensagens": [
+        {"role": "user", "content": "tira o trecho onde eu gaguejo"},
+        {"role": "assistant", "content": [
+            {"type": "tool_use", "id": "nav1", "name": "manter_trechos",
+             "input": {}}]},
+    ]}), encoding="utf-8")
+
+    msgs = chat.historico(tmp_path)
+    abertos = [b for m in msgs if isinstance(m["content"], list)
+               for b in m["content"] if b.get("type") == "tool_use"]
+    assert abertos, "o pedido ao navegador sumiu: a retomada vai girar em falso"
+
+    # a retomada anexa o resultado; agora o par fecha e o envio e valido
+    msgs.append({"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "nav1", "content": "2 trechos"}]})
+    pronto = chat.sanear(msgs)
+    ids = {b["id"] for m in pronto if isinstance(m["content"], list)
+           for b in m["content"] if b.get("type") == "tool_use"}
+    res = {b["tool_use_id"] for m in pronto if isinstance(m["content"], list)
+           for b in m["content"] if b.get("type") == "tool_result"}
+    assert ids == res == {"nav1"}, "o par pedido/resultado nao sobreviveu"
+
+
+def test_pedido_pendente_sai_so_no_envio():
+    """No envio a conversa esta fechada: pedido sem resposta derruba a API."""
+    import chat
+    pendente = [
+        {"role": "user", "content": "faz"},
+        {"role": "assistant", "content": [
+            {"type": "tool_use", "id": "x", "name": "f", "input": {}}]},
+    ]
+    assert len(chat.sanear(pendente, cortar_pendente=False)) == 2
+    assert len(chat.sanear(pendente)) == 1
