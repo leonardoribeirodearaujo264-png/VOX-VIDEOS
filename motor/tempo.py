@@ -287,3 +287,66 @@ def amostras_mantidas(cortes, duracao: float, fps: float,
     por_quadro = sr / fps
     return [[int(round(a * por_quadro)), int(round(b * por_quadro))]
             for a, b in quadros_mantidos(cortes, duracao, fps)]
+
+
+# ---------------------------------------------------------------- legenda ----
+def remapear_palavras(palavras, cortes, duracao: float) -> list[dict]:
+    """Palavras da transcricao: tempo da FONTE -> tempo da SAIDA.
+
+    A legenda e QUEIMADA no video depois do corte. No filtergraph a ordem e
+    `select` -> `setpts` -> `ass`, entao quando o libass desenha, o relogio
+    ja e o da SAIDA. O ASS, porem, nasce da transcricao crua, que esta em
+    tempo da FONTE -- e ninguem traduzia entre os dois.
+
+    O estrago, medido num video de 23,23 s cortado para 15,67 s: o ASS ia de
+    1,30 s a 19,72 s. A primeira legenda entrava 1,15 s atrasada, o desvio
+    crescia a cada corte, e os ultimos ~4 s de texto -- a frase de
+    fechamento -- nao tinham legenda nenhuma, porque caiam depois do fim do
+    arquivo. No meio sobravam buracos de legenda onde a fala era continua.
+
+    Palavra que caiu inteira num trecho removido desaparece, que e o certo:
+    ela nao esta mais no audio. Palavra cortada pela metade fica com a
+    metade que sobrou. Duas palavras separadas por um silencio removido
+    ficam encostadas, e e assim que tem de ser -- no arquivo final elas sao
+    mesmo seguidas, e o agrupador de `caption_styles` passa a ver o gap real
+    da saida em vez de um silencio que nao existe mais.
+
+    Serve tambem para a janela das previas: `-ss inicio -t dur` zera o
+    relogio, o que e o mesmo que manter um unico trecho [inicio, inicio+dur].
+    Entao nao ha dois mecanismos de deslocamento, so este.
+    """
+    tr = trechos(cortes, duracao)
+    if not tr:
+        return []
+
+    fora: list[dict] = []
+    for w in palavras:
+        try:
+            s = float(w.get("start", 0.0))
+            e = float(w.get("end", s))
+        except (TypeError, ValueError):
+            continue
+        if e < s:
+            s, e = e, s
+        degenerada = (e - s) <= EPS
+
+        ini = fim = None
+        acumulado = 0.0
+        for a, b in tr:
+            x, y = max(s, a), min(e, b)
+            # Palavra de duracao zero nao tem intersecao com largura, so
+            # pertencimento. Sem este caso ela seria descartada sempre.
+            dentro_dela = degenerada and a - EPS <= s <= b + EPS
+            if y - x > EPS or dentro_dela:
+                if ini is None:
+                    ini = acumulado + (x - a)
+                fim = acumulado + (y - a)
+            acumulado += b - a
+
+        if ini is None:
+            continue                      # sumiu junto com o trecho removido
+        nova = dict(w)
+        nova["start"] = round(ini, 6)
+        nova["end"] = round(max(fim, ini), 6)
+        fora.append(nova)
+    return fora

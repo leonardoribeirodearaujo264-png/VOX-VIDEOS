@@ -844,7 +844,9 @@ def edicao_automatica(pid: str):
 
         t.etapa(3, "gerando a legenda no estilo escolhido")
         motor.ass_do_projeto(q, tr, d / "captions" / "legenda.ass",
-                             *dimensoes(q.get("formato")))
+                             *dimensoes(q.get("formato")),
+                             blocos=(q["analise"]["blocos"]
+                                     if a.get("remover_silencios") else None))
 
         t.etapa(4, "preparando os cards de estilo")
         if not (derivados(d) / "thumbnails" / "frame_base.png").exists():
@@ -917,9 +919,26 @@ def exportar(pid: str, opcoes: dict | None = None):
                                 "modelo": dados["modelo"]}
             gravar(pid, q)
 
+        # Os trechos mantidos sao decididos AQUI, antes da legenda, porque a
+        # legenda e queimada depois do corte e precisa da mesma lista que o
+        # `select` vai receber. Corte feito pela pessoa (ou pelo "Fazer
+        # tudo") manda; so sem nenhum corte e que o silencio e medido agora
+        # -- medir e depois descartar era uma passada de audio jogada fora.
+        blocos = None
+        ativos = [[float(c["inicio"]), float(c["fim"])]
+                  for c in (q.get("cortes") or []) if c.get("ativo", True)]
+        if ativos:
+            blocos = sorted(ativos)
+        elif q["auto"].get("remover_silencios"):
+            a = q["auto"]
+            trechos = motor.silencios(src, float(a["silencio_limiar"]),
+                                      float(a["silencio_minimo"]))
+            blocos = motor.manter(float(q["video"]["duracao"]), trechos,
+                                  float(a["silencio_margem"]))
+
         t.etapa(3, "escrevendo a legenda palavra a palavra")
         ass = motor.ass_do_projeto(q, tr, d / "captions" / "legenda.ass",
-                                   larg, alt) if quer_legenda else None
+                                   larg, alt, blocos=blocos) if quer_legenda else None
 
         t.etapa(4, "montando marca d'agua e tratamento de audio")
         marca_png = None
@@ -946,18 +965,6 @@ def exportar(pid: str, opcoes: dict | None = None):
             r = motor.ferramenta("watermark", *args_m)
             if r.returncode != 0 or not marca_png.exists():
                 raise RuntimeError("marca falhou: " + (r.stderr or "")[-500:])
-
-        blocos = None
-        if q["auto"].get("remover_silencios"):
-            a = q["auto"]
-            trechos = motor.silencios(src, float(a["silencio_limiar"]),
-                                      float(a["silencio_minimo"]))
-            blocos = motor.manter(float(q["video"]["duracao"]), trechos,
-                                  float(a["silencio_margem"]))
-        ativos = [[float(c["inicio"]), float(c["fim"])]
-                  for c in (q.get("cortes") or []) if c.get("ativo", True)]
-        if ativos:
-            blocos = sorted(ativos)
 
         # ---- recorte da pessoa, so quando ha fundo ou cena ----
         fundo = {**composicao.FUNDO_PADRAO, **(q.get("fundo") or {})}
@@ -1263,8 +1270,11 @@ def previas_versoes(pid: str):
             t.etapa(1 + i, v["nome"])
             qv = versoes.aplicar(json.loads(json.dumps(q)), v)
             lv, av = dimensoes(qv.get("formato"))
+            # `-ss inicio -t dur` zera o relogio do clipe: para a legenda
+            # isso e o mesmo que manter so o trecho [inicio, inicio+dur].
             ass = motor.ass_do_projeto(
-                qv, tr, d / "captions" / ("_previa_%s.ass" % v["id"]), lv, av)
+                qv, tr, d / "captions" / ("_previa_%s.ass" % v["id"]), lv, av,
+                blocos=[[inicio, inicio + dur]])
 
             marca_png = None
             m = qv.get("marca") or {}

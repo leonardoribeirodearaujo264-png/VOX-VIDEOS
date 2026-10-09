@@ -11,6 +11,7 @@ original e escreve em renders/.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import subprocess
@@ -180,12 +181,22 @@ def manter(duracao: float, cortar: list[list[float]],
 
 # ---------------------------------------------------------------- legenda ----
 def ass_do_projeto(p: dict, transcript: Path, destino: Path,
-                   larg: int = 1080, alt: int = 1920) -> Path | None:
+                   larg: int = 1080, alt: int = 1920,
+                   blocos: list[list[float]] | None = None) -> Path | None:
     """Gera o ASS usando o MESMO motor do preview: um unico renderizador.
 
     `larg`/`alt` sao o quadro de saida. O preset guarda posicao em
     PORCENTAGEM, entao o mesmo preset serve para o vertical e para o
     YouTube -- o que muda e so o tamanho do canvas.
+
+    `blocos` sao os trechos MANTIDOS em tempo da FONTE: a MESMA lista que vai
+    para o `select` do filtergraph. Ela e obrigatoria quando o video e
+    cortado, porque o libass desenha DEPOIS do `select`+`setpts`, ou seja no
+    relogio da SAIDA, enquanto a transcricao esta no da FONTE. Sem traduzir,
+    a legenda atrasa um pouco mais a cada corte e o texto que cai depois da
+    nova duracao nao aparece nunca. Quem chama tem de passar a mesma lista
+    que mandou para o grafo -- nao uma lista recalculada, que poderia
+    divergir.
     """
     leg = p.get("legenda") or {}
     estilo = leg.get("estilo")
@@ -194,7 +205,28 @@ def ass_do_projeto(p: dict, transcript: Path, destino: Path,
     preset = PRESETS_LEG / ("%s.json" % estilo)
     if not preset.exists():
         raise RuntimeError("preset inexistente: %s" % estilo)
-    args = [str(transcript), "--preset", str(preset), "--out", str(destino),
+
+    palavras = transcript
+    if blocos:
+        bruto = json.loads(transcript.read_text(encoding="utf-8"))
+        originais = bruto.get("words") or []
+        # A duracao nunca pode encurtar os blocos: `trechos()` prende tudo
+        # dentro dela, e um projeto com duracao ausente apagaria a legenda
+        # inteira em silencio.
+        dur = float((p.get("video") or {}).get("duracao") or 0.0)
+        dur = max(dur, max(float(b) for _, b in blocos))
+        bruto["words"] = tempo.remapear_palavras(originais, blocos, dur)
+        if originais and not bruto["words"]:
+            logging.getLogger("vox").warning(
+                "legenda vazia: nenhuma das %d palavras sobreviveu aos "
+                "cortes", len(originais))
+            return None
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        palavras = destino.with_name(destino.stem + ".saida.json")
+        palavras.write_text(json.dumps(bruto, ensure_ascii=False),
+                            encoding="utf-8")
+
+    args = [str(palavras), "--preset", str(preset), "--out", str(destino),
             "--largura", str(int(larg)), "--altura", str(int(alt))]
     for k, v in (leg.get("ajustes") or {}).items():
         if isinstance(v, bool):
