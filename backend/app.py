@@ -866,10 +866,20 @@ def edicao_automatica(pid: str):
             q["legenda"]["estilo"] = "01-reels-impacto"
 
         t.etapa(3, "gerando a legenda no estilo escolhido")
+        # Mesma regra do export: corte existente (do usuario ou o que esta
+        # rota acabou de gravar) manda; os blocos medidos so valem quando
+        # nao ha corte nenhum. Sem isto, num projeto com cortes manuais os
+        # cards de estilo sairiam com a legenda na regua errada.
+        ativos = [[float(c["inicio"]), float(c["fim"])]
+                  for c in (q.get("cortes") or []) if c.get("ativo", True)]
+        if ativos:
+            blocos_leg = sorted(ativos)
+        elif a.get("remover_silencios"):
+            blocos_leg = q["analise"]["blocos"]
+        else:
+            blocos_leg = None
         motor.ass_do_projeto(q, tr, d / "captions" / "legenda.ass",
-                             *dimensoes(q.get("formato")),
-                             blocos=(q["analise"]["blocos"]
-                                     if a.get("remover_silencios") else None))
+                             *dimensoes(q.get("formato")), blocos=blocos_leg)
 
         t.etapa(4, "preparando os cards de estilo")
         if not (derivados(d) / "thumbnails" / "frame_base.png").exists():
