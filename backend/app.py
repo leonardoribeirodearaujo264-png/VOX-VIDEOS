@@ -364,6 +364,19 @@ PROJETO_BASE = {
 }
 
 
+# Tarefas que NAO disputam arquivo com as outras: proxy e analise de
+# silencio so escrevem em derivados (cache), e o resultado delas nao
+# depende de nada que a transcricao ou o render mude.
+#
+# A distincao passou a importar quando as duas viraram tarefa de verdade.
+# Antes elas eram chamadas sincronas, nao apareciam em `do_projeto` e por
+# isso nunca bloquearam nada. Se entrassem na mesma conta das pesadas,
+# abrir um projeto de 30 minutos (que gera proxy sozinho) passaria a
+# recusar "Transcrever" por 4 minutos, com um 409 que o cliente nao tem
+# como entender.
+TAREFAS_LEVES = ("proxy", "silencios")
+
+
 def exigir_livre(pid: str) -> None:
     """Uma tarefa pesada por projeto.
 
@@ -372,11 +385,80 @@ def exigir_livre(pid: str) -> None:
     quem clicou recebe um MP4 sem moov atom. Mesmo motivo vale para
     transcricao e edicao automatica, que disputam captions/.
     """
-    ativas = tarefas.do_projeto(pid)
+    ativas = [x for x in tarefas.do_projeto(pid)
+              if x["tipo"] not in TAREFAS_LEVES]
     if ativas:
         raise HTTPException(
             409, "ja existe uma tarefa deste projeto em andamento: %s"
                  % ativas[0]["tipo"])
+
+
+def exigir_livre_do_tipo(pid: str, tipo: str) -> None:
+    """Duas tarefas leves IGUAIS no mesmo projeto, isso sim colide.
+
+    Dois proxies escrevem no mesmo preview.mp4; duas analises de silencio
+    gastam os 4 nucleos para chegar ao mesmo numero.
+    """
+    if any(x["tipo"] == tipo for x in tarefas.do_projeto(pid)):
+        raise HTTPException(409, "ja existe %s em andamento neste projeto"
+                                 % tipo)
+
+
+def _mmss(segundos: float) -> str:
+    s = max(0, int(round(segundos)))
+    return "%d:%02d" % (s // 60, s % 60)
+
+
+def cancelador(t):
+    """O `cancelado()` que as funcoes do motor esperam, ligado a esta tarefa.
+
+    O registro do pedido mora em tarefas.py (e o mesmo que o chat usa para
+    parar uma rodada): um lugar so para "quem cancela escreve, quem
+    trabalha le", com a chave sendo o id da tarefa.
+    """
+    return lambda: tarefas.cancelado(t.id)
+
+
+def esperar_tarefa(inicio: dict, limite: float = 7200) -> dict:
+    """Roda uma tarefa e espera por ela, devolvendo o `resultado`.
+
+    Serve os endpoints que ja existiam SINCRONOS e cuja resposta a
+    interface usa direto -- proxy e silencios. Eles continuam devolvendo o
+    mesmo JSON de antes; o que muda e que por baixo agora ha uma tarefa, e
+    com ela progresso observavel em /api/tarefas/<id> e cancelamento.
+    Trocar a forma da resposta exigiria mexer no frontend, que e de outra
+    frente de trabalho.
+    """
+    tid = inicio["id"]
+    fim = time.time() + limite
+    while time.time() < fim:
+        t = tarefas.ver(tid)
+        if t is None:
+            raise HTTPException(500, "a tarefa %s desapareceu" % tid)
+        if t["estado"] == "ok":
+            return t.get("resultado") or {}
+        if t["estado"] == "erro":
+            raise HTTPException(500, t.get("erro") or "a tarefa falhou")
+        time.sleep(0.3)
+    raise HTTPException(504, "a tarefa %s passou de %ds" % (tid, limite))
+
+
+@app.post("/api/tarefas/{tid}/cancelar")
+def cancelar_tarefa(tid: str):
+    """Pede para a tarefa parar. Nao mata nada.
+
+    Quem esta trabalhando ve o pedido, termina o bloco em que esta, grava o
+    que ja fez e sai. Por isso cancelar uma transcricao de 30 minutos no
+    minuto 20 nao joga 20 minutos fora: eles ficam no disco e a proxima
+    tentativa retoma deles.
+    """
+    t = tarefas.ver(tid)
+    if t is None:
+        raise HTTPException(404, "tarefa nao encontrada: %s" % tid)
+    if t["estado"] != "rodando":
+        return {"ok": True, "estado": t["estado"], "ja_terminou": True}
+    tarefas.pedir_cancelamento(tid)
+    return {"ok": True, "estado": "rodando", "cancelando": True}
 
 
 def com_padroes(p: dict) -> dict:
@@ -518,7 +600,23 @@ async def criar(file: UploadFile = File(...)):
 
 @app.get("/api/projetos/{pid}")
 def obter(pid: str):
-    return conferir_etapas(com_padroes(ler(pid)))
+    """O projeto, mais o que sobrou de uma transcricao interrompida.
+
+    Sem este campo o cliente nao tem como saber que 40% do trabalho de
+    meia hora esta guardado no disco esperando por ele: a tela ofereceria
+    "Transcrever" como se fosse do zero. Fica so aqui, e nao na listagem,
+    porque custa uma olhada no disco por projeto.
+    """
+    p = conferir_etapas(com_padroes(ler(pid)))
+    d = proj_dir(pid)
+    try:
+        pend = motor.transcricao_pendente(
+            d / "captions" / "transcript.json",
+            d / "source" / p["video"]["arquivo"])
+    except (KeyError, TypeError, OSError):
+        pend = None
+    p["transcricao_pendente"] = pend
+    return p
 
 
 @app.patch("/api/projetos/{pid}")
@@ -577,6 +675,25 @@ def remover(pid: str):
 
 @app.post("/api/projetos/{pid}/proxy")
 def gerar_proxy(pid: str, refazer: bool = False):
+    """Espera o proxy ficar pronto e devolve o projeto, como sempre fez."""
+    return esperar_tarefa(iniciar_proxy(pid, refazer), limite=3600)
+
+
+@app.post("/api/projetos/{pid}/proxy/tarefa")
+def gerar_proxy_tarefa(pid: str, refazer: bool = False):
+    """O mesmo proxy, devolvendo a TAREFA em vez de esperar por ela.
+
+    Existe para a interface poder mostrar a barra do proxy e um botao de
+    cancelar. Num video de 30 minutos a copia de edicao leva minutos; hoje
+    a tela so diz "ocupado" e nao ha como desistir.
+
+    O endpoint antigo continua devolvendo o projeto pronto, porque e isso
+    que a tela usa hoje -- e o arquivo da tela e de outra frente.
+    """
+    return iniciar_proxy(pid, refazer)
+
+
+def iniciar_proxy(pid: str, refazer: bool = False) -> dict:
     """Copia leve do video para o navegador reproduzir.
 
     Existe por dois motivos reais: o navegador nao decodifica HEVC (o que o
@@ -592,9 +709,11 @@ def gerar_proxy(pid: str, refazer: bool = False):
     d = proj_dir(pid)
     src = d / "source" / p["video"]["arquivo"]
     dst = derivados(d) / "proxy" / "preview.mp4"
-    if dst.exists() and not refazer:
-        p["etapas"]["proxy"] = True
-        return gravar(pid, p)
+    # A resposta sai do MESMO lugar nos dois casos -- ja pronto ou recem
+    # feito -- porque os dois endpoints (o que espera e o que devolve a
+    # tarefa) tem de ter a mesma forma. Com um `return` aqui, o endpoint
+    # novo devolvia as vezes uma tarefa e as vezes um projeto.
+    ja_pronto = dst.exists() and not refazer
 
     # Tres niveis, medidos neste video (SSIM contra o original, 1080x1920):
     #   480 CRF26 -> 0,956 | 1,4 MB  | decodificacao 1,0x
@@ -619,21 +738,50 @@ def gerar_proxy(pid: str, refazer: bool = False):
     vf = escala
     if v["hdr"]:
         vf = motor.TONEMAP + "," + motor.SETPARAMS + "," + escala
-    t0 = time.time()
-    r = ff(["-y", "-i", str(src), "-vf", vf, "-c:v", "libx264", "-preset",
-            "veryfast", "-crf", crf, "-pix_fmt", "yuv420p",
-            "-colorspace", "bt709", "-color_primaries", "bt709",
-            "-color_trc", "bt709", "-color_range", "tv",
-            "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(dst)],
-           timeout=3600)
-    if r.returncode != 0 or not dst.exists():
-        raise HTTPException(500, "proxy falhou: " + r.stderr[-600:])
-    info = dados_video(dst)
-    p["etapas"]["proxy"] = True
-    p["proxy"] = {"arquivo": "preview.mp4", "segundos": round(time.time() - t0, 1),
-                  "largura": info["largura"], "altura": info["altura"],
-                  "tamanho_mb": info["tamanho_mb"]}
-    return gravar(pid, p)
+    dur = float(v.get("duracao") or 0)
+
+    def trabalho(t):
+        if ja_pronto:
+            q = com_padroes(ler(pid))
+            q["etapas"]["proxy"] = True
+            return gravar(pid, q)
+        t.etapa(0, "preparando a copia de edicao")
+        t0 = time.time()
+        # Escreve num nome provisorio e so depois renomeia. Sem isto, fechar
+        # o app no meio deixava um preview.mp4 TRUNCADO -- e `dst.exists()`
+        # na proxima abertura dizia "proxy pronto". O cliente via um video
+        # que parava no meio e nenhuma forma de perceber por que.
+        parte = dst.with_suffix(".parte.mp4")
+        parte.parent.mkdir(parents=True, exist_ok=True)
+        parte.unlink(missing_ok=True)
+        r = motor.ff_ao_vivo(
+            ["-y", "-i", str(src), "-vf", vf, "-c:v", "libx264", "-preset",
+             "veryfast", "-crf", crf, "-pix_fmt", "yuv420p",
+             "-colorspace", "bt709", "-color_primaries", "bt709",
+             "-color_trc", "bt709", "-color_range", "tv",
+             "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
+             str(parte)],
+            duracao=dur,
+            aofracao=lambda f: t.progresso_na_etapa(
+                f, "copia de edicao: %s de %s" % (_mmss(f * dur), _mmss(dur))),
+            cancelado=cancelador(t), timeout=3600)
+        if r.returncode != 0 or not parte.exists():
+            parte.unlink(missing_ok=True)
+            raise RuntimeError("proxy falhou: " + (r.stderr or "")[-600:])
+        os.replace(parte, dst)
+
+        info = dados_video(dst)
+        q = com_padroes(ler(pid))
+        q["etapas"]["proxy"] = True
+        q["proxy"] = {"arquivo": "preview.mp4",
+                      "segundos": round(time.time() - t0, 1),
+                      "largura": info["largura"], "altura": info["altura"],
+                      "tamanho_mb": info["tamanho_mb"]}
+        return gravar(pid, q)
+
+    exigir_livre_do_tipo(pid, "proxy")
+    return tarefas.iniciar("proxy", ["Preparando a copia de edicao"],
+                           trabalho, pid)
 
 
 @app.get("/api/projetos/{pid}/midia/{tipo}")
@@ -701,6 +849,28 @@ def arquivo(pid: str, sub: str, nome: str):
 
 
 # ------------------------------------------------------------ transcricao ----
+def progresso_da_fala(t):
+    """Traduz o progresso por BLOCO da transcricao para a barra da tarefa.
+
+    O numero que interessa a quem espera nao e "bloco 7 de 15": e quanto do
+    audio ja foi reconhecido e quanto falta. Por isso a mensagem traz os
+    dois tempos. Antes a barra ficava em 20% por 28 minutos.
+    """
+    def andar(d: dict) -> None:
+        if d.get("fase") == "audio":
+            t.progresso_na_etapa(0.0, "extraindo o audio do video")
+            return
+        total = float(d.get("total_s") or 0)
+        feito = float(d.get("feito_s") or 0)
+        if total <= 0:
+            return
+        msg = "fala reconhecida: %s de %s" % (_mmss(feito), _mmss(total))
+        if d.get("blocos"):
+            msg += "  (bloco %d de %d)" % (d.get("bloco") or 0, d["blocos"])
+        t.progresso_na_etapa(min(0.999, feito / total), msg)
+    return andar
+
+
 @app.post("/api/projetos/{pid}/transcrever")
 def transcrever(pid: str, opcoes: dict | None = None):
     exigir_livre(pid)
@@ -710,11 +880,19 @@ def transcrever(pid: str, opcoes: dict | None = None):
     src = d / "source" / p["video"]["arquivo"]
     destino = d / "captions" / "transcript.json"
 
+    pendente = motor.transcricao_pendente(destino, src)
+
     def trabalho(t):
         t.etapa(0, "extraindo audio e reconhecendo a fala")
+        if pendente:
+            t.etapa(0, "retomando de %d%%: %d de %d blocos ja estavam prontos"
+                       % (round(100 * pendente["fracao"]),
+                          pendente["prontos"], pendente["blocos"]))
         dados = motor.transcrever(src, destino,
                                   opcoes.get("idioma", "pt"),
-                                  opcoes.get("modelo", "small"))
+                                  opcoes.get("modelo", "small"),
+                                  aoandar=progresso_da_fala(t),
+                                  cancelado=cancelador(t))
         t.etapa(1, "gravando no projeto")
         q = com_padroes(ler(pid))
         q["etapas"]["transcricao"] = True
@@ -789,20 +967,75 @@ def galeria(pid: str):
 
 
 # --------------------------------------------------------------- silencio ----
-@app.post("/api/projetos/{pid}/silencios")
-def analisar_silencios(pid: str):
+def cache_analise(pid: str) -> Path:
+    """Onde a analise de silencio deste projeto fica guardada.
+
+    No cache, e nao no projeto: e derivado do video e se refaz em um
+    comando. Mas guardado, porque num .mp4 de 30 min e 2 GB a analise leva
+    93 segundos -- e "Analisar silencios" seguido de "Fazer tudo" pagava
+    isso duas vezes.
+    """
+    return derivados(proj_dir(pid)) / "analise" / "silencios.json"
+
+
+def medir_silencios(pid: str, t=None) -> dict:
+    """Silencios e blocos que ficam. O mesmo calculo para os dois caminhos."""
     p = com_padroes(ler(pid))
     d = proj_dir(pid)
     src = d / "source" / p["video"]["arquivo"]
     a = p["auto"]
-    trechos = motor.silencios(src, float(a["silencio_limiar"]),
-                              float(a["silencio_minimo"]))
     dur = float(p["video"]["duracao"])
+    trechos = motor.silencios(
+        src, float(a["silencio_limiar"]), float(a["silencio_minimo"]),
+        duracao=dur, cache=cache_analise(pid),
+        aofracao=(lambda f: t.progresso_na_etapa(
+            f, "audio analisado: %s de %s" % (_mmss(f * dur), _mmss(dur))))
+        if t is not None else None,
+        cancelado=cancelador(t) if t is not None else None)
     fica = motor.manter(dur, trechos, float(a["silencio_margem"]))
     nova = sum(b - x for x, b in fica)
     return {"silencios": trechos, "blocos": fica,
             "duracao_atual": round(dur, 2), "duracao_nova": round(nova, 2),
             "economia": round(dur - nova, 2)}
+
+
+@app.post("/api/projetos/{pid}/silencios")
+def analisar_silencios(pid: str):
+    """Mesma resposta de sempre; por baixo, uma tarefa que da progresso.
+
+    Num video de 30 minutos isto levava 93 segundos sem nenhum sinal de
+    vida e sem como desistir. Agora anda e aceita cancelamento, e o
+    resultado fica em cache para a proxima vez.
+    """
+    exigir_livre_do_tipo(pid, "silencios")
+    proj_dir(pid)
+
+    def trabalho(t):
+        t.etapa(0, "medindo os silencios")
+        return medir_silencios(pid, t)
+
+    return esperar_tarefa(
+        tarefas.iniciar("silencios", ["Analisando o audio"], trabalho, pid),
+        limite=3600)
+
+
+@app.post("/api/projetos/{pid}/silencios/tarefa")
+def analisar_silencios_tarefa(pid: str):
+    """A mesma analise, devolvendo a TAREFA em vez de esperar por ela.
+
+    Par do /proxy/tarefa, e pelo mesmo motivo: num video de 30 minutos
+    isto leva minutos e a tela precisa poder mostrar barra e cancelar. O
+    endpoint sem /tarefa continua devolvendo o resultado pronto, que e o
+    que a tela usa hoje.
+    """
+    exigir_livre_do_tipo(pid, "silencios")
+    proj_dir(pid)
+
+    def trabalho(t):
+        t.etapa(0, "medindo os silencios")
+        return medir_silencios(pid, t)
+
+    return tarefas.iniciar("silencios", ["Analisando o audio"], trabalho, pid)
 
 
 # ------------------------------------------------------- edicao automatica ----
@@ -823,10 +1056,11 @@ def edicao_automatica(pid: str):
         q = com_padroes(ler(pid))
         t.etapa(0, "medindo silencios e nivel do audio")
         a = q["auto"]
-        trechos = motor.silencios(src, float(a["silencio_limiar"]),
-                                  float(a["silencio_minimo"]))
         dur = float(q["video"]["duracao"])
-        fica = motor.manter(dur, trechos, float(a["silencio_margem"]))
+        # medir_silencios: o mesmo calculo, com cache, barra e cancelamento
+        # -- num .mp4 de 30 min isto levava 93s parado em 0%.
+        medida = medir_silencios(pid, t)
+        trechos, fica = medida["silencios"], medida["blocos"]
         q["analise"] = {"silencios": trechos, "blocos": fica}
 
         # APLICA o corte, nao so mede.
@@ -854,8 +1088,14 @@ def edicao_automatica(pid: str):
                            for i, (x, y) in enumerate(fica)]
 
         t.etapa(1, "reconhecendo a fala")
+        pend = motor.transcricao_pendente(tr, src)
+        if pend:
+            t.etapa(1, "retomando a fala de %d%%"
+                       % round(100 * pend["fracao"]))
         if not tr.exists():
-            dados = motor.transcrever(src, tr)
+            dados = motor.transcrever(src, tr,
+                                      aoandar=progresso_da_fala(t),
+                                      cancelado=cancelador(t))
             q["etapas"]["transcricao"] = True
             q["transcricao"] = {"palavras": len(dados["words"]),
                                 "idioma": dados["idioma"],
@@ -949,7 +1189,9 @@ def exportar(pid: str, opcoes: dict | None = None):
         t.etapa(2, "garantindo a transcricao")
         quer_legenda = q["legenda"].get("ativa", True) and q["legenda"].get("estilo")
         if quer_legenda and not tr.exists():
-            dados = motor.transcrever(src, tr)
+            dados = motor.transcrever(src, tr,
+                                      aoandar=progresso_da_fala(t),
+                                      cancelado=cancelador(t))
             q["etapas"]["transcricao"] = True
             q["transcricao"] = {"palavras": len(dados["words"]),
                                 "idioma": dados["idioma"],
@@ -1155,13 +1397,28 @@ def exportar(pid: str, opcoes: dict | None = None):
                                     stdout=subprocess.PIPE, stderr=ferr,
                                     text=True, env=ENV, cwd=str(d / "captions"),
         creationflags=caminhos.SEM_JANELA)
+            pedido_em = None
             for linha in proc.stdout:
                 m2 = re.match(r"out_time_us=(\d+)", linha.strip())
                 if m2 and total > 0:
                     seg = int(m2.group(1)) / 1e6
                     t.progresso_na_etapa(seg / total,
                                          "%.1fs de %.1fs" % (seg, total))
+                # Cancelar um render de 30 minutos no meio: pede ao ffmpeg
+                # para terminar e, se ele nao sair, mata. Diferente da
+                # transcricao, aqui nao ha o que aproveitar do arquivo pela
+                # metade -- ele e apagado logo abaixo.
+                if tarefas.cancelado(t.id) and pedido_em is None:
+                    pedido_em = time.time()
+                    proc.terminate()
+                if pedido_em and time.time() - pedido_em > 10:
+                    proc.kill()
+                    break
             proc.wait()
+        if tarefas.cancelado(t.id):
+            saida.unlink(missing_ok=True)
+            raise motor.Cancelado("exportacao cancelada; o arquivo pela "
+                                  "metade foi apagado")
         if proc.returncode != 0:
             cauda = log.read_text(encoding="utf-8", errors="replace")
             raise RuntimeError(
@@ -1535,7 +1792,11 @@ def ia_editar(pid: str, corpo: dict | None = None):
             palavras = []
 
     try:
-        r = ia_edicao.planejar(p, palavras)
+        # cache por trecho: num video longo o plano sao 5 chamadas pagas;
+        # se a conexao cair na terceira, a proxima tentativa paga so o que
+        # falta. Fica no cache do projeto porque e derivado da transcricao.
+        r = ia_edicao.planejar(p, palavras,
+                               cache=derivados(d) / "analise" / "ia")
     except ia.ErroIA as e:
         raise HTTPException(400, "%s %s" % (e, e.acao))
 
@@ -1743,6 +2004,18 @@ def ver_tarefa(tid: str):
     t = tarefas.ver(tid)
     if not t:
         raise HTTPException(404, "tarefa nao encontrada")
+    # LER antes de esquecer. Na primeira versao a ordem era o contrario: a
+    # linha de baixo apagava o pedido e a de cima devolvia False -- entao a
+    # tela nunca chegava a saber que a tarefa tinha sido CANCELADA, e
+    # mostrava "erro" puro, que e outra coisa.
+    pediram = tarefas.cancelado(tid)
+    rodando = t["estado"] == "rodando"
+    t["cancelando"] = pediram and rodando      # pedido aceito, parando
+    t["cancelado"] = pediram and not rodando   # parou por causa do pedido
+    if not rodando:
+        # O pedido morre com a tarefa. Deixa-lo para tras faria o conjunto
+        # crescer por toda a sessao sem dono.
+        tarefas.esquecer_cancelamento(tid)
     return t
 
 

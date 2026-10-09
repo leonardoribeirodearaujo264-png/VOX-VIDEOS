@@ -14,8 +14,10 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import sys
+import time
 import unicodedata
 from pathlib import Path
 
@@ -40,6 +42,21 @@ TONEMAP = ("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
 SETPARAMS = ("setparams=color_primaries=bt709:color_trc=bt709:"
              "colorspace=bt709:range=tv")
 
+# Codigo de saida que o transcribe_local usa para dizer "a pessoa
+# desistiu", em vez de "quebrei". Tem de bater com o `sys.exit(7)` de la.
+CODIGO_CANCELADO = 7
+
+
+def transcricao_marca() -> str:
+    """O prefixo das linhas de progresso do transcribe_local.
+
+    Lido de la, e nao copiado para ca: duas copias da mesma string em
+    arquivos diferentes e uma delas envelhecer silenciosamente.
+    """
+    sys.path.insert(0, str(BIN))
+    import transcribe_local
+    return transcribe_local.MARCA_PROGRESSO
+
 
 def rodar(args: list[str], timeout: int = 7200) -> subprocess.CompletedProcess:
     # creationflags: sem ele, cada ffmpeg abre uma janela de console preta
@@ -55,6 +72,121 @@ def ff(args: list[str], timeout: int = 7200) -> subprocess.CompletedProcess:
 
 def ferramenta(nome: str, *args: str, timeout: int = 7200):
     return rodar([PY, str(BIN / (nome + ".py")), *args], timeout)
+
+
+class Cancelado(RuntimeError):
+    """O trabalho foi interrompido de proposito. Nao e falha."""
+
+
+# Quanto esperar o filho sair sozinho depois de pedir para parar.
+#
+# Pedir e matar sao coisas diferentes e a diferenca importa: a transcricao,
+# avisada, grava o bloco em que esta e sai -- esse bloco nao precisa ser
+# refeito depois. Morta no meio, o bloco se perde. 20s cobrem o bloco de
+# 120s mais folga; passando disso, mata, porque nao da para deixar um
+# ffmpeg orfao comendo os 4 nucleos da maquina.
+ESPERA_PARA_MORRER = 20.0
+
+
+def rodar_ao_vivo(args: list[str], aolinha=None, cancelado=None,
+                  bandeira: Path | None = None, timeout: int = 7200,
+                  intervalo: float = 0.25) -> subprocess.CompletedProcess:
+    """Como `rodar`, mas lendo a saida LINHA A LINHA enquanto acontece.
+
+    `subprocess.run(capture_output=True)` so devolve quando o processo
+    termina. Numa transcricao de 28 minutos isso significa que o progresso
+    que a ferramenta imprime chega todo de uma vez, no fim, quando nao
+    serve mais para nada.
+
+    `bandeira` e o arquivo que a ferramenta observa para saber que deve
+    parar. Com ela, cancelar e um pedido: o filho termina o que esta
+    fazendo, grava, e sai -- entao nada do trabalho ja feito se perde.
+    Sem ela (ou se o filho ignorar), vai `terminate` e, no limite, `kill`.
+    """
+    linhas: list[str] = []
+    p = subprocess.Popen(args, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, text=True,
+                         encoding="utf-8", errors="replace",
+                         bufsize=1, env=ENV,
+                         creationflags=caminhos.SEM_JANELA)
+
+    import threading
+
+    def drenar(fluxo, destino: list[str], chama: bool) -> None:
+        # Numa thread: ler stdout e stderr no mesmo laco daria impasse
+        # quando um dos dois enchesse o buffer do sistema.
+        for linha in iter(fluxo.readline, ""):
+            destino.append(linha)
+            if chama and aolinha is not None:
+                try:
+                    aolinha(linha.rstrip("\r\n"))
+                except Exception:
+                    pass          # progresso nunca derruba o trabalho
+        fluxo.close()
+
+    erros: list[str] = []
+    ths = [threading.Thread(target=drenar, args=(p.stdout, linhas, True),
+                            daemon=True),
+           threading.Thread(target=drenar, args=(p.stderr, erros, False),
+                            daemon=True)]
+    for t in ths:
+        t.start()
+
+    limite = time.monotonic() + timeout
+    pedido_em: float | None = None
+    while p.poll() is None:
+        if cancelado is not None and cancelado() and pedido_em is None:
+            pedido_em = time.monotonic()
+            if bandeira is not None:
+                try:
+                    bandeira.parent.mkdir(parents=True, exist_ok=True)
+                    bandeira.write_text("cancelado", encoding="utf-8")
+                except OSError:
+                    p.terminate()
+            else:
+                p.terminate()
+        if pedido_em is not None and time.monotonic() - pedido_em > ESPERA_PARA_MORRER:
+            p.kill()
+            break
+        if time.monotonic() > limite:
+            p.kill()
+            raise subprocess.TimeoutExpired(args, timeout)
+        time.sleep(intervalo)
+
+    p.wait()
+    for t in ths:
+        t.join(timeout=5)
+    return subprocess.CompletedProcess(args, p.returncode, "".join(linhas),
+                                       "".join(erros))
+
+
+def ff_ao_vivo(args: list[str], duracao: float, aofracao=None,
+               cancelado=None, timeout: int = 7200):
+    """FFmpeg com progresso de verdade, em fracao de 0 a 1.
+
+    `-progress pipe:1` faz o ffmpeg escrever `out_time_us=...` a cada
+    meio segundo. Dividido pela duracao, da a fracao pronta -- que e o que
+    a barra precisa. Sem isto, exportar 30 minutos de video e uma barra
+    parada: o cliente nao sabe se faltam dois minutos ou vinte.
+    """
+    def aolinha(linha: str) -> None:
+        if aofracao is None or duracao <= 0:
+            return
+        if linha.startswith("out_time_us=") or linha.startswith("out_time_ms="):
+            try:
+                v = float(linha.split("=", 1)[1])
+            except ValueError:
+                return
+            # out_time_us e microssegundos; out_time_ms, apesar do nome,
+            # tambem vem em microssegundos no ffmpeg. Os dois dividem por 1e6.
+            aofracao(max(0.0, min(1.0, (v / 1e6) / duracao)))
+
+    r = rodar_ao_vivo([caminhos.ffmpeg_exe(), "-hide_banner", "-nostats",
+                       "-progress", "pipe:1", *args],
+                      aolinha=aolinha, cancelado=cancelado, timeout=timeout)
+    if cancelado is not None and cancelado():
+        raise Cancelado("cancelado durante o ffmpeg")
+    return r
 
 
 # ------------------------------------------------------------ hardware ----
@@ -99,20 +231,65 @@ def params_encoder(qualidade: str, escolhido: str) -> list[str]:
 
 
 # ----------------------------------------------------------- transcricao ----
+def caminho_transcricao_crua(destino: Path, src: Path) -> Path:
+    """Onde o transcribe_local grava o JSON cru desta origem.
+
+    Antes isto era um `rglob("*.json")` em busca do primeiro arquivo com
+    "words" dentro. Funcionava por acidente: era o unico JSON ali. Com a
+    transcricao em blocos passou a haver `bloco_0003.json` -- que TAMBEM
+    tem "words", e so de um pedaco do video. A busca podia devolver 2
+    minutos de fala em vez de 30. O nome e deduzivel; nao ha por que
+    procurar.
+    """
+    return destino.parent / "transcripts" / (src.stem + ".json")
+
+
+def pasta_parcial(destino: Path, src: Path) -> Path:
+    """Blocos de uma transcricao interrompida, esperando a retomada."""
+    return caminho_transcricao_crua(destino, src).with_suffix(".parcial")
+
+
+def bandeira_cancelar(destino: Path, src: Path) -> Path:
+    return pasta_parcial(destino, src) / "CANCELAR"
+
+
 def transcrever(src: Path, destino: Path, idioma: str = "pt",
-                modelo: str = "small") -> dict:
+                modelo: str = "small", aoandar=None, cancelado=None) -> dict:
     """--no-vad e obrigatorio: com o VAD ligado o faster-whisper devolve os
     tempos numa linha comprimida (33,1s de audio voltavam como 25,9s) e a
-    legenda sai adiantada em relacao a fala."""
+    legenda sai adiantada em relacao a fala.
+
+    `aoandar(dict)` recebe o progresso que a ferramenta imprime, bloco a
+    bloco. `cancelado()` sendo True faz a ferramenta parar deixando os
+    blocos prontos no disco -- a proxima chamada retoma dali.
+    """
     destino.parent.mkdir(parents=True, exist_ok=True)
-    r = ferramenta("transcribe_local", str(src), "--edit-dir",
-                   str(destino.parent), "--language", idioma,
-                   "--model", modelo, "--no-vad", "--force")
+    bandeira = bandeira_cancelar(destino, src)
+    bandeira.unlink(missing_ok=True)   # sobra de um cancelamento anterior
+
+    def aolinha(linha: str) -> None:
+        if not linha.startswith(transcricao_marca()):
+            return
+        try:
+            d = json.loads(linha[len(transcricao_marca()):])
+        except ValueError:
+            return
+        if aoandar is not None:
+            aoandar(d)
+
+    r = rodar_ao_vivo(
+        [PY, str(BIN / "transcribe_local.py"), str(src), "--edit-dir",
+         str(destino.parent), "--language", idioma, "--model", modelo,
+         "--no-vad", "--force", "--cancelar-se", str(bandeira)],
+        aolinha=aolinha, cancelado=cancelado, bandeira=bandeira)
+    bandeira.unlink(missing_ok=True)
+
+    if r.returncode == CODIGO_CANCELADO:
+        raise Cancelado("transcricao cancelada; os blocos prontos ficaram "
+                        "no disco e a proxima vez retoma deles")
     if r.returncode != 0:
         raise RuntimeError("transcricao falhou: " + (r.stderr or "")[-700:])
-    # o transcribe_local grava em <edit-dir>/transcripts/<nome>.json, nao na
-    # raiz do edit-dir; por isso a busca e recursiva e ignora o proprio
-    # destino, que ainda nao existe nesta altura
+
     # Transcricao VAZIA nao e falha: e um video sem fala. Musica, ruido
     # ambiente, uma tela gravada em silencio -- tudo isso produz zero
     # palavras, e o editor tem de seguir sem legenda em vez de recusar o
@@ -121,23 +298,19 @@ def transcrever(src: Path, destino: Path, idioma: str = "pt",
     #
     # Falha de verdade e a ferramenta quebrar (returncode) ou nao gravar
     # JSON nenhum -- ai o motor de transcricao esta com problema.
+    cru = caminho_transcricao_crua(destino, src)
     achado = None
-    for f in sorted(destino.parent.rglob("*.json")):
-        if f == destino:
-            continue
+    if cru.exists():
         try:
-            d = json.loads(f.read_text(encoding="utf-8"))
-        except Exception:
-            continue
-        if isinstance(d, dict) and "words" in d:
-            achado = d
-            if d["words"]:
-                break          # com fala: para aqui
-            # sem fala: guarda e continua, caso haja outra trilha com voz
+            d = json.loads(cru.read_text(encoding="utf-8"))
+            if isinstance(d, dict) and "words" in d:
+                achado = d
+        except (OSError, ValueError):
+            achado = None
     if achado is None:
         raise RuntimeError(
-            "o motor de transcricao nao gravou nada: "
-            + (r.stdout or "")[-500:])
+            "o motor de transcricao nao gravou nada em %s: %s"
+            % (cru, (r.stdout or "")[-500:]))
     palavras = [w for w in achado["words"]
                 if w.get("type") == "word" and (w.get("text") or "").strip()]
     dados = {"words": palavras, "idioma": idioma, "modelo": modelo}
@@ -146,20 +319,100 @@ def transcrever(src: Path, destino: Path, idioma: str = "pt",
     return dados
 
 
+def transcricao_pendente(destino: Path, src: Path) -> dict | None:
+    """Quantos blocos de uma transcricao interrompida esperam no disco.
+
+    E isto que permite a interface dizer "retomar de 40%" em vez de
+    oferecer comecar de novo depois de o app ter sido fechado no meio.
+    """
+    pasta = pasta_parcial(destino, src)
+    try:
+        plano = json.loads((pasta / "plano.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    blocos = plano.get("blocos") or []
+    prontos = len(list(pasta.glob("bloco_*.json")))
+    if not blocos or not prontos:
+        return None
+    return {"blocos": len(blocos), "prontos": prontos,
+            "fracao": round(prontos / len(blocos), 3),
+            "pasta": str(pasta)}
+
+
+def descartar_parcial(destino: Path, src: Path) -> None:
+    shutil.rmtree(pasta_parcial(destino, src), ignore_errors=True)
+
+
 # -------------------------------------------------------------- silencio ----
-def silencios(src: Path, limiar_db: float = -32.0,
-              minimo_s: float = 0.8) -> list[list[float]]:
-    r = ff(["-i", str(src), "-af",
-            "silencedetect=noise=%ddB:d=%.2f" % (int(limiar_db), minimo_s),
-            "-f", "null", "-"], timeout=1800)
-    saida, ini, fora = r.stderr or "", None, []
-    for m in re.finditer(r"silence_(start|end):\s*(-?[\d.]+)", saida):
+def _ler_silencios(texto: str) -> list[list[float]]:
+    ini, fora = None, []
+    for m in re.finditer(r"silence_(start|end):\s*(-?[\d.]+)", texto or ""):
         tipo, v = m.group(1), float(m.group(2))
         if tipo == "start":
             ini = v
         elif ini is not None:
             fora.append([max(0.0, ini), v])
             ini = None
+    return fora
+
+
+def _impressao_arquivo(src: Path) -> dict:
+    try:
+        st = src.stat()
+        return {"tamanho": st.st_size, "mtime": int(st.st_mtime)}
+    except OSError:
+        return {"tamanho": 0, "mtime": 0}
+
+
+def silencios(src: Path, limiar_db: float = -32.0, minimo_s: float = 0.8,
+              duracao: float = 0.0, aofracao=None, cancelado=None,
+              cache: Path | None = None) -> list[list[float]]:
+    """Trechos de silencio do audio de `src`.
+
+    Tres coisas que faltavam e doem em video longo:
+
+    PROGRESSO. O silencedetect percorre o arquivo inteiro. Medido aqui num
+    .mp4 de 30 min e 2,1 GB: 93 segundos com a barra parada em "Analisando
+    o audio". Com `-progress` a barra anda.
+
+    CANCELAMENTO. Nao havia como desistir desses 93 segundos.
+
+    CACHE. O resultado so depende do arquivo e dos dois parametros, e
+    "Fazer tudo" logo depois de "Analisar silencios" repetia a conta
+    inteira. Com o cache, a segunda vez e instantanea -- e se o app fechar
+    no meio do trabalho, a analise nao precisa ser refeita na volta.
+    """
+    chave = {"impressao": _impressao_arquivo(src),
+             "limiar": float(limiar_db), "minimo": float(minimo_s),
+             "formato": 1}
+    if cache is not None:
+        try:
+            d = json.loads(cache.read_text(encoding="utf-8"))
+            if d.get("chave") == chave:
+                return [[float(a), float(b)] for a, b in d["silencios"]]
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+
+    r = ff_ao_vivo(["-i", str(src), "-af",
+                    "silencedetect=noise=%ddB:d=%.2f"
+                    % (int(limiar_db), minimo_s),
+                    "-f", "null", "-"],
+                   duracao=duracao, aofracao=aofracao, cancelado=cancelado,
+                   timeout=1800)
+    if r.returncode != 0:
+        raise RuntimeError("analise de silencio falhou: "
+                           + (r.stderr or "")[-700:])
+    fora = _ler_silencios(r.stderr)
+
+    if cache is not None:
+        try:
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            tmp = cache.with_suffix(".parte")
+            tmp.write_text(json.dumps({"chave": chave, "silencios": fora}),
+                           encoding="utf-8")
+            os.replace(tmp, cache)
+        except OSError:
+            pass          # cache e conveniencia; nunca derruba a analise
     return fora
 
 
