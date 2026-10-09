@@ -322,9 +322,11 @@ def _catalogo() -> list[dict]:
         # -------------------------------------------------------- desfazer --
         {
             "nome": "desfazer", "onde": "backend",
-            "desc": "Volta o projeto ao estado anterior a ultima mudanca. "
-                    "Use para 'desfaz', 'desfaz o ultimo', 'volta como "
-                    "estava'. Desfaz uma mudanca por chamada e diz QUAIS "
+            "desc": "Volta o projeto ao estado anterior ao ULTIMO PEDIDO da "
+                    "pessoa (uma rodada inteira, mesmo que ela tenha virado "
+                    "varias ferramentas -- igual ao Ctrl+Z da tela). Use "
+                    "para 'desfaz', 'desfaz o ultimo', 'volta como estava'. "
+                    "Desfaz um pedido por chamada e diz QUAIS "
                     "campos voltaram -- leia o retorno e repita isso para a "
                     "pessoa, porque pode nao ser o que ela esperava. NAO "
                     "desfaz o que mora na transcricao (editar_texto_legenda "
@@ -506,8 +508,22 @@ _FORA_DO_ESTADO = ("id", "atualizado_em", "etapas", "video", "analise",
                    "proxy", "transcricao")
 
 
+def _sem_nones(v):
+    """None e chave ausente sao o MESMO estado.
+
+    O desfazer repoe uma chave acrescentada como None (e o "nao tem" que o
+    resto do codigo entende), mas o estado guardado antes dela nem tinha a
+    chave. Comparados em JSON, os dois diferiam, e o segundo desfazer seguido
+    achava que a ultima mudanca tinha vindo de fora e nao andava.
+    """
+    if isinstance(v, dict):
+        return {k: _sem_nones(x) for k, x in v.items() if x is not None}
+    return v
+
+
 def _estado(p: dict) -> dict:
-    return {k: v for k, v in (p or {}).items() if k not in _FORA_DO_ESTADO}
+    return _sem_nones({k: v for k, v in (p or {}).items()
+                       if k not in _FORA_DO_ESTADO})
 
 
 def _arquivo_pilha(ctx: dict) -> Path | None:
@@ -538,14 +554,44 @@ def _gravar_pilha(ctx: dict, estados: list[dict]) -> None:
         pass      # a pilha e conveniencia; nunca derruba a edicao
 
 
-def _anotar(ctx: dict, p: dict) -> None:
-    """Empilha o estado atual, se ele for diferente do topo."""
+def _entrada(x: dict) -> tuple[str | None, dict, str | None]:
+    """(rodada, estado, inicio_de) de uma entrada da pilha.
+
+    Entradas antigas sao o estado cru; as novas vem como {"r", "e", "ini"}.
+    Ler as duas formas mantem o chat_desfazer.json que ja existe nos
+    projetos da cliente. `ini` e a rodada que COMECOU neste estado: e o que
+    o desfazer procura para voltar um pedido inteiro.
+    """
+    if isinstance(x, dict) and "e" in x and "r" in x:
+        return x.get("r"), x["e"], x.get("ini")
+    return None, x, None
+
+
+def _anotar(ctx: dict, p: dict, inicio: bool = False) -> None:
+    """Empilha o estado atual, se ele for diferente do topo.
+
+    `inicio=True` diz que este e o estado de ANTES de uma ferramenta que
+    muda o projeto. A primeira dessas numa rodada marca o estado como o
+    comeco da rodada -- mesmo quando ele e igual ao topo e nao e empilhado
+    de novo, porque o fim do pedido anterior e o comeco deste. E essa marca
+    que deixa o desfazer voltar o pedido inteiro: "faz um zoom na palavra
+    importante" virou quatro zoom_em_trecho, e "desfaz o ultimo" desfazia
+    so o quarto, enquanto o Ctrl+Z da tela desfazia os quatro.
+    """
     e = _estado(p)
+    rodada = ctx.get("rodada") or None
     pilha = _ler_pilha(ctx)
-    if pilha and json.dumps(pilha[-1], sort_keys=True) == json.dumps(
-            e, sort_keys=True):
+    marcar = (inicio and rodada
+              and not any(_entrada(x)[2] == rodada for x in pilha))
+    if pilha and (json.dumps(_entrada(pilha[-1])[1], sort_keys=True)
+                  == json.dumps(e, sort_keys=True)):
+        if marcar:
+            r0, e0, _ = _entrada(pilha[-1])
+            pilha[-1] = {"r": r0, "e": e0, "ini": rodada}
+            _gravar_pilha(ctx, pilha)
         return
-    _gravar_pilha(ctx, pilha + [e])
+    _gravar_pilha(ctx, pilha + [{"r": rodada, "e": e,
+                                 "ini": rodada if marcar else None}])
 
 
 def _mudou(a: dict, b: dict) -> list[str]:
@@ -578,7 +624,7 @@ def executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
     """
     if nome not in MUTAM:
         return _executar(nome, args, ctx)
-    _anotar(ctx, ctx["projeto"]())
+    _anotar(ctx, ctx["projeto"](), inicio=True)
     r = _executar(nome, args, ctx)
     _anotar(ctx, ctx["projeto"]())
     return r
@@ -925,25 +971,51 @@ def _executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
                 "nao tenho estado anterior guardado deste projeto: a pilha de "
                 "desfazer comeca na primeira edicao feita por aqui. O Ctrl+Z "
                 "da tela desfaz o que foi feito com o mouse.")
-        igual = json.dumps(pilha[-1], sort_keys=True) == json.dumps(
+        r_topo, e_topo, _ = _entrada(pilha[-1])
+        igual = json.dumps(e_topo, sort_keys=True) == json.dumps(
             agora, sort_keys=True)
         if igual:
-            # o topo e o estado de agora: o alvo e o anterior a ele
-            if len(pilha) < 2:
-                raise ErroFerramenta(
-                    "ja estou no estado mais antigo que guardei: nao ha mais "
-                    "nada para desfazer.")
-            alvo = pilha[-2]
-            _gravar_pilha(ctx, pilha[:-1])
+            # O topo e o estado de agora: a ultima mudanca veio destas
+            # ferramentas. O alvo e o estado em que a rodada dela COMECOU,
+            # marcado por `ini`. Sem marca (pilha antiga) volta um passo,
+            # como sempre fez.
+            j = None
+            if r_topo is not None:
+                for k in range(len(pilha) - 1, -1, -1):
+                    if _entrada(pilha[k])[2] == r_topo:
+                        j = k
+                        break
+            if j is not None and j < len(pilha) - 1:
+                alvo = _entrada(pilha[j])[1]
+                _gravar_pilha(ctx, pilha[:j + 1])
+            else:
+                if len(pilha) < 2:
+                    raise ErroFerramenta(
+                        "ja estou no estado mais antigo que guardei: nao ha "
+                        "mais nada para desfazer.")
+                alvo = _entrada(pilha[-2])[1]
+                _gravar_pilha(ctx, pilha[:-1])
         else:
             # a ultima mudanca veio de fora destas ferramentas (timeline ou
             # navegador): o topo JA e o estado anterior a ela
-            alvo = pilha[-1]
+            alvo = e_topo
         mudou = _mudou(agora, alvo)
         if not mudou:
             raise ErroFerramenta("o estado anterior e igual ao de agora: "
                                  "nao ha diferenca para desfazer.")
-        ctx["aplicar"](dict(alvo))
+        # `aplicar` FUNDE objetos aninhados (update). Voltar a um estado em
+        # que `auto` nao tinha `zoom_trechos` nao removia a chave: o desfazer
+        # nunca conseguia tirar algo que uma rodada ACRESCENTOU dentro de um
+        # objeto. Chave que existe agora e nao existia antes vai como None,
+        # que e o "nao tem" que o resto do codigo ja entende.
+        patch = {}
+        for k in mudou:
+            de, para = agora.get(k), alvo.get(k)
+            if isinstance(de, dict) and isinstance(para, dict):
+                patch[k] = {**para, **{kk: None for kk in de if kk not in para}}
+            else:
+                patch[k] = para
+        ctx["aplicar"](patch)
         depois = ctx["projeto"]()
         volta = ""
         if "cortes" in mudou:

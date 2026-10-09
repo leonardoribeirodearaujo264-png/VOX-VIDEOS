@@ -409,6 +409,9 @@ def conversar(*, pasta: Path, projeto_fn, palavras_fn, tempo: float,
     # o botao Parar tem de existir na tela ANTES da primeira ferramenta rodar,
     # senao a janela em que nao da para cancelar e justamente a mais longa.
     yield _sse("rodada", id=rodada or "")
+    # As ferramentas empilham o estado por rodada, para o desfazer voltar o
+    # pedido inteiro e nao so a ultima ferramenta dele.
+    ctx["rodada"] = rodada or None
     yield _sse("etapa", rotulo="pensando no pedido", feito=0)
 
     # Pedido ja cancelado antes de comecar: a pessoa desistiu enquanto o POST
@@ -606,7 +609,11 @@ def conversar(*, pasta: Path, projeto_fn, palavras_fn, tempo: float,
                 # acender na tela; `projeto` continua indo como rede de
                 # seguranca para as ferramentas que mudam o disco sem patch
                 # (escolher_versao recarrega o projeto inteiro).
-                yield _sse("acao", ferramenta=nome, args=args, resumo=resumo,
+                # Leitura (ler_timeline, ler_transcricao...) devolve JSON
+                # para o MODELO; na tela so o rotulo faz sentido. Sem isto o
+                # chat mostrava o project.json cru para a pessoa.
+                yield _sse("acao", ferramenta=nome, args=args,
+                           resumo=resumo if nome in ferramentas.MUTAM else "",
                            rotulo=rotulo_de(nome, args),
                            patch=patch or {}, areas=areas_do_patch(patch),
                            projeto=projeto_fn())

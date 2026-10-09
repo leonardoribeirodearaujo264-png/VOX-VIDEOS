@@ -523,3 +523,63 @@ def test_aplicar_estilo_legenda_aceita_tamanho(ctx):
     _, patch = rodar("aplicar_estilo_legenda",
                      {"estilo": "02-reels-amarelo", "tamanho": 999}, ctx)
     assert patch["legenda"]["ajustes"]["tamanho"] == 200
+
+
+def test_desfazer_volta_a_rodada_inteira(ctx):
+    """'faz um zoom na palavra importante' virou 4 zoom_em_trecho numa
+    rodada. 'desfaz o ultimo' desfazia so o quarto; o Ctrl+Z da tela
+    desfazia os quatro. Visto na passada manual de 09/10/2026."""
+    d = ctx.como_dict()
+    d["rodada"] = "r1"
+    for t0 in (2.0, 6.0, 10.0, 14.0):
+        ferramentas.executar("zoom_em_trecho",
+                             {"t0": t0, "t1": t0 + 0.8, "intensidade": 1.18}, d)
+    assert len(ctx.p["auto"]["zoom_trechos"]) == 4
+    d["rodada"] = "r2"
+    resumo, patch = ferramentas.executar("desfazer", {}, d)
+    assert not (ctx.p.get("auto") or {}).get("zoom_trechos"), (
+        "desfez so a ultima ferramenta, nao a rodada")
+    assert "auto" in resumo
+
+
+def test_desfazer_duas_rodadas_e_dois_passos(ctx):
+    d = ctx.como_dict()
+    d["rodada"] = "r1"
+    ferramentas.executar("definir_formato", {"formato": "1:1"}, d)
+    d["rodada"] = "r2"
+    ferramentas.executar("zoom_em_trecho", {"t0": 2.0, "t1": 3.0}, d)
+    ferramentas.executar("zoom_em_trecho", {"t0": 5.0, "t1": 6.0}, d)
+    d["rodada"] = "r3"
+    ferramentas.executar("desfazer", {}, d)
+    assert ctx.p["formato"] == "1:1"               # r1 ficou
+    assert not ctx.p["auto"].get("zoom_trechos")   # r2 saiu inteira
+    ferramentas.executar("desfazer", {}, d)
+    assert ctx.p["formato"] == "9:16"              # agora r1 saiu
+
+
+def test_pilha_antiga_sem_rodada_continua_funcionando(ctx):
+    """chat_desfazer.json dos projetos ja existentes guarda estados crus."""
+    import json as _json
+    d = ctx.como_dict()
+    antes = ferramentas._estado(ctx.p)
+    (ctx.pasta / "chat_desfazer.json").write_text(
+        _json.dumps({"estados": [antes]}), encoding="utf-8")
+    ctx.p["formato"] = "1:1"
+    ferramentas.executar("desfazer", {}, d)
+    assert ctx.p["formato"] == "9:16"
+
+
+def test_desfazer_rodada_que_comecou_no_fim_da_anterior(ctx):
+    """O 'antes' da rodada 2 e igual ao 'depois' da rodada 1 e nao entra de
+    novo na pilha. Mesmo assim, desfazer a rodada 2 tem de voltar ao que
+    havia ANTES dela, nao ao estado depois da primeira ferramenta dela."""
+    d = ctx.como_dict()
+    d["rodada"] = "r1"
+    ferramentas.executar("definir_formato", {"formato": "1:1"}, d)
+    d["rodada"] = "r2"
+    for t0 in (2.0, 6.0, 10.0):
+        ferramentas.executar("zoom_em_trecho", {"t0": t0, "t1": t0 + 0.8}, d)
+    d["rodada"] = "r3"
+    ferramentas.executar("desfazer", {}, d)
+    assert not ctx.p["auto"].get("zoom_trechos")
+    assert ctx.p["formato"] == "1:1"
