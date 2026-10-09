@@ -1,0 +1,18 @@
+# Dependencias que NAO vao no instalador do cliente.
+#
+# Instale por cima do requirements.txt:
+#     _python\python.exe -m pip install -r requirements-dev.txt
+
+-r requirements.txt
+
+# --- baixador dos pesos do recorte ---
+# So e preciso UMA vez, para trazer o u2netp.onnx (4,4 MB) para
+# _modelos/rembg/models/u2netp/. Depois disso o arquivo e versionado junto
+# com a entrega e ninguem mais baixa nada.
+#
+# Custa caro: puxa scipy, scikit-image, pymatting, numba, llvmlite e
+# networkx, 335 MB. Por isso fica fora do pacote do cliente.
+rembg==2.0.85
+
+# --- testes ---
+pytest==9.1.1

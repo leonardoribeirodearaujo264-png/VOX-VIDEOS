@@ -86,6 +86,42 @@ def tem_ffmpeg() -> bool:
     return ffmpeg_dir() is not None or shutil.which("ffmpeg") is not None
 
 
+def _exe(nome: str) -> str:
+    """Caminho ABSOLUTO do ffmpeg/ffprobe, com o do produto na frente.
+
+    Chamar `"ffmpeg"` e deixar o PATH decidir e comodo e errado: o PATH da
+    maquina do cliente pode ter outra build, mais velha, sem libx264 ou sem
+    libass -- e a falha aparece so na hora de exportar, com uma mensagem que
+    nao tem relacao aparente com a instalacao. Pior: um FFmpeg alheio pode
+    entrar no meio de uma atualizacao do sistema e mudar o resultado do
+    render sem ninguem tocar no app.
+
+    Com caminho absoluto, o que roda e o que viajou no instalador. O PATH
+    continua valendo so como ultimo recurso, para quem desenvolve numa
+    maquina sem `_ffmpeg/`.
+    """
+    arq = nome + ".exe" if sys.platform == "win32" else nome
+    d = ffmpeg_dir()
+    if d is not None:
+        cam = d / arq
+        if cam.exists():
+            return str(cam)
+    achado = shutil.which(nome)
+    if achado:
+        return achado
+    # Devolver o nome puro faz o subprocess estourar com FileNotFoundError,
+    # que e mais honesto do que fingir que existe.
+    return nome
+
+
+def ffmpeg_exe() -> str:
+    return _exe("ffmpeg")
+
+
+def ffprobe_exe() -> str:
+    return _exe("ffprobe")
+
+
 def python_do_motor() -> str:
     """O interpretador que roda as ferramentas.
 

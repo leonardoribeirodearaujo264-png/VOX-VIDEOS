@@ -46,7 +46,7 @@ def rodar(args: list[str], timeout: int = 7200) -> subprocess.CompletedProcess:
 
 
 def ff(args: list[str], timeout: int = 7200) -> subprocess.CompletedProcess:
-    return rodar(["ffmpeg", "-hide_banner", "-nostats", *args], timeout)
+    return rodar([caminhos.ffmpeg_exe(), "-hide_banner", "-nostats", *args], timeout)
 
 
 def ferramenta(nome: str, *args: str, timeout: int = 7200):
@@ -372,7 +372,7 @@ def filtro_audio(p: dict, blocos: list[list[float]] | None,
 
 
 def duracao_de(src: Path) -> float:
-    r = rodar(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+    r = rodar([caminhos.ffprobe_exe(), "-v", "error", "-show_entries", "format=duration",
                "-of", "csv=p=0", str(src)], timeout=120)
     try:
         return float((r.stdout or "0").strip())

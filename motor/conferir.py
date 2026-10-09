@@ -78,12 +78,36 @@ def _rasteriza_icone() -> tuple[bool, str]:
 
 
 def _modelos_carregam() -> tuple[bool, str]:
+    """Confere o recorte abrindo o modelo de verdade, nao importando o rembg.
+
+    Antes isto fazia `import rembg`, que nao provava nada do que importa: o
+    recorte roda no onnxruntime, com o u2netp carregado direto. E o rembg
+    deixou de vir no pacote -- ele so servia para BAIXAR os pesos, que agora
+    sao entregues pelo instalador, e arrastava 335 MB de dependencia que o
+    app nunca usa.
+
+    Carregar a sessao pega o caso que o import jamais pegaria: pesos
+    ausentes, truncados na copia, ou onnxruntime sem conseguir abrir o
+    arquivo.
+    """
     try:
-        import onnxruntime  # noqa: F401
-        import rembg  # noqa: F401
-        return True, "recorte pronto"
+        import onnxruntime as ort
     except Exception as e:
-        return False, "%s: %s" % (type(e).__name__, e)
+        return False, "onnxruntime: %s" % e
+
+    modelo = (caminhos.MODELOS / "rembg" / "models" / "u2netp"
+              / "u2netp.onnx")
+    if not modelo.exists():
+        return False, "faltam os pesos do recorte (%s)" % modelo.name
+    try:
+        so = ort.SessionOptions()
+        so.intra_op_num_threads = 1
+        s = ort.InferenceSession(str(modelo), so,
+                                 providers=["CPUExecutionProvider"])
+        ent = s.get_inputs()[0]
+        return True, "recorte pronto (entrada %s)" % (ent.shape,)
+    except Exception as e:
+        return False, "%s: %s" % (type(e).__name__, str(e)[:100])
 
 
 def _ffmpeg() -> tuple[bool, str]:
@@ -91,7 +115,7 @@ def _ffmpeg() -> tuple[bool, str]:
     if not caminhos.tem_ffmpeg():
         return False, "nao encontrado"
     try:
-        r = subprocess.run(["ffmpeg", "-hide_banner", "-version"],
+        r = subprocess.run([caminhos.ffmpeg_exe(), "-hide_banner", "-version"],
                            capture_output=True, text=True,
                            env=caminhos.ambiente(), timeout=20)
         if r.returncode != 0:

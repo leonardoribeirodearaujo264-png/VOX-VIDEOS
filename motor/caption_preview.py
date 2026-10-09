@@ -36,14 +36,14 @@ FONT_UI_R = str(fonte_do_sistema("segoeui.ttf") or (FONTES / "Inter.ttf"))
 
 
 def dur(v: Path) -> float:
-    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
+    r = subprocess.run([caminhos.ffprobe_exe(), "-v", "error", "-show_entries",
                         "format=duration", "-of", "csv=p=0", str(v)],
                        capture_output=True, text=True)
     return float(r.stdout.strip() or 0)
 
 
 def frame_png(v: Path, t: float, dst: Path) -> bool:
-    r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", "%.2f" % t,
+    r = subprocess.run([caminhos.ffmpeg_exe(), "-y", "-loglevel", "error", "-ss", "%.2f" % t,
                         "-i", str(v), "-frames:v", "1", str(dst)],
                        capture_output=True, text=True)
     return r.returncode == 0 and dst.exists()
@@ -99,11 +99,11 @@ def trecho_real(v: Path, t: float, tmp: Path, transcript: Path | None) -> list[d
     from transcribe_local import transcribe_one
     ini = max(0.0, t - 7)
     corte = tmp / "trecho.mp4"
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", "%.2f" % ini,
+    subprocess.run([caminhos.ffmpeg_exe(), "-y", "-loglevel", "error", "-ss", "%.2f" % ini,
                     "-i", str(v), "-t", "14", "-c", "copy", str(corte)],
                    capture_output=True)
     if not corte.exists():
-        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", "%.2f" % ini,
+        subprocess.run([caminhos.ffmpeg_exe(), "-y", "-loglevel", "error", "-ss", "%.2f" % ini,
                         "-i", str(v), "-t", "14", str(corte)], capture_output=True)
     out = transcribe_one(corte, tmp, "pt", "small", 0, True, False, vad=False)
     d = json.loads(Path(out).read_text(encoding="utf-8"))
@@ -128,7 +128,7 @@ def preview_de(preset: Path, frame: Path, words: list[dict], tmp: Path,
     ass = tmp / ("p_%s.ass" % p["id"])
     ass.write_text(gerar(p, ws, 0.0), encoding="utf-8")
 
-    r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error",
+    r = subprocess.run([caminhos.ffmpeg_exe(), "-y", "-loglevel", "error",
                         "-loop", "1", "-i", str(frame),
                         "-vf", "ass=%s" % ass.name,
                         "-ss", "%.3f" % quando, "-frames:v", "1", str(dst)],

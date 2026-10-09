@@ -11,6 +11,7 @@ project.json e so se materializa em renders/.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shutil
@@ -39,6 +40,9 @@ import grafo  # noqa: E402
 import ia  # noqa: E402
 import ia_edicao  # noqa: E402
 import layout  # noqa: E402
+import locais  # noqa: E402
+import migracao  # noqa: E402
+import diario  # noqa: E402
 import licenca as lic  # noqa: E402
 import matte  # noqa: E402
 import motor  # noqa: E402
@@ -67,7 +71,11 @@ def dimensoes(formato: str | None) -> tuple[int, int]:
 
 
 RAIZ = caminhos.RAIZ
-PROJETOS = caminhos.PROJETOS
+
+# Os projetos saem da pasta do programa e vao para a do usuario: uma
+# atualizacao nao pode levar o trabalho do cliente junto, e `Documentos` e
+# onde ele consegue achar. Ver motor/locais.py.
+PROJETOS = locais.PROJETOS
 PRESETS_APP = caminhos.PRESETS_APP
 PRESETS_LEG = motor.PRESETS_LEG
 ENV = motor.ENV
@@ -114,13 +122,43 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
                    allow_headers=["*"])
 
 
+@app.on_event("startup")
+def _preparar() -> None:
+    """Liga o log e traz os projetos antigos, uma vez.
+
+    A migracao roda aqui e nao no instalador de proposito: o instalador
+    corre como processo separado e pode nem ter acesso as pastas do
+    usuario; o app roda como o usuario e sabe onde as pastas dele estao.
+
+    E ela nao apaga a origem. Se algo der errado, a copia antiga continua
+    em `projects/`, dentro da pasta do programa, e o cliente nao perde nada.
+    """
+    diario.iniciar()
+    locais.garantir()
+    registro = logging.getLogger("vox")
+    registro.info("pastas: %s", locais.resumo())
+    try:
+        antiga = caminhos.RAIZ / "projects"
+        if migracao.precisa(antiga, locais.PROJETOS, locais.MIGRACAO):
+            registro.info("migrando projetos de %s", antiga)
+            r = migracao.migrar(antiga, locais.PROJETOS, locais.MIGRACAO)
+            registro.info("migracao: %d copiados, %d conflitos, %d erros",
+                          len(r["copiados"]), len(r["conflitos"]),
+                          len(r["erros"]))
+    except Exception:
+        # Uma falha aqui nao pode impedir o editor de abrir: o cliente
+        # ainda consegue trabalhar com os projetos que ja estiverem no
+        # lugar novo, e o log guarda o motivo.
+        registro.exception("migracao falhou")
+
+
 # ----------------------------------------------------------------- infra ----
 def ff(args: list[str], timeout: int = 1800) -> subprocess.CompletedProcess:
     return motor.ff(args, timeout)
 
 
 def ffprobe_json(path: Path) -> dict:
-    r = motor.rodar(["ffprobe", "-v", "error", "-show_format", "-show_streams",
+    r = motor.rodar([caminhos.ffprobe_exe(), "-v", "error", "-show_format", "-show_streams",
                      "-of", "json", str(path)])
     return json.loads(r.stdout or "{}")
 
@@ -130,6 +168,16 @@ def proj_dir(pid: str) -> Path:
     if not d.exists():
         raise HTTPException(404, "projeto nao encontrado: %s" % pid)
     return d
+
+
+def derivados(d: Path) -> Path:
+    """Proxy, miniaturas e previas desse projeto -- no cache, nao com ele.
+
+    Sao arquivos que se refazem a partir do video original. Mante-los na
+    pasta de projetos faria o cliente carregar centenas de MB de derivado
+    no backup e na sincronizacao da nuvem sem nenhum ganho.
+    """
+    return locais.cache_do_projeto(d.name)
 
 
 def ler(pid: str) -> dict:
@@ -300,9 +348,9 @@ def conferir_etapas(p: dict) -> dict:
     d = PROJETOS / p["id"]
     p["etapas"] = {
         **p.get("etapas", {}),
-        "proxy": (d / "proxy" / "preview.mp4").exists(),
+        "proxy": (derivados(d) / "proxy" / "preview.mp4").exists(),
         "transcricao": (d / "captions" / "transcript.json").exists(),
-        "galeria": (d / "thumbnails" / "frame_base.png").exists(),
+        "galeria": (derivados(d) / "thumbnails" / "frame_base.png").exists(),
         "render": (d / "renders" / "final.mp4").exists(),
     }
     return p
@@ -311,7 +359,7 @@ def conferir_etapas(p: dict) -> dict:
 # ------------------------------------------------------------- endpoints ----
 @app.get("/api/saude")
 def saude():
-    r = motor.rodar(["ffmpeg", "-version"])
+    r = motor.rodar([caminhos.ffmpeg_exe(), "-version"])
     caps = motor.capacidades()
     return {"ok": True,
             "ffmpeg": (r.stdout or "").splitlines()[0] if r.returncode == 0 else None,
@@ -383,9 +431,12 @@ def listar():
 async def criar(file: UploadFile = File(...)):
     pid = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
     d = PROJETOS / pid
-    for sub in ("source", "proxy", "captions", "thumbnails", "renders",
-                "midia"):
+    for sub in ("source", "captions", "renders", "midia"):
         (d / sub).mkdir(parents=True, exist_ok=True)
+    # proxy e miniaturas sao derivados: vao para o cache
+    for sub in ("proxy", "thumbnails"):
+        (locais.cache_do_projeto(pid) / sub).mkdir(parents=True,
+                                                   exist_ok=True)
 
     # O iPhone manda o nome em NFC decomposto ("i" + acento combinante) e as
     # vezes com espaco antes da extensao. Normalizar aqui evita um caminho que
@@ -459,7 +510,7 @@ def gerar_proxy(pid: str, refazer: bool = False):
     p = com_padroes(ler(pid))
     d = proj_dir(pid)
     src = d / "source" / p["video"]["arquivo"]
-    dst = d / "proxy" / "preview.mp4"
+    dst = derivados(d) / "proxy" / "preview.mp4"
     if dst.exists() and not refazer:
         p["etapas"]["proxy"] = True
         return gravar(pid, p)
@@ -509,7 +560,7 @@ def midia(pid: str, tipo: str):
     p = ler(pid)
     d = proj_dir(pid)
     if tipo == "proxy":
-        f = d / "proxy" / "preview.mp4"
+        f = derivados(d) / "proxy" / "preview.mp4"
     elif tipo == "original":
         f = d / "source" / p["video"]["arquivo"]
     elif tipo == "render":
@@ -530,9 +581,9 @@ def cartao(pid: str):
     220px resolve em ~15 KB, e o card nunca precisou de mais que isso.
     """
     d = proj_dir(pid)
-    pequeno = d / "thumbnails" / "frame_card.jpg"
+    pequeno = derivados(d) / "thumbnails" / "frame_card.jpg"
     if not pequeno.exists():
-        base = d / "thumbnails" / "frame_base.png"
+        base = derivados(d) / "thumbnails" / "frame_base.png"
         if base.exists():
             # ja houve a escolha caprichada de frame (rosto + luz)
             r = ff(["-y", "-i", str(base), "-vf", "scale=220:-2",
@@ -543,7 +594,7 @@ def cartao(pid: str):
             # quebrados; com um quadro real do proprio video eles ja servem
             # para escolher, e o passo "Gerar" vira opcional.
             p = com_padroes(ler(pid))
-            fonte = d / "proxy" / "preview.mp4"
+            fonte = derivados(d) / "proxy" / "preview.mp4"
             if not fonte.exists():
                 fonte = d / "source" / p["video"]["arquivo"]
             if not fonte.exists():
@@ -560,7 +611,9 @@ def cartao(pid: str):
 def arquivo(pid: str, sub: str, nome: str):
     if sub not in ("thumbnails", "renders", "captions", "midia"):
         raise HTTPException(404, "pasta invalida")
-    f = proj_dir(pid) / sub / nome
+    d = proj_dir(pid)
+    base = derivados(d) if sub == "thumbnails" else d
+    f = base / sub / nome
     if not f.exists():
         raise HTTPException(404, nome)
     return FileResponse(f)
@@ -713,7 +766,7 @@ def edicao_automatica(pid: str):
                              *dimensoes(q.get("formato")))
 
         t.etapa(4, "preparando os cards de estilo")
-        if not (d / "thumbnails" / "frame_base.png").exists():
+        if not (derivados(d) / "thumbnails" / "frame_base.png").exists():
             motor.ferramenta("caption_preview", str(src), "--out-dir",
                              str(d / "thumbnails"), "--transcript", str(tr))
             q["etapas"]["galeria"] = True
@@ -947,7 +1000,7 @@ def exportar(pid: str, opcoes: dict | None = None):
         # erro nenhum, esperando alguem esvaziar o cano.
         log = d / "renders" / "ffmpeg.log"
         with log.open("w", encoding="utf-8", errors="replace") as ferr:
-            proc = subprocess.Popen(["ffmpeg", "-hide_banner", *args],
+            proc = subprocess.Popen([caminhos.ffmpeg_exe(), "-hide_banner", *args],
                                     stdout=subprocess.PIPE, stderr=ferr,
                                     text=True, env=ENV, cwd=str(d / "captions"))
             for linha in proc.stdout:
@@ -1153,7 +1206,7 @@ def previas_versoes(pid: str):
             args += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
                      "-pix_fmt", "yuv420p", "-movflags", "+faststart",
                      "-shortest", str(dst)]
-            r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error",
+            r = subprocess.run([caminhos.ffmpeg_exe(), "-hide_banner", "-loglevel", "error",
                                 *args], capture_output=True, text=True,
                                env=ENV, cwd=str(d / "captions"), timeout=1800)
             if r.returncode != 0:

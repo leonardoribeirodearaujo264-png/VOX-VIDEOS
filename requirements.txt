@@ -17,10 +17,16 @@ pillow==12.3.0
 opencv-python-headless==5.0.0.93   # previa de legenda; headless = sem Qt/GTK
 
 # --- recorte da pessoa (sem GPU) ---
-# u2netp via rembg (MIT) + pesos Apache-2.0. NAO trocar por
-# RobustVideoMatting: GPL-3.0, obrigaria a abrir o codigo deste editor.
+# u2netp (pesos Apache-2.0) carregado DIRETO no onnxruntime, em
+# backend/matte.py. NAO trocar por RobustVideoMatting: GPL-3.0, obrigaria a
+# abrir o codigo deste editor.
+#
+# O `rembg` saiu daqui e foi para requirements-dev.txt. Ele nunca participou
+# do recorte: servia so para BAIXAR os pesos uma vez. Em troca arrastava
+# scipy, scikit-image, pymatting, numba, llvmlite e networkx -- 335 MB
+# medidos, que o app nao importa em lugar nenhum. O instalador entrega os
+# pesos prontos (4,4 MB), entao o baixador nao precisa viajar junto.
 onnxruntime==1.29.0
-rembg==2.0.85
 
 # --- transcricao local ---
 faster-whisper==1.2.1

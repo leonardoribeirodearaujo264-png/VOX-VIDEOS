@@ -55,11 +55,31 @@ def disponivel() -> bool:
 
 
 def baixar(progresso=None) -> None:
-    """Puxa os pesos (4,6 MB) uma vez, para o cache do projeto."""
+    """Puxa os pesos (4,4 MB), se eles ainda nao vieram com a instalacao.
+
+    O recorte NAO usa o rembg: a inferencia roda direto no onnxruntime, em
+    `_sessao()`. O rembg entrava aqui so como baixador dos pesos -- e
+    arrastava scipy, scikit-image, pymatting, numba e llvmlite junto, 335 MB
+    que o app nunca importa.
+
+    O instalador entrega os pesos prontos, entao este caminho nao deve rodar
+    na maquina do cliente. Ele fica para quem desenvolve e para uma
+    instalacao incompleta, e usa o rembg so se ele existir.
+    """
+    if MODELO_ARQ.exists():
+        if progresso:
+            progresso(1.0)
+        return
     os.environ.setdefault("U2NET_HOME", str(MODELOS))
     if progresso:
         progresso(0.0)
-    from rembg import new_session
+    try:
+        from rembg import new_session
+    except ImportError:
+        raise RuntimeError(
+            "Faltam os arquivos do recorte de fundo e nao da para baixa-los "
+            "nesta instalacao. Rode o instalador de novo: ele traz os "
+            "arquivos prontos.\nEsperado em: %s" % MODELO_ARQ) from None
     new_session("u2netp")
     if progresso:
         progresso(1.0)
@@ -89,13 +109,13 @@ def gerar(src: Path, destino: Path, env: dict, duracao: float, fps: float,
     nome_ent = sessao.get_inputs()[0].name
 
     leitor = subprocess.Popen(
-        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", str(src),
+        [caminhos.ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-i", str(src),
          "-vf", "scale=%d:%d" % (LADO, LADO), "-f", "rawvideo",
          "-pix_fmt", "rgb24", "-"],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
 
     escritor = subprocess.Popen(
-        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+        [caminhos.ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y",
          "-f", "rawvideo", "-pix_fmt", "gray", "-s", "%dx%d" % (LADO, LADO),
          "-r", str(fps), "-i", "-",
          "-c:v", "libx264", "-preset", "veryfast", "-crf", "16",
@@ -151,7 +171,7 @@ def medias_de_cor(src: Path, env: dict, instantes: list[float]) -> list[float]:
     n = 0
     for t in instantes:
         r = subprocess.run(
-            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", "%.2f" % t,
+            [caminhos.ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-ss", "%.2f" % t,
              "-i", str(src), "-frames:v", "1", "-vf", "scale=64:-1",
              "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
             capture_output=True, env=env)

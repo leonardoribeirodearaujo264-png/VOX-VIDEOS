@@ -28,6 +28,9 @@ import tempfile
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import caminhos  # noqa: E402
+
 MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
 
 # Nudges Whisper toward verbatim output. Whisper is trained to clean up
@@ -45,14 +48,14 @@ def run(cmd: list[str], **kw):
 
 
 def count_audio_tracks(video: Path) -> int:
-    out = run(["ffprobe", "-v", "error", "-select_streams", "a",
+    out = run([caminhos.ffprobe_exe(), "-v", "error", "-select_streams", "a",
                "-show_entries", "stream=index", "-of", "csv=p=0", str(video)])
     return len([ln for ln in out.stdout.splitlines() if ln.strip()])
 
 
 def audio_start_time(video: Path, track: int = 0) -> float:
     """Em que instante a trilha de audio comeca, segundo o proprio arquivo."""
-    r = run(["ffprobe", "-v", "error", "-select_streams", f"a:{track}",
+    r = run([caminhos.ffprobe_exe(), "-v", "error", "-select_streams", f"a:{track}",
              "-show_entries", "stream=start_time", "-of", "csv=p=0",
              str(video)])
     try:
@@ -78,7 +81,7 @@ def extract_audio(video: Path, dest: Path, track: int = 0) -> None:
     antigos ate ser transcrito de novo.
     """
     atraso = audio_start_time(video, track)
-    cmd = ["ffmpeg", "-y", "-i", str(video), "-map", f"0:a:{track}", "-vn"]
+    cmd = [caminhos.ffmpeg_exe(), "-y", "-i", str(video), "-map", f"0:a:{track}", "-vn"]
     if atraso > 0.0005:
         cmd += ["-af", f"adelay={atraso * 1000.0:.3f}:all=1"]
     cmd += ["-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(dest)]
