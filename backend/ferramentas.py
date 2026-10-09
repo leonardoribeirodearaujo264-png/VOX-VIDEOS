@@ -322,11 +322,15 @@ def _catalogo() -> list[dict]:
         # -------------------------------------------------------- desfazer --
         {
             "nome": "desfazer", "onde": "backend",
-            "desc": "Volta o projeto ao estado anterior ao ULTIMO PEDIDO da "
-                    "pessoa (uma rodada inteira, mesmo que ela tenha virado "
-                    "varias ferramentas -- igual ao Ctrl+Z da tela). Use "
-                    "para 'desfaz', 'desfaz o ultimo', 'volta como estava'. "
-                    "Desfaz um pedido por chamada e diz QUAIS "
+            "desc": "Volta o projeto ao estado anterior ao ULTIMO PEDIDO "
+                    "feito por este chat (a rodada inteira, mesmo que tenha "
+                    "virado varias ferramentas). O que a pessoa mudou com o "
+                    "mouse depois disso fica, salvo nos campos que o pedido "
+                    "tambem mexeu; o Ctrl+Z da tela cuida das edicoes do "
+                    "mouse. Use para 'desfaz', 'desfaz o ultimo', 'volta "
+                    "como estava'. CONFIE no retorno: ele diz QUAIS campos "
+                    "voltaram; nao 'corrija' por conta propria o que ele "
+                    "fez. Desfaz um pedido por chamada e diz QUAIS "
                     "campos voltaram -- leia o retorno e repita isso para a "
                     "pessoa, porque pode nao ser o que ela esperava. NAO "
                     "desfaz o que mora na transcricao (editar_texto_legenda "
@@ -977,34 +981,58 @@ def _executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
                 "nao tenho estado anterior guardado deste projeto: a pilha de "
                 "desfazer comeca na primeira edicao feita por aqui. O Ctrl+Z "
                 "da tela desfaz o que foi feito com o mouse.")
-        r_topo, e_topo, _ = _entrada(pilha[-1])
-        igual = json.dumps(e_topo, sort_keys=True) == json.dumps(
-            agora, sort_keys=True)
-        if igual:
-            # O topo e o estado de agora: a ultima mudanca veio destas
-            # ferramentas. O alvo e o estado em que a rodada dela COMECOU,
-            # marcado por `ini`. Sem marca (pilha antiga) volta um passo,
-            # como sempre fez.
-            j = None
-            if r_topo is not None:
-                for k in range(len(pilha) - 1, -1, -1):
-                    if _entrada(pilha[k])[2] == r_topo:
-                        j = k
-                        break
-            if j is not None and j < len(pilha) - 1:
-                alvo = _entrada(pilha[j])[1]
-                _gravar_pilha(ctx, pilha[:j + 1])
-            else:
+
+        # O alvo e o estado em que COMECOU o ultimo pedido registrado (marca
+        # `ini`), que nao seja o pedido atual. Nao se compara o projeto com
+        # o topo da pilha para adivinhar se "a ultima mudanca veio de fora":
+        # a tela regrava o projeto depois da rodada e o JSON deixa de bater
+        # byte a byte -- foi assim que o desfazer, ao vivo, devolveu o topo
+        # e nao desfez nada. O que a pessoa mudou com o mouse em campos que
+        # o pedido NAO tocou fica; nos campos que o pedido tocou, o desfazer
+        # manda. O Ctrl+Z da tela cuida das edicoes do mouse.
+        r_atual = ctx.get("rodada") or None
+        j = None
+        for k in range(len(pilha) - 1, -1, -1):
+            marca = _entrada(pilha[k])[2]
+            if marca and marca != r_atual:
+                j = k
+                break
+        if j is not None:
+            comeco = _entrada(pilha[j])[1]
+            fim_rodada = _entrada(pilha[-1])[1]
+            tocadas = _mudou(comeco, fim_rodada)
+            if not tocadas:
+                # a rodada marcada nao mudou nada: ela nao conta
+                _gravar_pilha(ctx, pilha[:j])
+                raise ErroFerramenta(
+                    "o ultimo pedido nao mudou o projeto: nao ha o que "
+                    "desfazer dele. Peca de novo se quiser voltar mais.")
+            alvo = dict(agora)
+            for k in tocadas:
+                if k in comeco:
+                    alvo[k] = comeco[k]
+                else:
+                    alvo.pop(k, None)
+            # A rodada desfeita some da pilha, e o estado em que ela comecou
+            # deixa de ser "comeco de rodada": ele e o fim da anterior. Sem
+            # apagar a marca, o proximo desfazer acharia esta rodada de novo,
+            # ja vazia, e diria que nao ha o que desfazer.
+            r0, e0, _ = _entrada(pilha[j])
+            _gravar_pilha(ctx, pilha[:j] + [{"r": r0, "e": e0, "ini": None}])
+        else:
+            # pilha antiga, sem marcas: um passo por vez, como sempre fez
+            r_topo, e_topo, _ = _entrada(pilha[-1])
+            igual = json.dumps(e_topo, sort_keys=True) == json.dumps(
+                agora, sort_keys=True)
+            if igual:
                 if len(pilha) < 2:
                     raise ErroFerramenta(
                         "ja estou no estado mais antigo que guardei: nao ha "
                         "mais nada para desfazer.")
                 alvo = _entrada(pilha[-2])[1]
                 _gravar_pilha(ctx, pilha[:-1])
-        else:
-            # a ultima mudanca veio de fora destas ferramentas (timeline ou
-            # navegador): o topo JA e o estado anterior a ela
-            alvo = e_topo
+            else:
+                alvo = e_topo
         mudou = _mudou(agora, alvo)
         if not mudou:
             raise ErroFerramenta("o estado anterior e igual ao de agora: "

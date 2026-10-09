@@ -598,3 +598,22 @@ def test_exportar_entre_a_rodada_e_o_desfazer_nao_atrapalha(ctx):
     resumo, _ = ferramentas.executar("desfazer", {}, d)
     assert not ctx.p["auto"].get("zoom_trechos"), resumo
     assert ctx.p["ultimo_render"]["arquivo"] == "final.mp4"   # nao e edicao
+
+
+def test_desfazer_sobrevive_a_regravacao_da_tela(ctx):
+    """Ao vivo: a tela regrava o projeto depois da rodada e o JSON deixa de
+    bater com o topo da pilha. O desfazer concluia "mudanca de fora",
+    devolvia o topo e nao desfazia nada. Visto em 09/10/2026."""
+    d = ctx.como_dict()
+    d["rodada"] = "r1"
+    ferramentas.executar("zoom_em_trecho", {"t0": 2.0, "t1": 3.0}, d)
+    ferramentas.executar("adicionar_elemento",
+                         {"icone": "clock", "t0": 2.0, "t1": 3.0}, d)
+    # a tela regrava: normaliza um campo do elemento e muda o formato
+    ctx.p["elementos"][-1]["x"] = 0.5001
+    ctx.p["formato"] = "1:1"
+    d["rodada"] = "r2"
+    resumo, _ = ferramentas.executar("desfazer", {}, d)
+    assert not ctx.p["auto"].get("zoom_trechos"), resumo
+    assert not ctx.p["elementos"], resumo
+    assert ctx.p["formato"] == "1:1", "edicao do mouse em campo nao tocado sumiu"
