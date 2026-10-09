@@ -178,6 +178,16 @@ export default function App() {
     timerSalvar.current = setTimeout(() => gravar(novo), 700);
   }, [registrar, gravar, aplicarProjeto]);
 
+  const aplicarDoChat = useCallback((x, o) => {
+    if (!x) return;
+    if (o?.completo || x.id) {
+      aplicarProjeto(x);
+      if (!o?.semHistorico) registrar(x);
+      return;
+    }
+    mudar(x, { semHistorico: o?.semHistorico });
+  }, [aplicarProjeto, registrar, mudar]);
+
   const andarHistorico = useCallback((d) => {
     const h = historico.current;
     const alvo = h.pos + d;
@@ -647,14 +657,7 @@ export default function App() {
                       <PainelChat projeto={projeto} api={api}
                         tempoAtual={tempoAtual} avisar={avisar}
                         aoDesfazer={() => andarHistorico(-1)}
-                        aoAplicarProjeto={(x, o) => {
-                          // A IA manda ora um patch, ora o projeto inteiro.
-                          // Os dois entram pelo MESMO caminho das edicoes
-                          // manuais, entao cada acao vira um passo do
-                          // historico e o Ctrl+Z desfaz uma de cada vez.
-                          if (o?.completo) aplicarProjeto(registrar(x));
-                          else mudar(x);
-                        }} />
+                        aoAplicarProjeto={aplicarDoChat} />
                     )}
                     {aba === "estilos" && (
                       <>

@@ -1554,6 +1554,10 @@ def chat(pid: str, corpo: dict):
 
     `texto` comeca um pedido; `resultados` retoma um laco que parou
     esperando o navegador executar uma ferramenta dele.
+
+    `rodada` e a chave de cancelamento. Vem do NAVEGADOR porque um pedido so
+    vira varias requisicoes (cada ferramenta do navegador reabre o stream), e
+    o botao Parar precisa de uma chave que valha para todas elas.
     """
     from fastapi.responses import StreamingResponse
     d, ctx = _ctx_chat(pid)
@@ -1561,10 +1565,25 @@ def chat(pid: str, corpo: dict):
         pasta=d, projeto_fn=ctx["projeto"], palavras_fn=ctx["palavras"],
         tempo=float(corpo.get("tempo") or 0),
         texto=(corpo.get("texto") or "").strip() or None,
-        resultados=corpo.get("resultados"), ctx=ctx)
+        resultados=corpo.get("resultados"), ctx=ctx,
+        rodada=(corpo.get("rodada") or "").strip() or None)
     return StreamingResponse(gerador, media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache",
                                       "X-Accel-Buffering": "no"})
+
+
+@app.post("/api/projetos/{pid}/chat/cancelar")
+def chat_cancelar(pid: str, corpo: dict):
+    """Pede para a rodada do chat parar.
+
+    Chega por OUTRA conexao enquanto o SSE da rodada ainda esta aberto -- e a
+    unica forma: o stream e de mao unica. A marca fica em `tarefas`, e o laco
+    do chat a le entre as etapas.
+    """
+    r = (corpo.get("rodada") or "").strip()
+    if not r:
+        raise HTTPException(400, "sem rodada para cancelar")
+    return {"ok": tarefas.pedir_cancelamento(r), "rodada": r}
 
 
 @app.get("/api/projetos/{pid}/chat")
