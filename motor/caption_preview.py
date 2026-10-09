@@ -22,6 +22,12 @@ import json
 import subprocess
 import sys
 import tempfile
+
+# Este modulo tambem roda como script solto (o app o chama por subprocess),
+# entao ele precisa achar o  por conta propria.
+from pathlib import Path as _P
+sys.path.insert(0, str(_P(__file__).resolve().parent))
+import caminhos  # noqa: E402
 from pathlib import Path
 
 import numpy as np
@@ -49,13 +55,55 @@ def frame_png(v: Path, t: float, dst: Path) -> bool:
     return r.returncode == 0 and dst.exists()
 
 
+def _detector_de_rosto():
+    """Devolve uma funcao que acha rostos, ou None se nao der.
+
+    O OpenCV 5 REMOVEU o `CascadeClassifier` das ligacoes Python. O
+    requirements fixa `opencv-python-headless==5.0.0.93`, entao a chamada
+    antiga estoura com AttributeError -- e estourava calada, porque quem
+    chama o caption_preview nao conferia o retorno. A galeria de estilos
+    simplesmente nunca aparecia.
+
+    Quando houver o detector moderno (FaceDetectorYN) e o modelo ao lado,
+    usamos. Sem nenhum dos dois, o preview escolhe o quadro so pela luz: e
+    pior, mas e um preview -- vale muito mais do que a funcao sumir.
+    """
+    import cv2
+
+    if hasattr(cv2, "CascadeClassifier"):
+        try:
+            casc = cv2.CascadeClassifier(
+                cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+            if not casc.empty():
+                return lambda cinza, minimo: casc.detectMultiScale(
+                    cv2.equalizeHist(cinza), 1.12, 6, minSize=(minimo,) * 2)
+        except Exception:
+            pass
+
+    modelo = Path(__file__).resolve().parent.parent / "_modelos" / \
+        "face_detection_yunet.onnx"
+    if hasattr(cv2, "FaceDetectorYN_create") and modelo.exists():
+        try:
+            def acha(cinza, minimo):
+                h, w = cinza.shape[:2]
+                d = cv2.FaceDetectorYN_create(str(modelo), "", (w, h), 0.7)
+                rgb = cv2.cvtColor(cinza, cv2.COLOR_GRAY2BGR)
+                _, faces = d.detect(rgb)
+                if faces is None:
+                    return []
+                return [(int(f[0]), int(f[1]), int(f[2]), int(f[3]))
+                        for f in faces if f[2] >= minimo]
+            return acha
+        except Exception:
+            pass
+    return None
+
+
 def escolher_frame(v: Path, tmp: Path) -> tuple[float, dict | None]:
     """Melhor frame na janela 20%-50%: rosto visivel e bem iluminado."""
-    import cv2
     total = dur(v)
     t0, t1 = total * 0.20, total * 0.50
-    casc = cv2.CascadeClassifier(
-        cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+    acha_rosto = _detector_de_rosto()
 
     cands = []
     passos = 14
@@ -66,8 +114,12 @@ def escolher_frame(v: Path, tmp: Path) -> tuple[float, dict | None]:
             continue
         img = np.array(Image.open(p).convert("RGB"))
         g = np.array(Image.open(p).convert("L"))
-        fs = casc.detectMultiScale(cv2.equalizeHist(g), 1.12, 6,
-                                   minSize=(int(img.shape[1] * 0.14),) * 2)
+        fs = []
+        if acha_rosto is not None:
+            try:
+                fs = acha_rosto(g, int(img.shape[1] * 0.14))
+            except Exception:
+                fs = []
         if len(fs):
             x, y, w, h = max(fs, key=lambda r: r[2] * r[3])
             luz = float(g[y:y + h, x:x + w].mean())

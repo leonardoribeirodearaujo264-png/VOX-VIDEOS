@@ -701,7 +701,7 @@ def galeria(pid: str):
 
     def trabalho(t):
         t.etapa(0, "escolhendo o melhor frame do seu video")
-        args = [str(src), "--out-dir", str(d / "thumbnails")]
+        args = [str(src), "--out-dir", str(derivados(d) / "thumbnails")]
         if tr.exists():
             args += ["--transcript", str(tr)]
         r = motor.ferramenta("caption_preview", *args)
@@ -709,12 +709,12 @@ def galeria(pid: str):
             raise RuntimeError("galeria falhou: " + (r.stderr or "")[-700:])
         t.etapa(1, "queimando os estilos no frame")
         # o cartao pode ter sido tirado do proxy antes deste frame existir
-        (d / "thumbnails" / "frame_card.jpg").unlink(missing_ok=True)
+        (derivados(d) / "thumbnails" / "frame_card.jpg").unlink(missing_ok=True)
         q = com_padroes(ler(pid))
         q["etapas"]["galeria"] = True
         gravar(pid, q)
         return {"cards": sorted(x.name for x in
-                                (d / "thumbnails").glob("preview_*.png"))}
+                                (derivados(d) / "thumbnails").glob("preview_*.png"))}
 
     return tarefas.iniciar("galeria",
                            ["Escolhendo o frame", "Queimando os estilos"],
@@ -781,9 +781,24 @@ def edicao_automatica(pid: str):
 
         t.etapa(4, "preparando os cards de estilo")
         if not (derivados(d) / "thumbnails" / "frame_base.png").exists():
-            motor.ferramenta("caption_preview", str(src), "--out-dir",
-                             str(d / "thumbnails"), "--transcript", str(tr))
-            q["etapas"]["galeria"] = True
+            # Conferir o retorno: sem isto a galeria falhava CALADA. O
+            # caption_preview estourava (faltava um import, e depois o
+            # OpenCV 5 removeu o CascadeClassifier) e o "Fazer tudo"
+            # terminava dizendo "ok" com a galeria vazia -- o cliente via a
+            # aba de estilos em branco sem nenhuma mensagem.
+            #
+            # A galeria nao e essencial para exportar, entao uma falha aqui
+            # nao derruba o "Fazer tudo": ela fica registrada no log e a
+            # etapa continua marcada como nao feita, que e a verdade.
+            r = motor.ferramenta("caption_preview", str(src), "--out-dir",
+                                 str(derivados(d) / "thumbnails"),
+                                 "--transcript", str(tr))
+            feita = (derivados(d) / "thumbnails" / "frame_base.png").exists()
+            q["etapas"]["galeria"] = feita
+            if not feita:
+                logging.getLogger("vox").error(
+                    "galeria nao foi gerada (codigo %s): %s",
+                    r.returncode, (r.stderr or r.stdout or "")[-500:])
         gravar(pid, q)
         return {"estilo": q["legenda"]["estilo"],
                 "silencios": len(q["analise"]["silencios"])}
@@ -1149,7 +1164,7 @@ def previas_versoes(pid: str):
     p = com_padroes(ler(pid))
     src = d / "source" / p["video"]["arquivo"]
     tr = d / "captions" / "transcript.json"
-    saidas = d / "thumbnails"
+    saidas = derivados(d) / "thumbnails"
 
     etapas = ["Garantindo a transcricao"] +              ["Montando: %s" % v["nome"] for v in versoes.montar(p)]
 

@@ -109,6 +109,14 @@ def transcrever(src: Path, destino: Path, idioma: str = "pt",
     # o transcribe_local grava em <edit-dir>/transcripts/<nome>.json, nao na
     # raiz do edit-dir; por isso a busca e recursiva e ignora o proprio
     # destino, que ainda nao existe nesta altura
+    # Transcricao VAZIA nao e falha: e um video sem fala. Musica, ruido
+    # ambiente, uma tela gravada em silencio -- tudo isso produz zero
+    # palavras, e o editor tem de seguir sem legenda em vez de recusar o
+    # arquivo. Antes, "Fazer tudo" num video desses morria com
+    # "transcricao sem palavras" e o cliente nao tinha o que fazer.
+    #
+    # Falha de verdade e a ferramenta quebrar (returncode) ou nao gravar
+    # JSON nenhum -- ai o motor de transcricao esta com problema.
     achado = None
     for f in sorted(destino.parent.rglob("*.json")):
         if f == destino:
@@ -117,11 +125,15 @@ def transcrever(src: Path, destino: Path, idioma: str = "pt",
             d = json.loads(f.read_text(encoding="utf-8"))
         except Exception:
             continue
-        if isinstance(d, dict) and d.get("words"):
+        if isinstance(d, dict) and "words" in d:
             achado = d
-            break
-    if not achado:
-        raise RuntimeError("transcricao sem palavras: " + (r.stdout or "")[-500:])
+            if d["words"]:
+                break          # com fala: para aqui
+            # sem fala: guarda e continua, caso haja outra trilha com voz
+    if achado is None:
+        raise RuntimeError(
+            "o motor de transcricao nao gravou nada: "
+            + (r.stdout or "")[-500:])
     palavras = [w for w in achado["words"]
                 if w.get("type") == "word" and (w.get("text") or "").strip()]
     dados = {"words": palavras, "idioma": idioma, "modelo": modelo}

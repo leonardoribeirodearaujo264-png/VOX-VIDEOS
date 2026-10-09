@@ -1,0 +1,155 @@
+"""Defeitos que ja escaparam para o pacote, agora com teste.
+
+    python -m pytest testes/test_instalacao.py -q
+
+Cada teste aqui corresponde a algo que QUEBROU de verdade em 09/10/2026,
+durante o trabalho do instalador. Nenhum deles foi pego pelas conferencias
+que existiam, e dois so apareceram com o app ja instalado.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+RAIZ = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(RAIZ / "motor"))
+sys.path.insert(0, str(RAIZ / "backend"))
+
+
+# ------------------------------------------------- import que faltava ----
+def _modulos_importados(arq: Path) -> set[str]:
+    arvore = ast.parse(arq.read_text(encoding="utf-8"))
+    nomes = set()
+    for no in ast.walk(arvore):
+        if isinstance(no, ast.Import):
+            for a in no.names:
+                nomes.add((a.asname or a.name).split(".")[0])
+        elif isinstance(no, ast.ImportFrom) and no.module:
+            for a in no.names:
+                nomes.add(a.asname or a.name)
+            nomes.add(no.module.split(".")[0])
+    return nomes
+
+
+def _usa(arq: Path, modulo: str) -> bool:
+    arvore = ast.parse(arq.read_text(encoding="utf-8"))
+    for no in ast.walk(arvore):
+        if (isinstance(no, ast.Attribute) and isinstance(no.value, ast.Name)
+                and no.value.id == modulo):
+            return True
+    return False
+
+
+ARQUIVOS_PY = sorted(
+    [p for p in (RAIZ / "backend").glob("*.py") if not p.name.startswith("_")]
+    + [p for p in (RAIZ / "motor").glob("*.py") if not p.name.startswith("_")])
+
+
+@pytest.mark.parametrize("arq", ARQUIVOS_PY, ids=lambda p: p.name)
+def test_quem_usa_caminhos_importa_caminhos(arq):
+    """`caption_preview.py` chamava caminhos.ffprobe_exe() sem importar.
+
+    O erro so aparecia quando o app rodava a ferramenta por subprocess, e
+    como ninguem conferia o retorno, a galeria de estilos simplesmente
+    nunca era gerada -- sem mensagem nenhuma.
+    """
+    if _usa(arq, "caminhos"):
+        assert "caminhos" in _modulos_importados(arq), (
+            "%s usa `caminhos.` mas nao o importa" % arq.name)
+
+
+@pytest.mark.parametrize("arq", ARQUIVOS_PY, ids=lambda p: p.name)
+def test_nao_chama_ffmpeg_pelo_nome(arq):
+    """O PATH do cliente pode ter outra build, sem libx264 ou sem libass.
+
+    O que roda tem de ser o FFmpeg que veio no instalador.
+    """
+    texto = arq.read_text(encoding="utf-8")
+    for proibido in ('"ffmpeg",', '"ffprobe",', '["ffmpeg"]', '["ffprobe"]'):
+        assert proibido not in texto, (
+            "%s chama o ffmpeg pelo nome (%s): use caminhos.ffmpeg_exe()"
+            % (arq.name, proibido))
+
+
+# ------------------------------------------------------- caminho do ff ----
+def test_ffmpeg_exe_e_absoluto():
+    import caminhos
+    for f in (caminhos.ffmpeg_exe(), caminhos.ffprobe_exe()):
+        assert Path(f).is_absolute() or f in ("ffmpeg", "ffprobe"), f
+
+
+# ------------------------------------------- video sem fala nao quebra ----
+def test_transcricao_vazia_nao_e_erro(tmp_path, monkeypatch):
+    """Musica, B-roll ou tela gravada em silencio dao zero palavras.
+
+    Antes, `transcrever` levantava RuntimeError e o "Fazer tudo" morria --
+    o cliente importava um video sem fala e nao tinha o que fazer.
+    """
+    import motor as m
+
+    transcripts = tmp_path / "transcripts"
+    transcripts.mkdir()
+    (transcripts / "v.json").write_text(
+        json.dumps({"words": [], "language_code": "pt"}), encoding="utf-8")
+
+    class Falso:
+        returncode = 0
+        stdout = "0 words"
+        stderr = ""
+
+    monkeypatch.setattr(m, "ferramenta", lambda *a, **k: Falso())
+    dados = m.transcrever(tmp_path / "v.mp4", tmp_path / "transcript.json")
+    assert dados["words"] == []
+    assert (tmp_path / "transcript.json").exists()
+
+
+def test_sem_json_nenhum_continua_sendo_erro(tmp_path, monkeypatch):
+    """Vazio e aceitavel; o motor nao gravar nada nao e."""
+    import motor as m
+
+    class Falso:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    monkeypatch.setattr(m, "ferramenta", lambda *a, **k: Falso())
+    with pytest.raises(RuntimeError):
+        m.transcrever(tmp_path / "v.mp4", tmp_path / "transcript.json")
+
+
+# ------------------------------------------- detector de rosto opcional ----
+def test_preview_sobrevive_sem_detector_de_rosto(monkeypatch):
+    """O OpenCV 5 removeu o CascadeClassifier das ligacoes Python.
+
+    O preview de legenda usava-o direto e estourava com AttributeError.
+    Sem detector, ele deve escolher o quadro pela luz, nao desistir.
+    """
+    import caption_preview as cp
+
+    class CvSemCascade:
+        pass
+
+    monkeypatch.setitem(sys.modules, "cv2", CvSemCascade())
+    assert cp._detector_de_rosto() is None
+
+
+# ---------------------------------------------- pastas do usuario -------
+def test_sugestao_de_pasta_evita_onedrive():
+    """Video grande dentro do OneDrive vira upload a cada exportacao."""
+    import locais
+    assert not locais.dentro_do_onedrive(Path("D:/VOX Videos"))
+    assert locais.dentro_do_onedrive(
+        Path("C:/Users/x/OneDrive/Documentos/VOX Videos"))
+
+
+def test_versao_compara_numericamente():
+    import versao
+    assert versao.mais_nova("1.0.1", "1.0.0")
+    assert versao.mais_nova("1.10.0", "1.9.0")   # 10 > 9, nao "1" < "9"
+    assert not versao.mais_nova("1.0.0", "1.0.0")
+    assert not versao.mais_nova("0.9.9", "1.0.0")
