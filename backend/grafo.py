@@ -105,6 +105,47 @@ def _colocar(origem: str, larg: int, alt: int, escala: float, px: float,
     ]
 
 
+def _janela_na_saida(t0: float, t1: float, blocos, duracao: float):
+    """[t0,t1] da FONTE -> [s0,s1] da SAIDA. None se nada daquele trecho sobra.
+
+    POR QUE ISTO EXISTE. O `select` corta o video e o `setpts` renumera os
+    quadros: a partir dai o filtergraph vive no tempo da SAIDA. Mas elemento
+    e cena sao guardados no tempo da FONTE -- e o que o usuario ve na
+    timeline e no preview. Jogar t0/t1 crus num `enable=between(t,...)`
+    depois do corte compara duas reguas diferentes.
+
+    Medido em 09/10/2026, video de 23,23s com remocao de silencio ligada
+    (saida de 15,66s): um icone pedido em 2,0-4,0s saiu em 2,25-3,75 em vez
+    de 0,69-2,69, e um pedido em 17,5-19,5s NAO SAIU -- 17,5 e depois do fim
+    do arquivo de 15,66s. Era o "escolhi o elemento e ele nao entra no
+    video": o terco final da timeline inteiro era zona morta.
+
+    Quando o trecho pedido atravessa um silencio removido, as duas pontas
+    que sobram ficam COLADAS na saida -- por isso a janela de saida e uma so,
+    do primeiro ao ultimo instante sobrevivente, e nao uma lista.
+    """
+    if not blocos:
+        return (float(t0), float(t1))
+    ini = fim = None
+    acc = 0.0
+    for a, b in T.trechos(blocos, duracao):
+        a2, b2 = max(a, float(t0)), min(b, float(t1))
+        if b2 - a2 > T.EPS:
+            if ini is None:
+                ini = acc + (a2 - a)
+            fim = acc + (b2 - a)
+        acc += b - a
+    if ini is None or fim is None or fim - ini <= T.EPS:
+        return None
+    return (round(ini, 6), round(fim, 6))
+
+
+def _quem(item: dict, n: int, rotulo: str) -> str:
+    """Nome do item na mensagem de erro, como o usuario o enxerga."""
+    return str(item.get("icone") or item.get("arquivo") or item.get("id")
+               or "%s %d" % (rotulo, n + 1))
+
+
 def montar(q: dict, ass: Path | None, marca: Path | None,
            blocos: list | None, larg: int, alt: int,
            matte: Path | None, caminho_fundo: Path | None,
@@ -115,9 +156,26 @@ def montar(q: dict, ass: Path | None, marca: Path | None,
     v = q["video"]
     auto = q.get("auto") or {}
     fps = v.get("fps") or 30
+    dur_fonte = float(v.get("duracao") or 0)
     fundo = {**C.FUNDO_PADRAO, **(q.get("fundo") or {})}
-    todas_cenas = [c for c in (q.get("cenas") or [])
-                   if c.get("arquivo") and c["id"] in caminhos_cena]
+
+    # Cena sem arquivo e cena que o usuario acabou de criar e ainda nao
+    # escolheu o video -- a propria interface diz "escolha o arquivo na aba
+    # Fundo". Essa passa batido de proposito. Cena COM arquivo que nao esta
+    # em `caminhos_cena` e outra coisa: o arquivo sumiu do disco, e isso o
+    # usuario precisa saber em vez de receber um video sem a cena.
+    todas_cenas = []
+    for n, c in enumerate(q.get("cenas") or []):
+        if not c.get("id"):
+            c["id"] = "cena%d" % n
+        if not c.get("arquivo"):
+            continue
+        if c["id"] not in caminhos_cena:
+            raise RuntimeError(
+                "a cena \"%s\" aponta para um arquivo que nao esta mais na "
+                "pasta do projeto. Escolha o arquivo de novo na aba Fundo, "
+                "ou remova a cena." % _quem(c, n, "cena"))
+        todas_cenas.append(c)
     # "atras" entra no fundo, com a pessoa recortada na frente;
     # "cobrir" tapa a tela inteira, como um corte de B-roll -- por isso uma
     # vai antes da pessoa e a outra depois.
@@ -228,7 +286,15 @@ def montar(q: dict, ass: Path | None, marca: Path | None,
                 entradas.append(["-loop", "1", "-i", str(cam)])
             i_c = idx; idx += 1
             d = max(0.05, float(c.get("transicao", 0.4)))
-            t0, t1 = float(c["t0"]), float(c["t1"])
+            janela = _janela_na_saida(c["t0"], c["t1"], blocos, dur_fonte)
+            if janela is None:
+                raise RuntimeError(
+                    "a cena \"%s\" esta inteira dentro de um trecho que o "
+                    "corte remove, entao nao sobra nenhum quadro para "
+                    "mostra-la. Mova a cena para um trecho que fica, ou "
+                    "desligue a remocao de silencios."
+                    % _quem(c, n, "cena"))
+            t0, t1 = janela
             ini, fim = max(0.0, t0 - d), t1 + d
             partes += _colocar("%d:v" % i_c, larg, alt,
                                float(c.get("escala", 1)), float(c.get("pos_x", 0)),
@@ -281,7 +347,14 @@ def montar(q: dict, ass: Path | None, marca: Path | None,
             entradas.append(["-loop", "1", "-framerate", str(fps), "-i", str(cam)])
         i_c = idx; idx += 1
         d = max(0.05, float(c.get("transicao", 0.4)))
-        t0, t1 = float(c["t0"]), float(c["t1"])
+        janela = _janela_na_saida(c["t0"], c["t1"], blocos, dur_fonte)
+        if janela is None:
+            raise RuntimeError(
+                "o video/imagem \"%s\" esta inteiro dentro de um trecho que "
+                "o corte remove, entao nao sobra nenhum quadro para mostra-lo. "
+                "Mova-o para um trecho que fica, ou desligue a remocao de "
+                "silencios." % _quem(c, n, "cena"))
+        t0, t1 = janela
         ini, fim = max(0.0, t0 - d), t1 + d
         partes += _colocar("%d:v" % i_c, larg, alt, float(c.get("escala", 1)),
                            float(c.get("pos_x", 0)), float(c.get("pos_y", 0)),
@@ -302,12 +375,29 @@ def montar(q: dict, ass: Path | None, marca: Path | None,
     # A legenda e o texto principal: um icone por cima dela atrapalha a
     # leitura. Por isso os elementos entram aqui, antes da cadeia de texto.
     for n, el in enumerate(q.get("elementos") or []):
+        quem = _quem(el, n, "elemento")
         png = (pngs_elementos or {}).get(el.get("id"))
         if png is None:
-            continue
+            # Antes: `continue`. O elemento sumia do video sem uma palavra --
+            # era metade do "escolhi o elemento e ele nao entra".
+            raise RuntimeError(
+                "o elemento \"%s\" nao tem desenho para compor. Ele precisa "
+                "de um `icone` do catalogo (/api/elementos); remova-o e "
+                "escolha de novo na aba Elementos." % quem)
         t0, t1 = float(el.get("t0", 0)), float(el.get("t1", 0))
         if t1 <= t0:
-            continue
+            raise RuntimeError(
+                "o elemento \"%s\" entra em %.2fs e sai em %.2fs: nao ha "
+                "tempo nenhum para ele aparecer. Ajuste \"Entra em\" e "
+                "\"Sai em\" na aba Elementos." % (quem, t0, t1))
+        janela = _janela_na_saida(t0, t1, blocos, dur_fonte)
+        if janela is None:
+            raise RuntimeError(
+                "o elemento \"%s\" esta inteiro dentro de um trecho que o "
+                "corte remove, entao nao sobra nenhum quadro para mostra-lo. "
+                "Mova-o para um trecho que fica, ou desligue a remocao de "
+                "silencios." % quem)
+        t0, t1 = janela
         # -loop 1 e obrigatorio: um PNG sem loop entrega UM quadro em t=0, e
         # depois do deslocamento no tempo nao sobra nada para o overlay
         # mostrar -- o elemento simplesmente nao aparecia no video.

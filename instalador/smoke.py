@@ -225,8 +225,17 @@ def main() -> int:
         diz("edicao automatica concluida", True)
 
         _, p = pedir("%s/api/projetos/%s" % (base, pid))
-        p["elementos"] = [{"id": "e1", "nome": "calendar", "inicio": 1.0,
-                           "fim": 4.0, "x": 0.5, "y": 0.25, "tamanho": 120,
+        # ESQUEMA DO ELEMENTO. As chaves sao `icone`, `t0` e `t1` -- e o que
+        # a interface grava e o que app.py e grafo.py leem (veja
+        # elementos.ELEMENTO_PADRAO). Ate 09/10/2026 este teste mandava
+        # `nome`, `inicio` e `fim`: o elemento era descartado em silencio na
+        # exportacao e o smoke dizia "[ok] elemento aplicado" porque so
+        # conferia o HTTP do PATCH. Um elemento que nao entra no video
+        # passava batido pelo CI -- foi exatamente o defeito que a cliente
+        # relatou. Agora o esquema esta certo e o resultado e conferido
+        # abaixo, no arquivo.
+        p["elementos"] = [{"id": "e1", "icone": "calendar", "t0": 1.0,
+                           "t1": 4.0, "x": 0.5, "y": 0.25, "tamanho": 120,
                            "cor": "FFE600"}]
         p["formato"] = "16:9"
         # Sem remover silencio: o teste mede SINCRONIA, e cortar silencio
@@ -234,8 +243,18 @@ def main() -> int:
         # comecava em 292ms contra os 180ms da entrada, e o teste acusava
         # um erro que era dele, nao do app.
         p.setdefault("auto", {})["remover_silencios"] = False
+        # ...e tambem zera os cortes: desde 09/10/2026 o "Fazer tudo" APLICA
+        # o corte em vez de so medi-lo, entao desligar o flag sozinho nao
+        # basta -- a exportacao prefere `cortes` ao silencio remedido. Sem
+        # isto o teste de sincronia voltaria a medir um arquivo cortado.
+        p["cortes"] = []
         pedir("%s/api/projetos/%s" % (base, pid), p, metodo="PATCH")
-        diz("elemento (icone) e formato 16:9 aplicados", True)
+        _, p = pedir("%s/api/projetos/%s" % (base, pid))
+        el = (p.get("elementos") or [{}])[0]
+        diz("elemento gravado com icone=%s t0=%s t1=%s"
+            % (el.get("icone"), el.get("t0"), el.get("t1")),
+            el.get("icone") == "calendar" and el.get("t0") == 1.0)
+        diz("formato 16:9 aplicado", p.get("formato") == "16:9")
 
         # --- exporta ---
         if a.chave:
@@ -291,6 +310,21 @@ def main() -> int:
             dur > 1.0 and dur <= dur_real + 1.0)
         diz("dimensao: %dx%d (16:9 pedido)" % (larg, alt),
             larg > alt)                       # 16:9 = deitado
+
+        # --- o elemento cabe dentro do arquivo? ---
+        # A falha que este teste nao via: o elemento e guardado em tempo da
+        # FONTE e o arquivo exportado e mais curto (corte de silencio). Se a
+        # janela do elemento cair depois do fim, ele simplesmente nao entra.
+        # Aqui o corte esta desligado, entao o arquivo tem a duracao da
+        # fonte e a janela TEM de caber -- se um dia nao couber, alguem
+        # mexeu no mapa de tempo. Ver testes/test_elementos_no_video.py.
+        _, p = pedir("%s/api/projetos/%s" % (base, pid))
+        el = (p.get("elementos") or [{}])[0]
+        diz("elemento sobreviveu ao render: icone=%s janela %s-%ss num "
+            "arquivo de %.2fs" % (el.get("icone"), el.get("t0"), el.get("t1"),
+                                  dur),
+            bool(el.get("icone")) and el.get("t1") is not None
+            and float(el["t1"]) <= dur + 0.5)
 
         # --- sincronia ---
         # Comparar o render com a DEFASAGEM NOMINAL da entrada nao serve:

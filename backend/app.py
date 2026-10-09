@@ -826,9 +826,32 @@ def edicao_automatica(pid: str):
         trechos = motor.silencios(src, float(a["silencio_limiar"]),
                                   float(a["silencio_minimo"]))
         dur = float(q["video"]["duracao"])
-        q["analise"] = {"silencios": trechos,
-                        "blocos": motor.manter(dur, trechos,
-                                               float(a["silencio_margem"]))}
+        fica = motor.manter(dur, trechos, float(a["silencio_margem"]))
+        q["analise"] = {"silencios": trechos, "blocos": fica}
+
+        # APLICA o corte, nao so mede.
+        #
+        # Ate 09/10/2026 esta rota guardava os blocos em `analise` e ia
+        # embora. `cortes` continuava vazio, entao a timeline mostrava um
+        # clipe inteirico, o preview tocava os 23,23s e o contador dizia
+        # 23,23s -- e a exportacao, que remede o silencio por conta propria,
+        # entregava 15,66s. Do lado do cliente "Fazer tudo" completava a
+        # barra e nao mudava nada na tela: era o "edicao automatica nao
+        # funciona".
+        #
+        # Pior que a aparencia: elemento e cena sao posicionados contra essa
+        # timeline falsa. O usuario punha um icone aos 17,5s porque e o que
+        # o preview mostrava, e o arquivo final tinha 15,66s -- o icone nao
+        # entrava. Gravar o corte aqui faz preview, timeline e arquivo
+        # usarem UMA regua so, que e a premissa de motor/tempo.py.
+        #
+        # Nao mexe em projeto que ja tem corte: ali quem mandou foi o
+        # usuario (ou uma passada anterior), e a exportacao ja prefere
+        # `cortes` ao silencio remedido -- o arquivo sai igual ao de antes.
+        if a.get("remover_silencios") and not q.get("cortes") and fica:
+            q["cortes"] = [{"id": "auto%d" % i, "inicio": float(x),
+                            "fim": float(y), "ativo": True}
+                           for i, (x, y) in enumerate(fica)]
 
         t.etapa(1, "reconhecendo a fala")
         if not tr.exists():
@@ -870,7 +893,11 @@ def edicao_automatica(pid: str):
                     r.returncode, (r.stderr or r.stdout or "")[-500:])
         gravar(pid, q)
         return {"estilo": q["legenda"]["estilo"],
-                "silencios": len(q["analise"]["silencios"])}
+                "silencios": len(q["analise"]["silencios"]),
+                "cortes": len(q.get("cortes") or []),
+                "duracao_antes": round(dur, 2),
+                "duracao_depois": round(
+                    tempo.duracao_saida(q.get("cortes"), dur), 2)}
 
     return tarefas.iniciar("auto", etapas, trabalho, pid)
 
@@ -1030,8 +1057,19 @@ def exportar(pid: str, opcoes: dict | None = None):
         for i_el, el in enumerate(q.get("elementos") or []):
             if not el.get("id"):
                 el["id"] = "el%d" % i_el
+            # Antes: `continue`. Um elemento com icone errado, ou sem icone
+            # nenhum (project.json antigo, preset, interpretador de prompt),
+            # era descartado CALADO aqui e de novo em grafo.py: o cliente
+            # recebia o video sem o que tinha escolhido e sem uma palavra de
+            # explicacao. Ver testes/test_elementos_no_video.py.
             if el.get("icone") not in elementos.disponiveis():
-                continue
+                raise RuntimeError(
+                    "o elemento %d do projeto %s. Remova-o e escolha de novo "
+                    "na aba Elementos."
+                    % (i_el + 1,
+                       "pede o desenho \"%s\", que nao existe no catalogo"
+                       % el["icone"] if el.get("icone")
+                       else "nao diz qual desenho usar"))
             cache = RAIZ / "_elementos" / "cache"
             cache.mkdir(parents=True, exist_ok=True)
             nome = "%s_%s_%d_%.1f_%.2f.png" % (
@@ -1290,10 +1328,14 @@ def previas_versoes(pid: str):
                 if not marca_png.exists():
                     marca_png = None
 
-            # fundo e cena ficam de fora: sao material, nao edicao, e o
-            # recorte custaria minutos que a comparacao nao precisa
+            # fundo, cena e elemento ficam de fora: sao material, nao edicao,
+            # e o recorte custaria minutos que a comparacao nao precisa.
+            # `elementos` tem de ser zerado EXPLICITAMENTE: a previa nao gera
+            # os PNGs, e grafo.montar agora recusa um elemento sem desenho em
+            # vez de descarta-lo calado.
             qv["fundo"] = dict(composicao.FUNDO_PADRAO)
             qv["cenas"] = []
+            qv["elementos"] = []
             entradas, vf, _ = grafo.montar(
                 qv, ass, marca_png, None, 540, 960, None, None, {}, None,
                 fontsdir=os.path.relpath(FONTES_DIR, d / "captions"))
