@@ -153,3 +153,64 @@ def test_versao_compara_numericamente():
     assert versao.mais_nova("1.10.0", "1.9.0")   # 10 > 9, nao "1" < "9"
     assert not versao.mais_nova("1.0.0", "1.0.0")
     assert not versao.mais_nova("0.9.9", "1.0.0")
+
+
+# ------------------------------------------- atualizacao automatica -----
+def test_nao_baixa_sem_soma_publicada():
+    """Executavel da rede sem conferencia e exatamente como se instala
+    coisa ruim na maquina de alguem. Sem soma, nao baixa."""
+    import atualizacao as at
+    info = {"instalador": {"nome": "x.exe", "url": "https://exemplo/x.exe",
+                           "bytes": 10}, "soma_url": None}
+    with pytest.raises(at.FalhaNaAtualizacao):
+        at.baixar(info)
+
+
+def test_soma_divergente_apaga_o_arquivo(tmp_path, monkeypatch):
+    """Se nao bater, o arquivo some ANTES de o erro subir: nao se deixa um
+    executavel de origem duvidosa no disco."""
+    import atualizacao as at
+
+    destino = tmp_path / "falso.exe"
+
+    class Resposta:
+        def __init__(self, dados):
+            self._d = dados
+        def read(self, n=-1):
+            d, self._d = self._d, b""
+            return d
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(at, "_soma_publicada", lambda *a: "0" * 64)
+    monkeypatch.setattr(at.urllib.request, "urlopen",
+                        lambda *a, **k: Resposta(b"conteudo qualquer"))
+    info = {"instalador": {"nome": "falso.exe", "url": "https://x/falso.exe",
+                           "bytes": 17},
+            "soma_url": "https://x/falso.exe.sha256"}
+    with pytest.raises(at.FalhaNaAtualizacao):
+        at.baixar(info, destino)
+    assert not destino.exists(), "o arquivo com soma errada ficou no disco"
+
+
+def test_le_a_soma_do_arquivo_certo(monkeypatch):
+    """O .sha256 pode listar varios arquivos; pegar a linha errada
+    aprovaria um binario que nao e o nosso."""
+    import atualizacao as at
+    texto = ("aaaa  outro.exe\n"
+             "bbbb  VOX-Videos-Setup-1.0.0.exe\n")
+    monkeypatch.setattr(at, "_pedir", lambda *a, **k: texto.encode())
+    assert at._soma_publicada("u", "VOX-Videos-Setup-1.0.0.exe") == "bbbb"
+
+
+def test_sem_rede_nao_e_erro(monkeypatch):
+    """O editor funciona offline; falha de rede nao pode virar aviso."""
+    import atualizacao as at
+
+    def estoura(*a, **k):
+        raise OSError("sem rede")
+
+    monkeypatch.setattr(at, "_pedir", estoura)
+    assert at.ultima() is None

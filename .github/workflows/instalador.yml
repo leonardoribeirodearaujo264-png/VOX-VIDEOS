@@ -1,0 +1,297 @@
+name: Instalador
+
+# Monta o instalador do zero, prova que ele funciona numa maquina que nao e
+# a de desenvolvimento, e so publica se tudo passar.
+#
+# O runner NAO tem Python embutido, FFmpeg nem o modelo do Whisper: eles
+# estao no .gitignore (461 MB o modelo, 205 MB o FFmpeg). A esteira os baixa
+# toda vez. E mais lento e e o unico jeito de o build ser reproduzivel a
+# partir do que esta versionado.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      versao:
+        description: "Versao a gerar (ex: 1.0.3)"
+        required: true
+      publicar:
+        description: "Publicar a release se tudo passar"
+        type: boolean
+        default: false
+
+env:
+  PY_EMBED: "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip"
+  FFMPEG_ZIP: "https://github.com/GyanD/codexffmpeg/releases/download/8.0/ffmpeg-8.0-full_build-shared.zip"
+  PIP_URL: "https://bootstrap.pypa.io/get-pip.py"
+
+jobs:
+  construir:
+    runs-on: windows-latest
+    timeout-minutes: 120
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Versao
+        id: v
+        shell: pwsh
+        run: |
+          $v = "${{ github.event.inputs.versao }}"
+          if (-not $v) { $v = "${{ github.ref_name }}" -replace '^v','' }
+          if (-not $v) { throw "sem versao" }
+          "versao=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "versao: $v"
+
+      # ----------------------------------------------------- interface ---
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Interface -- instalar e testar
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run test -- --run
+
+      - name: Interface -- construir
+        working-directory: frontend
+        run: npm run build
+
+      # ------------------------------------------------ Python embutido ---
+      # O Python do RUNNER nao serve: o pacote leva o seu proprio, e e esse
+      # que tem de ser montado e testado.
+      - name: Montar o Python embutido
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force _python | Out-Null
+          Invoke-WebRequest $env:PY_EMBED -OutFile py.zip
+          Expand-Archive py.zip -DestinationPath _python -Force
+          # o embeddable vem com import de site desligado; sem isto o pip
+          # instala e nada e encontrado depois
+          Get-ChildItem _python\*._pth | ForEach-Object {
+            (Get-Content $_) -replace '^#\s*import site','import site' |
+              Set-Content $_
+          }
+          Invoke-WebRequest $env:PIP_URL -OutFile get-pip.py
+          .\_python\python.exe get-pip.py --no-warn-script-location
+          .\_python\python.exe -m pip install --no-warn-script-location -r requirements.txt
+          .\_python\python.exe -m pip install --no-warn-script-location pywebview==6.2.1
+          Remove-Item py.zip, get-pip.py
+
+      - name: FFmpeg empacotado
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Invoke-WebRequest $env:FFMPEG_ZIP -OutFile ff.zip
+          Expand-Archive ff.zip -DestinationPath ffx -Force
+          New-Item -ItemType Directory -Force _ffmpeg\bin | Out-Null
+          Get-ChildItem ffx -Recurse -Include ffmpeg.exe,ffprobe.exe,*.dll |
+            Where-Object { $_.Name -ne 'ffplay.exe' } |
+            Copy-Item -Destination _ffmpeg\bin
+          Remove-Item ff.zip, ffx -Recurse -Force
+          .\_ffmpeg\bin\ffmpeg.exe -hide_banner -version | Select-Object -First 1
+
+      - name: Modelo do Whisper e pesos do recorte
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          # o faster-whisper baixa o modelo no primeiro uso; forcamos aqui
+          # para ele viajar dentro do instalador
+          $env:HF_HUB_DISABLE_SYMLINKS = "1"
+          .\_python\python.exe -c @"
+          import os
+          os.environ.setdefault('HF_HOME', os.path.abspath('models'))
+          from faster_whisper import WhisperModel
+          WhisperModel('small', device='cpu', compute_type='int8',
+                       download_root=os.path.abspath('models'))
+          print('modelo baixado')
+          "@
+          # pesos do u2netp (4,4 MB) -- o rembg so e usado AQUI, para baixar
+          .\_python\python.exe -m pip install --no-warn-script-location rembg==2.0.85
+          .\_python\python.exe -c @"
+          import os
+          os.environ['U2NET_HOME'] = os.path.abspath(os.path.join('_modelos','rembg'))
+          from rembg import new_session
+          new_session('u2netp')
+          print('pesos do recorte baixados')
+          "@
+          .\_python\python.exe -m pip uninstall -y rembg
+
+      # ------------------------------------------------------- testes ---
+      - name: Testes em Python
+        shell: pwsh
+        run: |
+          .\_python\python.exe -m pip install --no-warn-script-location pytest
+          .\_python\python.exe -m pytest testes/ -q
+          .\_python\python.exe -m pip uninstall -y pytest
+
+      - name: Conferir a instalacao montada
+        shell: pwsh
+        run: .\_python\python.exe motor\conferir.py
+
+      # ---------------------------------------------------- empacotar ---
+      - name: Montar o pacote
+        shell: pwsh
+        env:
+          VOX_SEGREDO_LICENCA: ${{ secrets.VOX_SEGREDO_LICENCA }}
+        run: |
+          if (-not $env:VOX_SEGREDO_LICENCA) {
+            throw "falta o secret VOX_SEGREDO_LICENCA"
+          }
+          .\_python\python.exe empacotar.py --completo --sem-build
+
+      - name: Nada proibido pode ter entrado
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $p = "_pacote\VOX-Videos"
+          $erros = @()
+          foreach ($proibido in @("projects","_backup","_pacote","cache",
+                                  "rembg","scipy","numba","llvmlite","pip",
+                                  "setuptools","pytest")) {
+            $achado = Get-ChildItem $p -Recurse -Force -Filter $proibido -EA SilentlyContinue
+            if ($achado) { $erros += "entrou: $proibido" }
+          }
+          if (Test-Path "$p\licenca.json") { $erros += "licenca de desenvolvimento no pacote" }
+          foreach ($f in Get-ChildItem $p -Recurse -File -Include *.py,*.json,*.bat,*.md,*.txt) {
+            $t = Get-Content $f.FullName -Raw -EA SilentlyContinue
+            if ($t -match '(?<![A-Za-z0-9])sk-ant-[A-Za-z0-9_\-]{20,}') { $erros += "chave de API em $($f.Name)" }
+            if ($t -match '(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{50,}') { $erros += "token do GitHub em $($f.Name)" }
+          }
+          if ($t -match 'troque-este-segredo') { $erros += "segredo de licenca de exemplo" }
+          if ($erros) { $erros | ForEach-Object { Write-Error $_ }; exit 1 }
+          Write-Host "nada proibido no pacote"
+
+      - name: Gerar o instalador
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc /DVersao=${{ steps.v.outputs.versao }} instalador\vox.iss
+          Get-ChildItem _pacote\*.exe | ForEach-Object {
+            "{0}  {1:N0} MB" -f $_.Name, ($_.Length/1MB)
+          }
+
+      # --- assinatura de codigo: pronta e DESLIGADA ate haver certificado ---
+      - name: Assinar o instalador
+        if: ${{ env.CERT_PFX_BASE64 != '' }}
+        shell: pwsh
+        env:
+          CERT_PFX_BASE64: ${{ secrets.CERT_PFX_BASE64 }}
+          CERT_SENHA: ${{ secrets.CERT_SENHA }}
+        run: |
+          [IO.File]::WriteAllBytes("cert.pfx",
+            [Convert]::FromBase64String($env:CERT_PFX_BASE64))
+          $st = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
+                Where-Object FullName -like "*x64*" | Select-Object -First 1
+          & $st.FullName sign /f cert.pfx /p $env:CERT_SENHA /tr http://timestamp.digicert.com /td sha256 /fd sha256 (Get-Item _pacote\*.exe).FullName
+          Remove-Item cert.pfx
+
+      # -------------------------------------------------- teste de uso ---
+      - name: Instalar em silencio
+        shell: pwsh
+        run: |
+          $exe = (Get-Item _pacote\VOX-Videos-Setup-*.exe).FullName
+          $dir = "D:\VOXTeste\VOX Videos"
+          if (-not (Test-Path "D:\")) { $dir = "$env:USERPROFILE\VOXTeste\VOX Videos" }
+          "DIR_APP=$dir" >> $env:GITHUB_ENV
+          # ASPAS no /DIR: sem elas o Inno corta o caminho no espaco e
+          # instala em "...\VOX" em vez de "...\VOX Videos". Medido.
+          $p = Start-Process $exe -Wait -PassThru -ArgumentList `
+            '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $dir + '"')
+          if ($p.ExitCode -ne 0) { throw "instalacao falhou: $($p.ExitCode)" }
+          if (-not (Test-Path $dir)) { throw "a pasta nao foi criada" }
+          "{0} arquivos" -f (Get-ChildItem $dir -Recurse -File).Count
+
+      - name: Emitir licenca de teste
+        shell: pwsh
+        env:
+          VOX_SEGREDO_LICENCA: ${{ secrets.VOX_SEGREDO_LICENCA }}
+        run: |
+          $c = & "$env:DIR_APP\_python\python.exe" -c @"
+          import sys
+          sys.path.insert(0, r'$env:DIR_APP\backend'); sys.path.insert(0, r'$env:DIR_APP\motor')
+          import licenca
+          print(licenca.emitir('ci', maquinas=1))
+          "@
+          "CHAVE_TESTE=$c" >> $env:GITHUB_ENV
+
+      - name: Usar o app de verdade (PATH limpo)
+        shell: pwsh
+        env:
+          VOX_SEGREDO_LICENCA: ${{ secrets.VOX_SEGREDO_LICENCA }}
+        run: |
+          # PATH sem nada: prova que o app usa o SEU Python e o SEU FFmpeg,
+          # e nao os do runner. Se alguma chamada ainda dependesse do PATH,
+          # ela quebraria exatamente aqui.
+          $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot"
+          if (Get-Command ffmpeg -EA SilentlyContinue) { throw "ha ffmpeg no PATH" }
+          & "$env:DIR_APP\_python\python.exe" instalador\smoke.py `
+              --app "$env:DIR_APP" --chave "$env:CHAVE_TESTE"
+          if ($LASTEXITCODE -ne 0) { throw "teste de fumaca falhou" }
+
+      - name: Desinstalar e conferir que os projetos ficam
+        shell: pwsh
+        run: |
+          $proj = (Get-Content "$env:APPDATA\VOX Videos\config.json" -Raw |
+                   ConvertFrom-Json).projetos
+          New-Item -ItemType Directory -Force "$proj\marcador" | Out-Null
+          Set-Content "$proj\marcador\project.json" '{"id":"marcador"}'
+          $u = Join-Path $env:DIR_APP "unins000.exe"
+          Start-Process $u -Wait -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART'
+          Start-Sleep 5
+          if (Test-Path $env:DIR_APP) { throw "a pasta do programa ficou para tras" }
+          if (-not (Test-Path "$proj\marcador\project.json")) {
+            throw "o desinstalador levou os projetos do cliente"
+          }
+          Write-Host "desinstalou e os projetos ficaram"
+
+      - name: Soma de verificacao
+        shell: pwsh
+        run: |
+          $exe = Get-Item _pacote\VOX-Videos-Setup-*.exe
+          $h = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower()
+          "$h  $($exe.Name)" | Set-Content "$($exe.FullName).sha256"
+          Write-Host "$h  $($exe.Name)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instalador-${{ steps.v.outputs.versao }}
+          path: |
+            _pacote/VOX-Videos-Setup-*.exe
+            _pacote/VOX-Videos-Setup-*.exe.sha256
+          retention-days: 14
+
+      # ---------------------------------------------------- publicar ---
+      # So chega aqui se TUDO acima passou.
+      - name: Publicar no repositorio de releases
+        if: ${{ github.event_name == 'push' || github.event.inputs.publicar == 'true' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.TOKEN_RELEASES }}
+        run: |
+          if (-not $env:GH_TOKEN) { throw "falta o secret TOKEN_RELEASES" }
+          $v = "${{ steps.v.outputs.versao }}"
+          $repo = "${{ github.repository_owner }}/vox-videos-releases"
+          $notas = "_pacote\notas.md"
+          @"
+          ## VOX Videos $v
+
+          Baixe o **VOX-Videos-Setup-$v.exe**, execute e siga avancar/concluir.
+          Nao e preciso instalar mais nada: Python, FFmpeg e o modelo de
+          transcricao ja vao dentro.
+
+          Confira o arquivo antes de executar, comparando com o
+          ``.sha256`` publicado aqui.
+          "@ | Set-Content $notas -Encoding utf8
+          gh release create "v$v" `
+            (Get-Item _pacote\VOX-Videos-Setup-*.exe).FullName `
+            (Get-Item _pacote\VOX-Videos-Setup-*.exe.sha256).FullName `
+            --repo $repo --title "VOX Videos $v" --notes-file $notas

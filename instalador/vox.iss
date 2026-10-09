@@ -121,15 +121,29 @@ const
 var
   AvisouSemWebView2: Boolean;
 
-function TemWebView2(): Boolean;
+function Achou(Raiz: Integer; Chave: String): Boolean;
 var
   V: String;
 begin
-  { Procura nas duas visoes do registro e nas duas raizes: o runtime pode
-    estar por maquina ou so para este usuario. }
-  Result :=
-    (RegQueryStringValue(HKLM, CLIENTE_WV2, 'pv', V) and (V <> '') and (V <> '0.0.0.0')) or
-    (RegQueryStringValue(HKCU, CLIENTE_WV2, 'pv', V) and (V <> '') and (V <> '0.0.0.0'));
+  Result := RegQueryStringValue(Raiz, Chave, 'pv', V)
+            and (V <> '') and (V <> '0.0.0.0');
+end;
+
+function TemWebView2(): Boolean;
+begin
+  { O EdgeUpdate e um componente de 32 bits: num Windows x64 ele registra em
+    SOFTWARE\WOW6432Node\..., e nao em SOFTWARE\... Como este instalador roda
+    em modo 64 bits, as funcoes de registro olham a visao de 64 por padrao e
+    NAO ENCONTRAM o runtime que esta instalado.
+
+    Medido em 09/10/2026: maquina com WebView2 151.0.4129.86 funcionando, e o
+    instalador avisando ao cliente que nao havia WebView2 -- depois de tentar
+    baixa-lo a toa. Mensagem errada e download desnecessario.
+
+    Por isso as quatro combinacoes: as duas visoes do registro, e por maquina
+    ou so para o usuario. }
+  Result := Achou(HKLM32, CLIENTE_WV2) or Achou(HKLM64, CLIENTE_WV2)
+            or Achou(HKCU32, CLIENTE_WV2) or Achou(HKCU64, CLIENTE_WV2);
 end;
 
 function TemInternet(): Boolean;
