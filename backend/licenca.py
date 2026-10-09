@@ -48,6 +48,10 @@ from datetime import date, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "motor"))
+# O Python empacotado (_python/, com ._pth) NAO poe a pasta do script no
+# sys.path, entao `python backend/licenca.py` nao achava o cofre.py que
+# esta ao lado. E o gerador de chaves: sem isto o smoke do CI nao emite.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import cofre  # noqa: E402
 
