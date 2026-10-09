@@ -342,7 +342,7 @@ export default function Preview({
                 return (
                   <span key={i}
                     style={estiloPalavra(preset, escala, {
-                      ativa: i === ativo, chave: ehChave(w.text), progresso: prog,
+                      ativa: i === ativo, chave: ehChave(w.text), manual: !!w.destaque, progresso: prog,
                       indice: i,
                     })}>
                     {w.text}{i < bloco.palavras.length - 1 ? " " : ""}

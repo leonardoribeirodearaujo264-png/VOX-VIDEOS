@@ -20,15 +20,33 @@ O QUE NAO ESTA AQUI, E POR QUE:
                     tem GPU -- NVENC, QSV e AMF falham no teste real.
   musica            nao existe mixagem de trilha no projeto.
   kit da marca      o conceito nao existe no project.json.
-  zoom por trecho   o zoom de hoje e global (liga para o video inteiro);
-                    `grafo.py` nao aceita faixa de tempo.
-  destaque manual   existe `destaque_chave`, automatico por palavra-chave,
-                    nao marcacao de uma palavra especifica.
 
 Deixar essas de fora e deliberado: ferramenta declarada e ferramenta que o
 modelo CHAMA. Se ela nao fizer nada, a IA diz que editou e o video continua
 igual -- o botao falso, so que pior, porque veio com uma frase convincente.
 O prompt do chat manda ela dizer a verdade quando pedirem uma destas.
+
+ZOOM POR TRECHO e DESTAQUE DE UMA PALAVRA sairam dessa lista em 09/10/2026:
+agora existem de verdade, com efeito no arquivo exportado.
+
+  zoom_em_trecho     grava `auto.zoom_trechos`, que `motor.construir_filtros`
+                     vira uma expressao de `zoompan` por faixa de tempo. Os
+                     tempos sao da FONTE e passam por
+                     `tempo.fonte_para_saida`, senao o zoom cairia no lugar
+                     errado sempre que houvesse corte antes dele.
+  destacar_palavra   grava `destaque: true` na palavra do transcript.json, e
+                     `caption_styles` passou a honrar essa marca ao lado do
+                     `destaque_chave` automatico.
+
+O QUE MUDOU EM `cortar_silencios`: ela MEDE os silencios agora, em vez de so
+ligar um flag. Motivo em `exportar()`: `if ativos: blocos = sorted(ativos)` --
+os `cortes` ganham de `auto.remover_silencios`. Num projeto que ja tinha
+cortes (qualquer um que passou pela edicao automatica), o flag nao cortava
+nada e a IA dizia que tinha cortado.
+
+DESFAZER: `desfazer` volta o projeto um estado atras, de uma pilha em disco
+que este modulo mantem (`chat_desfazer.json`). O Ctrl+Z da tela nao servia
+aqui: a pilha dele vive na memoria do navegador e o backend nao a ve.
 """
 
 from __future__ import annotations
@@ -42,8 +60,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "motor"))
 
 import elementos  # noqa: E402
 import ia_edicao  # noqa: E402
+import motor  # noqa: E402
+import tempo  # noqa: E402
 
 LIMITE_ACOES = 40   # trava contra laco infinito num pedido so
+
+# O corte nunca pode engolir o video. Mesmo numero de ia_edicao.py e do
+# executarLocal de PainelChat.jsx: um modelo confuso devolve um trecho
+# minusculo, e isso apagaria a gravacao da pessoa.
+MIN_FRACAO_MANTIDA = 0.25
+
+MAX_ZOOM_TRECHOS = 12       # mais que isso e tontura, nao enfase
+PILHA_DESFAZER = 20         # estados guardados por projeto
 
 # Espelho de app.py: FORMATOS. Repetido aqui para nao importar app.py de
 # volta (ciclo); os valores precisam bater.
@@ -113,6 +141,18 @@ def _catalogo() -> list[dict]:
                 "indice": {"type": "integer", "minimum": 0},
                 "texto": {"type": "string"}},
                 "required": ["indice", "texto"]},
+        },
+        {
+            "nome": "destacar_palavra", "onde": "backend",
+            "desc": "Marca UMA palavra da legenda para aparecer com mais "
+                    "enfase quando ela for falada, pelo indice que "
+                    "ler_transcricao devolve. Serve para 'destaca a palavra "
+                    "X'. Mande ligado=false para tirar a marca. Isto e "
+                    "independente do destaque automatico por palavra-chave.",
+            "args": {"type": "object", "properties": {
+                "indice": {"type": "integer", "minimum": 0},
+                "ligado": {"type": "boolean"}},
+                "required": ["indice"]},
         },
 
         # ----------------------------------------------------- elementos --
@@ -187,25 +227,66 @@ def _catalogo() -> list[dict]:
         },
         {
             "nome": "configurar_zoom", "onde": "backend",
-            "desc": "Liga ou desliga o zoom lento. ATENCAO: o zoom vale para "
-                    "o VIDEO INTEIRO. Zoom em um trecho especifico ainda nao "
-                    "existe neste editor.",
+            "desc": "Liga ou desliga o zoom lento do VIDEO INTEIRO. "
+                    "Para dar zoom so em um trecho (quando a pessoa fala uma "
+                    "palavra, por exemplo) use zoom_em_trecho.",
             "args": {"type": "object", "properties": {
                 "ligado": {"type": "boolean"},
                 "intensidade": {"type": "number",
                                 "minimum": 1.0, "maximum": 1.3}},
                 "required": ["ligado"]},
         },
+        {
+            "nome": "zoom_em_trecho", "onde": "backend",
+            "desc": "Da zoom APENAS entre dois instantes, para enfatizar uma "
+                    "fala. Os tempos sao os da transcricao (tempo do video "
+                    "original): leia a transcricao antes. Chame uma vez por "
+                    "trecho; os trechos se acumulam. Para apagar todos, "
+                    "mande limpar=true. A intensidade 1.0 nao da zoom "
+                    "nenhum; 1.12 e um zoom visivel e 1.3 e o maximo.",
+            "args": {"type": "object", "properties": {
+                "t0": {"type": "number"}, "t1": {"type": "number"},
+                "intensidade": {"type": "number",
+                                "minimum": 1.0, "maximum": 1.3},
+                "limpar": {"type": "boolean",
+                           "description": "apaga os zooms por trecho"}}},
+        },
 
         # --------------------------------------------------------- corte --
         {
             "nome": "cortar_silencios", "onde": "backend",
-            "desc": "Liga a remocao automatica de silencios.",
+            "desc": "MEDE os silencios do audio e tira do video os que "
+                    "passarem de minimo_s. Devolve quantos achou e em que "
+                    "tempos, para voce dizer na resposta. So tira material: "
+                    "nunca traz de volta um trecho que ja estava cortado. "
+                    "IMPORTANTE: se a pessoa nao disser o tamanho, PERGUNTE "
+                    "antes -- 0,8s tira so as pausas longas, 0,3s tira as "
+                    "respiradas tambem, e a diferenca entre as duas e grande.",
             "args": {"type": "object", "properties": {
                 "minimo_s": {"type": "number", "minimum": 0.2, "maximum": 3.0,
                              "description": "silencio a partir deste tamanho"},
-                "limite_db": {"type": "integer",
-                              "minimum": -60, "maximum": -10}}},
+                "limite_db": {"type": "integer", "minimum": -60,
+                              "maximum": -10,
+                              "description": "o que conta como silencio; "
+                                             "-32 e o padrao"},
+                "margem_s": {"type": "number", "minimum": 0.0, "maximum": 0.5,
+                             "description": "folga deixada em volta da fala, "
+                                            "para nao cortar o ataque da "
+                                            "palavra; 0,15 e o padrao"}}},
+        },
+        {
+            "nome": "remover_trecho", "onde": "backend",
+            "desc": "Tira do video o pedaco entre dois instantes, pelos "
+                    "tempos da transcricao. E a ferramenta certa para 'tira "
+                    "o trecho onde eu gaguejo', 'corta o comeco', 'tira essa "
+                    "parte'. O resto do video se fecha em volta do buraco. "
+                    "Leia a transcricao antes, para nao cortar no meio de "
+                    "uma palavra.",
+            "args": {"type": "object", "properties": {
+                "t0": {"type": "number"}, "t1": {"type": "number"},
+                "motivo": {"type": "string",
+                           "description": "o que tem ali, em poucas palavras"}},
+                "required": ["t0", "t1"]},
         },
         {
             "nome": "manter_trechos", "onde": "navegador",
@@ -230,6 +311,21 @@ def _catalogo() -> list[dict]:
                     "devolve.",
             "args": {"type": "object", "properties": {
                 "id": {"type": "string"}}, "required": ["id"]},
+        },
+
+        # -------------------------------------------------------- desfazer --
+        {
+            "nome": "desfazer", "onde": "backend",
+            "desc": "Volta o projeto ao estado anterior a ultima mudanca. "
+                    "Use para 'desfaz', 'desfaz o ultimo', 'volta como "
+                    "estava'. Desfaz uma mudanca por chamada e diz QUAIS "
+                    "campos voltaram -- leia o retorno e repita isso para a "
+                    "pessoa, porque pode nao ser o que ela esperava. NAO "
+                    "desfaz o que mora na transcricao (editar_texto_legenda "
+                    "e destacar_palavra): para aqueles, chame a propria "
+                    "ferramenta de novo ao contrario. Nao ha refazer: so "
+                    "chame quando a pessoa pedir.",
+            "args": {"type": "object", "properties": {}},
         },
 
         # ---------------------------------------------------- tarefas ----
@@ -308,13 +404,181 @@ def _faixa(v, lo, hi, tipo=float, padrao=None):
     return tipo(max(lo, min(hi, v)))
 
 
+def mmss(t: float) -> str:
+    """Segundos -> m:ss, que e como a pessoa le o tempo de um video.
+
+    Existe porque o prompt exige que a resposta traga os tempos, e um numero
+    como 142.87 na frase nao ajuda ninguem a conferir o corte no player.
+    """
+    t = max(0.0, float(t or 0))
+    return "%d:%02d" % (int(t // 60), int(round(t % 60)))
+
+
+def _faixas(pares) -> str:
+    return ", ".join("%s a %s" % (mmss(a), mmss(b)) for a, b in pares)
+
+
+def _fonte(p: dict, ctx: dict) -> Path:
+    """O arquivo original do projeto, para medir o audio.
+
+    `ctx["pasta"]` vem de app.py. Sem ela nao da para medir silencio: o
+    ffmpeg precisa do arquivo, nao do project.json.
+    """
+    pasta = ctx.get("pasta")
+    nome = ((p.get("video") or {}).get("arquivo") or "").strip()
+    if not pasta or not nome:
+        raise ErroFerramenta(
+            "nao sei onde esta o video deste projeto, entao nao consigo medir "
+            "o audio. Avise o suporte: falta a pasta no contexto do chat.")
+    f = Path(pasta) / "source" / nome
+    if not f.exists():
+        raise ErroFerramenta(
+            "o arquivo do video nao esta mais em %s. Importe o video de novo."
+            % f)
+    return f
+
+
+# ---------------------------------------------------------- corte: contas --
+# `tempo.trechos` e a MESMA normalizacao que a exportacao usa, entao nao ha
+# gemeo nenhum aqui: o que estas funcoes fazem e a operacao que nao existe em
+# lugar nenhum ainda -- subtrair e intersectar faixas de tempo.
+def _para_cortes(trechos: list[list[float]]) -> list[dict]:
+    return [{"id": "ia%d" % i, "inicio": round(a, 3), "fim": round(b, 3),
+             "ativo": True} for i, (a, b) in enumerate(trechos)]
+
+
+def _intersecao(a: list[list[float]], b: list[list[float]]) -> list[list[float]]:
+    """O que esta nas DUAS listas. Usado para nao ressuscitar material.
+
+    Um corte novo so pode tirar coisa; se ele devolvesse um trecho que a
+    pessoa (ou a edicao automatica) ja havia removido, o pedido "corta os
+    silencios" faria o video CRESCER.
+    """
+    saida = []
+    for x0, x1 in a:
+        for y0, y1 in b:
+            lo, hi = max(x0, y0), min(x1, y1)
+            if hi - lo > 0.05:
+                saida.append([lo, hi])
+    saida.sort()
+    return saida
+
+
+def _subtrair(base: list[list[float]], t0: float, t1: float) -> list[list[float]]:
+    """Tira a faixa [t0, t1] dos trechos mantidos."""
+    saida = []
+    for a, b in base:
+        if t1 <= a or t0 >= b:          # nao encosta neste trecho
+            saida.append([a, b])
+            continue
+        if a < t0:
+            saida.append([a, min(t0, b)])
+        if b > t1:
+            saida.append([max(t1, a), b])
+    return [[a, b] for a, b in saida if b - a > 0.05]
+
+
+def _exigir_sobra(novos: list[list[float]], dur: float, oque: str) -> float:
+    """Recusa o corte que apagaria o video. Devolve a duracao que sobra."""
+    total = sum(b - a for a, b in novos)
+    if not novos or (dur > 0 and total / dur < MIN_FRACAO_MANTIDA):
+        raise ErroFerramenta(
+            "recusei %s: sobrariam so %.0f%% do video (%s de %s), e o minimo "
+            "e %.0f%%. Confira os tempos ou corte menos de uma vez."
+            % (oque, 100 * total / max(dur, 0.001), mmss(total), mmss(dur),
+               100 * MIN_FRACAO_MANTIDA))
+    return total
+
+
+# ------------------------------------------------------- pilha de desfazer --
+# Uma lista de ESTADOS, nao de acoes: desfazer e "volte um estado atras".
+# Gravar o estado ANTES e DEPOIS de cada mudanca e o que faz o desfazer
+# funcionar tambem quando a ultima mudanca veio de fora destas ferramentas --
+# do navegador (manter_trechos) ou da propria timeline. Nesse caso o topo da
+# pilha ja e o estado anterior aquela mudanca, e desfazer para ali.
+_FORA_DO_ESTADO = ("id", "atualizado_em", "etapas", "video", "analise",
+                   "proxy", "transcricao")
+
+
+def _estado(p: dict) -> dict:
+    return {k: v for k, v in (p or {}).items() if k not in _FORA_DO_ESTADO}
+
+
+def _arquivo_pilha(ctx: dict) -> Path | None:
+    pasta = ctx.get("pasta")
+    return (Path(pasta) / "chat_desfazer.json") if pasta else None
+
+
+def _ler_pilha(ctx: dict) -> list[dict]:
+    f = _arquivo_pilha(ctx)
+    if not f or not f.exists():
+        return []
+    try:
+        d = json.loads(f.read_text(encoding="utf-8"))
+        return d.get("estados") or []
+    except (ValueError, OSError):
+        return []
+
+
+def _gravar_pilha(ctx: dict, estados: list[dict]) -> None:
+    f = _arquivo_pilha(ctx)
+    if not f:
+        return
+    try:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({"estados": estados[-PILHA_DESFAZER:]},
+                                ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass      # a pilha e conveniencia; nunca derruba a edicao
+
+
+def _anotar(ctx: dict, p: dict) -> None:
+    """Empilha o estado atual, se ele for diferente do topo."""
+    e = _estado(p)
+    pilha = _ler_pilha(ctx)
+    if pilha and json.dumps(pilha[-1], sort_keys=True) == json.dumps(
+            e, sort_keys=True):
+        return
+    _gravar_pilha(ctx, pilha + [e])
+
+
+def _mudou(a: dict, b: dict) -> list[str]:
+    chaves = set(a) | set(b)
+    return sorted(k for k in chaves
+                  if json.dumps(a.get(k), sort_keys=True)
+                  != json.dumps(b.get(k), sort_keys=True))
+
+
+
+# As ferramentas que MUDAM o projeto. So estas empilham estado para o
+# desfazer. Uma leitura nao pode empilhar: se `ler_timeline` gravasse o
+# estado atual no topo da pilha depois de um corte feito no navegador, o
+# desfazer pularia esse corte e voltaria dois passos.
+MUTAM = frozenset((
+    "aplicar_estilo_legenda", "editar_texto_legenda", "destacar_palavra",
+    "adicionar_elemento", "remover_elemento", "definir_formato",
+    "trocar_fundo", "aplicar_marca_dagua", "configurar_audio",
+    "configurar_zoom", "zoom_em_trecho", "cortar_silencios",
+    "remover_trecho", "editar_automaticamente", "escolher_versao",
+))
+
+
 def executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
-    """Roda uma ferramenta de backend.
+    """Roda uma ferramenta de backend, guardando o estado para o desfazer.
 
     Devolve (resumo para a pessoa ler, patch aplicado ao projeto).
     Erro de parametro vira ErroFerramenta, que volta para o modelo corrigir
     -- nunca derruba o chat.
     """
+    if nome not in MUTAM:
+        return _executar(nome, args, ctx)
+    _anotar(ctx, ctx["projeto"]())
+    r = _executar(nome, args, ctx)
+    _anotar(ctx, ctx["projeto"]())
+    return r
+
+
+def _executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
     p = ctx["projeto"]()
     dur = float((p.get("video") or {}).get("duracao") or 0)
     args = args or {}
@@ -326,11 +590,14 @@ def executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
             raise ErroFerramenta(
                 "Este video ainda nao foi transcrito. Peca a transcricao "
                 "antes de decidir cortes.")
-        return (json.dumps([{"i": i, "t": w.get("text"),
-                             "ini": round(float(w.get("start") or 0), 2),
-                             "fim": round(float(w.get("end") or 0), 2)}
-                            for i, w in enumerate(pal)], ensure_ascii=False),
-                {})
+        return (json.dumps([
+            {"i": i, "t": w.get("text"),
+             "ini": round(float(w.get("start") or 0), 2),
+             "fim": round(float(w.get("end") or 0), 2),
+             # so aparece quando esta ligado: linha a mais em 100% das
+             # palavras seria token gasto para dizer "false"
+             **({"destacada": True} if w.get("destaque") else {})}
+            for i, w in enumerate(pal)], ensure_ascii=False), {})
 
     if nome == "ler_timeline":
         return (json.dumps({
@@ -391,6 +658,26 @@ def executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
         antes = pal[i].get("text")
         ctx["gravar_palavra"](i, texto)
         return ("texto da legenda: '%s' virou '%s'" % (antes, texto), {})
+
+    if nome == "destacar_palavra":
+        pal = ctx["palavras"]()
+        if not pal:
+            raise ErroFerramenta(
+                "Este video ainda nao foi transcrito, entao nao ha palavra "
+                "para destacar.")
+        i = args.get("indice")
+        if not isinstance(i, int) or not (0 <= i < len(pal)):
+            raise ErroFerramenta(
+                "indice %r fora da transcricao (0 a %d). Use ler_transcricao."
+                % (i, len(pal) - 1))
+        ligado = args.get("ligado")
+        ligado = True if ligado is None else bool(ligado)
+        ctx["marcar_palavra"](i, ligado)
+        w = pal[i]
+        return ("'%s' em %s %s destaque"
+                % ((w.get("text") or "").strip(),
+                   mmss(float(w.get("start") or 0)),
+                   "com" if ligado else "sem"), {})
 
     # --------------------------------------------------------- elementos --
     if nome == "adicionar_elemento":
@@ -499,18 +786,156 @@ def executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
         return ("zoom %s (vale para o video inteiro)"
                 % ("ligado" if a["zoom_dinamico"] else "desligado"), patch)
 
+    if nome == "zoom_em_trecho":
+        atuais = [t for t in ((p.get("auto") or {}).get("zoom_trechos") or [])
+                  if isinstance(t, dict)]
+        if args.get("limpar"):
+            if not atuais:
+                raise ErroFerramenta("nao ha zoom por trecho para apagar.")
+            patch = {"auto": {"zoom_trechos": []}}
+            ctx["aplicar"](patch)
+            return ("%d zoom(s) por trecho apagados" % len(atuais), patch)
+
+        t0 = _faixa(args.get("t0"), 0, dur or 1e6)
+        t1 = _faixa(args.get("t1"), 0, dur or 1e6)
+        if t0 is None or t1 is None or t1 - t0 < 0.3:
+            raise ErroFerramenta(
+                "tempos invalidos: t0=%r t1=%r. O zoom precisa durar pelo "
+                "menos 0,3s e caber nos %.1fs do video."
+                % (args.get("t0"), args.get("t1"), dur))
+        if len(atuais) >= MAX_ZOOM_TRECHOS:
+            raise ErroFerramenta(
+                "ja ha %d zooms por trecho, que e o maximo. Apague com "
+                "limpar=true antes de pedir outro." % MAX_ZOOM_TRECHOS)
+        k = _faixa(args.get("intensidade"), 1.0, 1.3, float, 1.12)
+        novo = {"t0": round(t0, 2), "t1": round(t1, 2),
+                "intensidade": round(k, 3)}
+        # Sobreposicao viraria duas expressoes disputando o mesmo instante no
+        # zoompan, e a primeira ganharia calada. Recusar e mais honesto.
+        for z in atuais:
+            if (float(z.get("t1", 0)) > novo["t0"]
+                    and float(z.get("t0", 0)) < novo["t1"]):
+                raise ErroFerramenta(
+                    "ja existe zoom de %s a %s, que encosta neste pedido. "
+                    "Apague com limpar=true ou escolha outro trecho."
+                    % (mmss(z.get("t0")), mmss(z.get("t1"))))
+        lista = sorted(atuais + [novo], key=lambda z: float(z.get("t0", 0)))
+        patch = {"auto": {"zoom_trechos": lista}}
+        ctx["aplicar"](patch)
+        return ("zoom de %.0f%% de %s a %s"
+                % ((k - 1) * 100, mmss(t0), mmss(t1)), patch)
+
     # ------------------------------------------------------------ corte ---
     if nome == "cortar_silencios":
-        a = {"remover_silencios": True}
-        s = _faixa(args.get("minimo_s"), 0.2, 3.0)
-        if s is not None:
-            a["silencio_minimo"] = round(s, 2)
-        db = _faixa(args.get("limite_db"), -60, -10, int)
-        if db is not None:
-            a["silencio_limiar"] = db
-        patch = {"auto": a}
+        # POR QUE ISTO MEDE EM VEZ DE SO LIGAR UM FLAG:
+        #
+        # `exportar()` decide os blocos assim:
+        #     if q["auto"]["remover_silencios"]: blocos = <silencios>
+        #     if ativos:                         blocos = sorted(ativos)
+        # Os `cortes` ganham. Entao, num projeto que ja tem cortes -- e
+        # qualquer um que passou pela edicao automatica tem --, ligar o flag
+        # nao mudava um quadro do arquivo final. Medido em 09/10/2026: a IA
+        # respondeu "configurei para cortar qualquer pausa a partir de 0,5s"
+        # num projeto com 5 cortes gravados, e o render saiu identico.
+        #
+        # Medindo aqui, o corte entra em `cortes`: aparece na timeline, vale
+        # na exportacao e da os numeros que a resposta precisa dizer.
+        a = dict(p.get("auto") or {})
+        s = _faixa(args.get("minimo_s"), 0.2, 3.0, float,
+                   float(a.get("silencio_minimo") or 0.8))
+        db = _faixa(args.get("limite_db"), -60, -10, int,
+                    int(a.get("silencio_limiar") or -32))
+        margem = _faixa(args.get("margem_s"), 0.0, 0.5, float,
+                        float(a.get("silencio_margem") or 0.15))
+
+        src = _fonte(p, ctx)
+        achados = motor.silencios(src, db, s)
+        if not achados:
+            raise ErroFerramenta(
+                "nao achei silencio nenhum a partir de %.2fs neste audio "
+                "(limite %d dB). Para pegar as pausas curtas, tente um "
+                "minimo_s menor, como 0.3." % (s, db))
+
+        antes = tempo.trechos(p.get("cortes"), dur)
+        fica = _intersecao(antes, motor.manter(dur, achados, margem))
+        total_antes = sum(b - x for x, b in antes)
+        total = _exigir_sobra(fica, dur, "a remocao de silencios")
+        cortado = total_antes - total
+        if cortado <= 0.05:
+            raise ErroFerramenta(
+                "os %d silencios que achei ja estao fora do video: nao "
+                "sobrou nada para cortar." % len(achados))
+
+        a.update({"remover_silencios": True, "silencio_minimo": round(s, 2),
+                  "silencio_limiar": db, "silencio_margem": round(margem, 2)})
+        patch = {"auto": a, "cortes": _para_cortes(fica)}
         ctx["aplicar"](patch)
-        return ("remocao de silencios ligada", patch)
+        return ("cortei %d silencio%s a partir de %.2fs (%s); o video foi de "
+                "%s para %s, em %d trecho%s"
+                % (len(achados), "s" if len(achados) != 1 else "", s,
+                   _faixas(achados[:8]), mmss(total_antes), mmss(total),
+                   len(fica), "s" if len(fica) != 1 else ""), patch)
+
+    if nome == "remover_trecho":
+        t0 = _faixa(args.get("t0"), 0, dur or 1e6)
+        t1 = _faixa(args.get("t1"), 0, dur or 1e6)
+        if t0 is None or t1 is None or t1 - t0 < 0.05:
+            raise ErroFerramenta(
+                "tempos invalidos: t0=%r t1=%r. O trecho a remover precisa "
+                "ter pelo menos 0,05s e caber nos %.1fs do video."
+                % (args.get("t0"), args.get("t1"), dur))
+        antes = tempo.trechos(p.get("cortes"), dur)
+        novos = _subtrair(antes, t0, t1)
+        total_antes = sum(b - x for x, b in antes)
+        if abs(sum(b - x for x, b in novos) - total_antes) < 0.05:
+            raise ErroFerramenta(
+                "o trecho de %s a %s ja esta fora do video: nao ha o que "
+                "remover ali." % (mmss(t0), mmss(t1)))
+        total = _exigir_sobra(novos, dur, "remover de %s a %s"
+                              % (mmss(t0), mmss(t1)))
+        patch = {"cortes": _para_cortes(novos)}
+        ctx["aplicar"](patch)
+        motivo = (args.get("motivo") or "").strip()
+        return ("tirei de %s a %s (%.1fs%s); o video foi de %s para %s"
+                % (mmss(t0), mmss(t1), total_antes - total,
+                   ", " + motivo[:60] if motivo else "",
+                   mmss(total_antes), mmss(total)), patch)
+
+    # --------------------------------------------------------- desfazer ---
+    if nome == "desfazer":
+        pilha = _ler_pilha(ctx)
+        agora = _estado(p)
+        if not pilha:
+            raise ErroFerramenta(
+                "nao tenho estado anterior guardado deste projeto: a pilha de "
+                "desfazer comeca na primeira edicao feita por aqui. O Ctrl+Z "
+                "da tela desfaz o que foi feito com o mouse.")
+        igual = json.dumps(pilha[-1], sort_keys=True) == json.dumps(
+            agora, sort_keys=True)
+        if igual:
+            # o topo e o estado de agora: o alvo e o anterior a ele
+            if len(pilha) < 2:
+                raise ErroFerramenta(
+                    "ja estou no estado mais antigo que guardei: nao ha mais "
+                    "nada para desfazer.")
+            alvo = pilha[-2]
+            _gravar_pilha(ctx, pilha[:-1])
+        else:
+            # a ultima mudanca veio de fora destas ferramentas (timeline ou
+            # navegador): o topo JA e o estado anterior a ela
+            alvo = pilha[-1]
+        mudou = _mudou(agora, alvo)
+        if not mudou:
+            raise ErroFerramenta("o estado anterior e igual ao de agora: "
+                                 "nao ha diferenca para desfazer.")
+        ctx["aplicar"](dict(alvo))
+        depois = ctx["projeto"]()
+        volta = ""
+        if "cortes" in mudou:
+            volta = ", o video voltou a %s" % mmss(tempo.duracao_saida(
+                depois.get("cortes"), dur))
+        return ("desfeito: %s voltou ao que era antes%s"
+                % (", ".join(mudou), volta), dict(alvo))
 
     # ---------------------------------------------------------- tarefas ---
     if nome == "editar_automaticamente":

@@ -252,6 +252,71 @@ def ass_para_ffmpeg(p: Path) -> str:
     return str(p).replace("\\", "/").replace(":", r"\:")
 
 
+# ------------------------------------------------------------------ zoom ----
+# Rampa de entrada do zoom por trecho, em segundos: o tamanho do pulo de
+# escala quando a enfase comeca. Meio segundo e o que parece intencional;
+# instantaneo parece glitch e dois segundos nao chega a tempo da palavra.
+RAMPA_ZOOM = 0.5
+
+
+def expressao_zoom(p: dict, blocos: list[list[float]] | None) -> str:
+    """A expressao `z` do zoompan: zoom global, zoom por trecho, ou os dois.
+
+    O PULO DE GATO ESTA NO TEMPO. Os trechos vem do chat e da timeline em
+    tempo da FONTE -- "a palavra 'importante' comeca em 16,1s do arquivo
+    original". Mas o `select`/`setpts` do corte roda ANTES deste filtro,
+    entao o `it` que o zoompan ve e o tempo da SAIDA. Sem converter, um zoom
+    pedido para 16,1s cairia em 16,1s do video JA CORTADO, que pode ser outra
+    frase inteira. `tempo.fonte_para_saida` e a mesma conversao que o player
+    usa, entao a enfase cai na mesma palavra na tela e no arquivo.
+
+    Devolve "" quando nao ha zoom nenhum -- o chamador nem adiciona o filtro.
+    """
+    auto = p.get("auto") or {}
+    dur = max(1.0, float((p.get("video") or {}).get("duracao") or 1))
+    mantidos = blocos if blocos else []
+
+    termos: list[str] = []
+    if auto.get("zoom_dinamico"):
+        intens = float(auto.get("zoom_intensidade") or 1.06)
+        fim = tempo.duracao_saida(mantidos, dur) or dur
+        termos.append("min((%0.4f-1)*it/%0.2f,%0.4f)"
+                      % (intens, fim, intens - 1))
+
+    for z in (auto.get("zoom_trechos") or []):
+        if not isinstance(z, dict):
+            continue
+        try:
+            t0, t1 = float(z.get("t0")), float(z.get("t1"))
+            k = float(z.get("intensidade") or 1.12)
+        except (TypeError, ValueError):
+            continue
+        if t1 - t0 < 0.05 or k <= 1.0:
+            continue
+        # O trecho pedido pode cair em cima de um corte. Interseta com o que
+        # sobrou e converte cada pedaco: assim a enfase vale no material que
+        # existe, em vez de ser descartada calada por causa de um buraco.
+        for a, b in tempo.trechos(mantidos, dur):
+            lo, hi = max(a, t0), min(b, t1)
+            if hi - lo < 0.05:
+                continue
+            sa = tempo.fonte_para_saida(lo, mantidos, dur)
+            sb = tempo.fonte_para_saida(hi, mantidos, dur)
+            if sa is None or sb is None or sb - sa < 0.05:
+                continue
+            rampa = max(0.1, min(RAMPA_ZOOM, (sb - sa) / 2.0))
+            termos.append(
+                "between(it,%.3f,%.3f)*%0.4f*min((it-%.3f)/%.3f,1)"
+                % (sa, sb, k - 1.0, sa, rampa))
+
+    if not termos:
+        return ""
+    # O teto existe porque zoom global e zoom de trecho se somam no mesmo
+    # instante: 1.3 + 1.12 passaria de qualquer coisa que se possa chamar de
+    # enquadramento.
+    return "min(1+%s,1.45)" % ("+".join(termos))
+
+
 # ----------------------------------------------------------------- render ----
 def construir_filtros(p: dict, caps: dict, ass: Path | None,
                       marca: Path | None, blocos: list[list[float]] | None,
@@ -276,15 +341,13 @@ def construir_filtros(p: dict, caps: dict, ass: Path | None,
     partes.append("scale=%d:%d:force_original_aspect_ratio=increase" % (larg, alt))
     partes.append("crop=%d:%d" % (larg, alt))
 
-    if auto.get("zoom_dinamico"):
+    z_expr = expressao_zoom(p, blocos)
+    if z_expr:
         # zoompan e nao crop: crop so aceita x/y variaveis no tempo, nao w/h.
-        # `it` e o timestamp de entrada, entao o zoom acompanha o relogio real.
-        fim = max(1.0, float(v.get("duracao") or 1))
-        intens = float(auto.get("zoom_intensidade") or 1.06)
         partes.append(
-            "zoompan=z='min(1+(%0.4f-1)*it/%0.2f,%0.4f)':d=1:"
+            "zoompan=z='%s':d=1:"
             "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%s"
-            % (intens, fim, intens, larg, alt, v.get("fps") or 30))
+            % (z_expr, larg, alt, v.get("fps") or 30))
 
     if ass is not None:
         # `ass=` (e nao `subtitles=`) com nome relativo, rodando com cwd na
