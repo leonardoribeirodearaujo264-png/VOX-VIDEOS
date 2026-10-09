@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Botao, Secao } from "../ui.jsx";
+import { acompanhar } from "../api.js";
 import * as Ic from "../icones.jsx";
 
 /**
@@ -26,6 +27,8 @@ export default function PainelConfig({ api, aoFechar, aoMudar }) {
   const [recado, setRecado] = useState(null);
   const [chaveLic, setChaveLic] = useState("");
   const [recadoLic, setRecadoLic] = useState(null);
+  const [atu, setAtu] = useState(null);          // resposta de /api/atualizacao
+  const [tarefaAtu, setTarefaAtu] = useState(null);
 
   const carregar = useCallback(async () => {
     try {
@@ -105,6 +108,34 @@ export default function PainelConfig({ api, aoFechar, aoMudar }) {
       setRecado({ tipo: "erro", texto: e.message });
     } finally {
       setOcupado("");
+    }
+  }
+
+  async function verificarAtualizacao() {
+    setOcupado("atualizacao");
+    setAtu(null);
+    setTarefaAtu(null);
+    try {
+      setAtu(await api.atualizacao());
+    } catch (e) {
+      setAtu({ offline: true, erro: e.message });
+    } finally {
+      setOcupado("");
+    }
+  }
+
+  /** Baixa, confere e abre o instalador. O backend fecha o app em seguida:
+   *  o instalador não consegue trocar arquivos que o próprio app está
+   *  usando. A tarefa é acompanhada passo a passo para a pessoa ver o que
+   *  está acontecendo — e, se a soma não bater, o erro aparece aqui e nada
+   *  é instalado. */
+  async function instalarAtualizacao() {
+    setTarefaAtu({ estado: "rodando", etapa: 0, progresso: 0, etapas: [], mensagem: "" });
+    try {
+      const t = await api.atualizar();
+      await acompanhar(t.id, setTarefaAtu);
+    } catch (e) {
+      setTarefaAtu({ estado: "erro", erro: e.message, etapas: [] });
     }
   }
 
@@ -300,8 +331,108 @@ export default function PainelConfig({ api, aoFechar, aoMudar }) {
           )}
         </Secao>
 
+        <Secao titulo="Atualização">
+          <p className="mb-3 text-[12px] leading-relaxed text-zinc-400">
+            Versão instalada: <strong className="text-zinc-300">{cfg.versao}</strong>.
+            A verificação consulta as versões publicadas. O instalador só roda
+            depois de a assinatura SHA-256 conferir, e não toca nos seus
+            projetos, na configuração nem na licença.
+          </p>
+
+          {!atu && (
+            <Botao onClick={verificarAtualizacao} disabled={ocupado === "atualizacao"}>
+              {ocupado === "atualizacao" ? "consultando…" : "Verificar atualização"}
+            </Botao>
+          )}
+
+          {atu?.offline && (
+            <div className="rounded-lg border border-amber-900/60 bg-amber-950/30 p-3">
+              <p className="text-[12px] text-amber-300">
+                Não consegui consultar as versões publicadas — sem internet,
+                ou nada foi publicado ainda.
+              </p>
+              <Botao className="mt-2" onClick={verificarAtualizacao}>Tentar de novo</Botao>
+            </div>
+          )}
+
+          {atu && !atu.offline && !atu.disponivel && !atu.incompleta && (
+            <div className="flex items-center gap-2 rounded-lg border border-emerald-900/60
+              bg-emerald-950/30 px-3 py-2">
+              <Ic.Ok className="h-4 w-4 shrink-0 text-emerald-400" />
+              <span className="text-[12px] text-emerald-300">
+                Você está na versão mais recente ({atu.atual}).
+              </span>
+            </div>
+          )}
+
+          {atu?.incompleta && (
+            <p className="rounded-lg border border-amber-900/60 bg-amber-950/30 p-3
+              text-[12px] text-amber-300">
+              A versão {atu.versao} foi publicada sem instalador ou sem a soma
+              de verificação. Por segurança, não baixo.
+            </p>
+          )}
+
+          {atu?.disponivel && (
+            <div className="rounded-lg border border-emerald-900/60 bg-emerald-950/20 p-3">
+              <p className="text-[12px] text-emerald-300">
+                <strong>Versão {atu.versao} disponível</strong>
+                {atu.publicada_em && ` · publicada em ${new Date(atu.publicada_em).toLocaleDateString("pt-BR")}`}
+                {atu.bytes > 0 && ` · ${(atu.bytes / 1048576).toFixed(0)} MB`}
+              </p>
+              {atu.novidades && (
+                <pre className="mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap
+                  font-sans text-[11px] leading-relaxed text-zinc-400">{atu.novidades}</pre>
+              )}
+
+              {!tarefaAtu && (
+                <Botao variante="forte" className="mt-3" onClick={instalarAtualizacao}>
+                  Baixar e instalar
+                </Botao>
+              )}
+
+              {tarefaAtu && tarefaAtu.estado === "rodando" && (
+                <div className="mt-3">
+                  <p className="text-[12px] text-zinc-300">
+                    {tarefaAtu.etapas?.[tarefaAtu.etapa]?.nome || "preparando…"}
+                    {tarefaAtu.mensagem && (
+                      <span className="text-zinc-500"> — {tarefaAtu.mensagem}</span>
+                    )}
+                  </p>
+                  <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-zinc-800">
+                    <div className="h-full bg-emerald-500 transition-[width]"
+                      style={{ width: `${Math.round((tarefaAtu.progresso || 0) * 100)}%` }} />
+                  </div>
+                </div>
+              )}
+
+              {tarefaAtu?.estado === "ok" && (
+                <p className="mt-3 rounded-lg border border-emerald-900/60 bg-emerald-950/30
+                  p-3 text-[12px] leading-relaxed text-emerald-300">
+                  Instalador aberto. O VOX Videos vai fechar agora; siga as telas
+                  do instalador e ele reabre sozinho ao terminar.
+                </p>
+              )}
+
+              {tarefaAtu?.estado === "erro" && (
+                <div className="mt-3">
+                  <p className="rounded-lg border border-red-900/60 bg-red-950/40 p-3
+                    text-[12px] leading-relaxed text-red-300">
+                    {tarefaAtu.erro}
+                  </p>
+                  <Botao className="mt-2" onClick={instalarAtualizacao}>Tentar de novo</Botao>
+                </div>
+              )}
+            </div>
+          )}
+        </Secao>
+
         <Secao titulo="Sobre">
           <dl className="space-y-1 text-[12px]">
+            <div className="flex justify-between">
+              <dt className="text-zinc-500">versão</dt>
+              <dd className="font-mono text-zinc-300">{cfg.versao}</dd>
+            </div>
             <div className="flex justify-between">
               <dt className="text-zinc-500">provedor</dt>
               <dd className="text-zinc-300">{cfg.provedor}</dd>

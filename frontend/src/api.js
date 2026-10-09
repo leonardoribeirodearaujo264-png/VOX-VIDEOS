@@ -64,6 +64,8 @@ export const api = {
   // A chave so viaja do navegador para o backend, nunca de volta: o GET
   // devolve apenas se existe e o disfarce.
   config: () => j("/api/config"),
+  atualizacao: () => j("/api/atualizacao"),
+  atualizar: () => j("/api/atualizacao/instalar", { method: "POST" }),
   licenca: () => j("/api/licenca"),
   ativarLicenca: (chave) => j("/api/licenca", {
     method: "POST", headers: { "content-type": "application/json" },

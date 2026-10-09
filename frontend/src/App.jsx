@@ -87,6 +87,7 @@ function digitando(e) {
 
 export default function App() {
   const [saude, setSaude] = useState(null);
+  const [atualizacao, setAtualizacao] = useState(null);
   const [caps, setCaps] = useState(null);
   const [estilos, setEstilos] = useState([]);
   const [presets, setPresets] = useState([]);
@@ -148,6 +149,8 @@ export default function App() {
   // ------------------------------------------------------------- carga ----
   useEffect(() => {
     api.saude().then(setSaude).catch(() => setSaude({ ok: false }));
+    // uma consulta silenciosa ao abrir: sem internet nao avisa nada
+    api.atualizacao().then(setAtualizacao).catch(() => {});
     api.capacidades().then(setCaps).catch(() => { });
     // Primeiro uso: sem chave configurada, a tela de configuracao abre
     // sozinha UMA vez. Depois disso quem quiser mexe pela engrenagem --
@@ -673,6 +676,7 @@ export default function App() {
         aoSalvar: () => gravar(projeto),
         aoExportar: () => setModal("exportar"),
         aoConfigurar: () => setModal("config"),
+        atualizacao,
       }} />
 
       <BarraEtapas projeto={projeto} ocupado={ocupado} aoIrPara={setAba}
@@ -972,7 +976,7 @@ function funde(dst, src) {
 }
 
 function Cabecalho({ saude, projeto, sujo, salvando, navegavel, andarHistorico,
-  configIA, aoSalvar, aoExportar, aoConfigurar }) {
+  configIA, aoSalvar, aoExportar, aoConfigurar, atualizacao }) {
   return (
     <header className="flex h-12 shrink-0 items-center gap-3 border-b border-zinc-800
       bg-zinc-900/80 px-3">
@@ -987,6 +991,14 @@ function Cabecalho({ saude, projeto, sujo, salvando, navegavel, andarHistorico,
         {projeto ? projeto.nome : "nenhum projeto"}
       </span>
       <div className="flex-1" />
+      {atualizacao?.disponivel && (
+        <button onClick={aoConfigurar}
+          title={`Versão ${atualizacao.versao} publicada. Clique para atualizar.`}
+          className="rounded-full border border-amber-700/60 bg-amber-950/40 px-2 py-0.5
+            text-[10px] text-amber-300 hover:bg-amber-900/40">
+          atualização {atualizacao.versao} disponível
+        </button>
+      )}
       <IconeBotao icone={Ic.Engrenagem}
         dica={configIA?.tem_chave
           ? `IA configurada (${configIA.chave_disfarcada})`

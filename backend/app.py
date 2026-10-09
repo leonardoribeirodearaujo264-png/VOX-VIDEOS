@@ -49,6 +49,8 @@ import matte  # noqa: E402
 import motor  # noqa: E402
 import prompt as interpretador  # noqa: E402
 import tarefas  # noqa: E402
+import atualizacao  # noqa: E402
+import versao  # noqa: E402
 import tempo  # noqa: E402
 import versoes  # noqa: E402
 
@@ -1729,7 +1731,91 @@ def ativar_licenca(corpo: dict):
 def config():
     e = cofre.estado()
     return {**e, "modelo": ia.MODELO_PADRAO, "provedor": ia.Anthropic.nome,
-            "consumo": ia.consumo(), "licenca": lic.estado()}
+            "consumo": ia.consumo(), "licenca": lic.estado(),
+            "versao": versao.VERSAO}
+
+
+# ------------------------------------------------------------ atualizacao ----
+def _encerrar_para_instalar(atraso: float = 1.5) -> None:
+    """Fecha o app INTEIRO (janela e servidor) para o instalador trocar os
+    arquivos: ele nao consegue substituir o que o proprio app esta usando.
+
+    `os._exit` derruba o processo onde a janela do pywebview vive junto com
+    o uvicorn. O atraso e para a resposta HTTP chegar ao navegador antes.
+    Funcao separada para o teste trocar por um registro -- senao o pytest
+    morreria junto.
+    """
+    def _sair():
+        logging.getLogger("vox").info(
+            "encerrando para o instalador trocar os arquivos")
+        os._exit(0)
+    t = threading.Timer(atraso, _sair)
+    t.daemon = True
+    t.start()
+
+
+@app.get("/api/atualizacao")
+def ver_atualizacao():
+    """O que esta publicado, comparado com a versao que esta rodando.
+
+    Sem internet (ou sem nada publicado) NAO e erro: a tela diz isso e o
+    editor segue funcionando offline.
+    """
+    info = atualizacao.ultima()
+    if not info:
+        return {"atual": versao.VERSAO, "disponivel": False, "offline": True}
+    exe = info.get("instalador") or {}
+    completa = bool(exe.get("url") and info.get("soma_url"))
+    return {"atual": versao.VERSAO, "offline": False,
+            "disponivel": bool(info["nova"] and completa),
+            # publicada sem .exe ou sem .sha256: existe, mas nao se baixa
+            "incompleta": bool(info["nova"] and not completa),
+            "versao": info["versao"], "novidades": info["novidades"],
+            "publicada_em": info["publicada_em"],
+            "bytes": int(exe.get("bytes") or 0), "pagina": info["pagina"]}
+
+
+@app.post("/api/atualizacao/instalar")
+def instalar_atualizacao():
+    """Baixa, confere a SHA-256 e abre o instalador; depois fecha o app.
+
+    Cada passo aparece na tela pela tarefa. Qualquer falha vira mensagem em
+    portugues -- e, se a soma nao bater, `atualizacao.baixar` ja apagou o
+    arquivo antes de avisar: nada e instalado.
+    """
+    etapas = ["Conferindo a versão publicada", "Baixando o instalador",
+              "Conferindo a assinatura", "Abrindo o instalador"]
+
+    def trabalho(t):
+        try:
+            t.etapa(0, "consultando as versões publicadas")
+            info = atualizacao.ultima()
+            if not info:
+                raise atualizacao.FalhaNaAtualizacao(
+                    "Não consegui consultar as versões publicadas. Confira "
+                    "a internet e tente de novo.")
+            if not info["nova"]:
+                raise atualizacao.FalhaNaAtualizacao(
+                    "Você já está na versão mais recente (%s)." % versao.VERSAO)
+            exe = info.get("instalador") or {}
+            t.etapa(1, "baixando %s" % (exe.get("nome") or "o instalador"))
+            # fora do C: e do TEMP do sistema, como todo o resto dos dados
+            destino = locais.CACHE / "atualizacao" / (exe.get("nome") or "setup.exe")
+            caminho = atualizacao.baixar(
+                info, destino=destino,
+                progresso=lambda f: t.progresso_na_etapa(
+                    f, "baixando %d%%" % round(f * 100)))
+            t.etapa(2, "soma SHA-256 conferida")      # baixar() so volta se bateu
+            t.etapa(3, "abrindo o instalador; o VOX Videos vai fechar")
+            atualizacao.instalar(caminho)
+            _encerrar_para_instalar()
+            return {"versao": info["versao"], "instalador": str(caminho)}
+        except atualizacao.FalhaNaAtualizacao as e:
+            t.falhar(str(e))
+        except OSError as e:
+            t.falhar("Falha ao baixar ou gravar o instalador: %s" % e)
+
+    return tarefas.iniciar("atualizacao", etapas, trabalho)
 
 
 @app.post("/api/config/chave")
