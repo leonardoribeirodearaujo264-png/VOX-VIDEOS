@@ -45,6 +45,7 @@ NOME = "VOX-Videos"
 INCLUIR = [
     "backend", "motor", "presets", "_fontes", "_elementos/icones",
     "frontend/dist",
+    "vox.pyw",
     "INSTALAR.bat", "START-VOX-VIDEOS.bat", "STOP-VOX-VIDEOS.bat",
     "DESINSTALAR.bat", "requirements.txt",
     "README.md", "TERMOS.md", "THIRD_PARTY_LICENSES.md", "PENDENCIAS.md",
@@ -59,6 +60,33 @@ JAMAIS = {
     # que escondeu a falha do rasterizador num teste que dizia "HTTP 200".
     # Se viajasse no pacote, esconderia a mesma falha na maquina do cliente.
     "cache",
+}
+
+# Dependencias que o app NAO importa em lugar nenhum e que so entraram de
+# carona. Medido em 09/10/2026: 353 MB. O teste em
+# _motion/_tmp/testar_corte_deps.py esconde todas elas e prova que o app
+# importa, que o onnxruntime carrega o u2netp e que a inferencia roda.
+#
+# `rembg` lidera a lista porque ele nunca participou do recorte: servia so
+# para BAIXAR os pesos, e o instalador ja os entrega prontos.
+#
+# `pip`, `setuptools` e `wheel` existem para INSTALAR pacote. Num pacote
+# fechado nao ha o que instalar, e deixa-los dentro so da ao cliente uma
+# forma de quebrar a propria instalacao.
+SEM_USO = {
+    "rembg", "scipy", "scipy.libs", "skimage", "numba", "llvmlite",
+    "networkx", "pymatting", "pooch", "jsonschema",
+    "gradio", "gradio_client", "aiohttp", "watchdog",
+    # NAO acrescente `click` nem `tqdm` aqui. Eles parecem dependencia de
+    # CLI do rembg, e nao sao: o uvicorn importa `click` no topo do
+    # uvicorn/main.py, e o faster-whisper importa `tqdm`. Removi os dois
+    # em 09/10/2026 e o servidor parou de subir -- com a agravante de o
+    # conferir.py dizer "tudo certo", porque ele nao importava uvicorn.
+    "pip", "setuptools", "wheel", "pkg_resources", "_distutils_hack",
+    # framework de teste: entrou aqui para rodar a suite, nao tem o que
+    # fazer na maquina do cliente.  NAO entra nesta lista: o
+    # huggingface_hub, que o faster-whisper usa, o importa em execucao.
+    "pytest", "_pytest", "pluggy", "iniconfig",
 }
 
 # Ruido que so pesa.
@@ -78,9 +106,38 @@ def _preset_do_usuario(rel: pathlib.Path) -> bool:
     return rel.name.startswith("_")   # presets/legendas/_meu_padrao.json
 
 
+def _sem_uso(p: Path) -> bool:
+    """O caminho esta dentro de um pacote que o app nao importa?
+
+    Compara so o nome imediatamente depois de site-packages, para nao
+    cortar por engano um arquivo que apenas CITE um desses nomes.
+    """
+    partes = p.parts
+    for i, parte in enumerate(partes):
+        if parte == "site-packages" and i + 1 < len(partes):
+            alvo = partes[i + 1]
+            raiz = alvo.split("-")[0].split(".")[0]
+            return alvo in SEM_USO or raiz in SEM_USO
+    return False
+
+
 def _limpo(p: Path) -> bool:
     partes = set(p.parts)
     if partes & JAMAIS or partes & LIXO:
+        return False
+    if _sem_uso(p):
+        return False
+    # Um .pth orfao de pacote removido faz o Python imprimir
+    # ModuleNotFoundError em TODA execucao -- inclusive na primeira do
+    # cliente. Eles so servem para registrar pacote instalado por pip, que
+    # aqui nao existe.
+    if p.suffix == ".pth" and "site-packages" in p.parts:
+        return False
+    # _python/Scripts/ sao atalhos de console criados pelo pip (tqdm.exe,
+    # wheel.exe, uvicorn.exe...). O app nunca os chama -- ele importa os
+    # modulos. Varios apontam para pacotes que o corte removeu, entao
+    # rodariam com erro se o cliente clicasse neles por curiosidade.
+    if "Scripts" in p.parts and "_python" in p.parts:
         return False
     if _preset_do_usuario(p):
         return False
@@ -109,7 +166,7 @@ def reunir(completo: bool) -> Path:
 
     alvos = list(INCLUIR)
     if completo:
-        for extra in ("_python", "_ffmpeg", "_modelos"):
+        for extra in ("_python", "_ffmpeg", "_modelos", "models"):
             if (RAIZ / extra).exists():
                 alvos.append(extra)
             else:
@@ -173,7 +230,14 @@ def conferir(destino: Path, permitir_exemplo: bool = False) -> None:
             erros.append("falta o arquivo obrigatorio: %s" % obrigatorio)
 
     import re
-    suspeitas = re.compile(r"sk-ant-[A-Za-z0-9_\-]{20,}|AKIA[A-Z0-9]{16}")
+    # As fronteiras importam: sem elas, um blob base64 de fonte dentro do
+    # PIL casa com AKIA+16 por coincidencia e aborta o pacote inteiro.
+    # Chave de verdade aparece isolada, nao no meio de uma corrida base64.
+    suspeitas = re.compile(
+        r"(?<![A-Za-z0-9])sk-ant-[A-Za-z0-9_\-]{20,}"
+        r"|(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}(?![A-Za-z0-9])"
+        r"|(?<![A-Za-z0-9])gh[pousr]_[A-Za-z0-9]{36}(?![A-Za-z0-9])"
+        r"|(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{50,}")
     for f in destino.rglob("*"):
         if f.suffix in {".py", ".js", ".json", ".bat", ".md", ".txt"}:
             try:
@@ -183,6 +247,18 @@ def conferir(destino: Path, permitir_exemplo: bool = False) -> None:
                                  % f.relative_to(destino))
             except OSError:
                 pass
+
+    # O corte tem de ter acontecido de fato
+    sp = destino / "_python" / "Lib" / "site-packages"
+    if sp.exists():
+        for proibido in ("rembg", "scipy", "numba", "llvmlite", "skimage",
+                         "pip", "setuptools"):
+            if (sp / proibido).exists():
+                erros.append("pacote sem uso entrou no pacote: " + proibido)
+
+    # Modelo que nada usa, 171 MB
+    if list(destino.rglob("isnet-general-use*")):
+        erros.append("isnet-general-use entrou no pacote (nada o usa)")
 
     # O segredo de exemplo nao pode sair daqui: com ele, qualquer pessoa
     # que leia o codigo emite a propria chave.
@@ -253,6 +329,34 @@ def injetar_segredo(destino: Path, permitir_exemplo: bool) -> None:
     print("      ok (%d caracteres)" % len(segredo))
 
 
+def provar_que_roda(destino: Path) -> None:
+    """Roda o conferir.py DE DENTRO do pacote, com o Python do pacote.
+
+    POR QUE EXISTE: em 09/10/2026 o corte de dependencias removeu `click`,
+    que parece coisa de linha de comando e e o que o uvicorn importa no
+    topo. O pacote saiu sem servidor. Todas as conferencias estaticas
+    passaram -- a lista de arquivos estava certa, o segredo estava certo,
+    nada proibido entrou. So faltava o programa funcionar.
+
+    Conferir a lista de ingredientes nao prova que o bolo assa. Esta etapa
+    assa.
+    """
+    py = destino / "_python" / "python.exe"
+    if not py.exists():
+        print("      (pacote sem Python embutido: nada a provar)")
+        return
+    print("[4/5] provando que o pacote roda...")
+    r = subprocess.run([str(py), "motor/conferir.py"], cwd=str(destino),
+                       capture_output=True, text=True, timeout=600)
+    saida = (r.stdout or "") + (r.stderr or "")
+    for linha in saida.splitlines():
+        if linha.strip():
+            print("      " + linha.strip()[:96])
+    if r.returncode != 0 or "Tudo certo" not in saida:
+        raise SystemExit(
+            "pacote abortado: o conferir.py falhou DENTRO do pacote")
+
+
 def zipar(destino: Path, completo: bool) -> Path:
     sufixo = "completo" if completo else "instalador"
     zpath = SAIDA / ("%s-%s.zip" % (NOME, sufixo))
@@ -285,6 +389,7 @@ def main() -> int:
     destino = reunir(a.completo)
     injetar_segredo(destino, a.licenca_exemplo)
     conferir(destino, a.licenca_exemplo)
+    provar_que_roda(destino)
     z = zipar(destino, a.completo)
 
     print()

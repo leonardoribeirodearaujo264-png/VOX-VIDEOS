@@ -1,0 +1,345 @@
+"""Teste de fumaca do VOX Videos instalado.
+
+Faz pela API o que o cliente faz pela tela: importa um video, manda editar,
+exporta, e confere o resultado. Serve aqui e no CI.
+
+    python instalador\\smoke.py --app "D:\\Programas\\VOX Videos"
+
+O video de teste e gerado na hora, com o AUDIO DEFASADO de proposito: e o
+caso que ja quebrou este projeto duas vezes (o `.mov` de celular comeca o
+audio em 0,18s) e o unico jeito de provar que a correcao de sincronia
+continua de pe.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+DEFASAGEM = 0.18        # segundos de atraso no audio, como num .mov de celular
+DUR = 6.0
+
+
+FALHAS = []
+
+
+def diz(texto: str, ok: bool | None = None) -> None:
+    """Imprime e GUARDA a falha.
+
+    A primeira versao imprimia [RUIM] e seguia, e no fim dizia "PASSOU".
+    Num CI isso e pior do que nao ter teste: a esteira fica verde com o
+    produto quebrado.
+    """
+    marca = "    " if ok is None else ("[ok]  " if ok else "[RUIM]")
+    if ok is False:
+        FALHAS.append(texto)
+    print("  %s %s" % (marca, texto), flush=True)
+
+
+def porta_livre() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def pedir(url: str, dados=None, metodo=None, timeout=120):
+    req = urllib.request.Request(url, method=metodo)
+    corpo = None
+    if dados is not None:
+        corpo = json.dumps(dados).encode("utf-8")
+        req.add_header("Content-Type", "application/json")
+    with urllib.request.urlopen(req, corpo, timeout=timeout) as r:
+        bruto = r.read()
+        try:
+            return r.status, json.loads(bruto)
+        except ValueError:
+            return r.status, bruto
+
+
+def enviar_arquivo(url: str, caminho: Path, timeout=600):
+    """multipart/form-data na mao: sem dependencia extra no runner."""
+    limite = "----voxsmoke%d" % int(time.time())
+    corpo = bytearray()
+    corpo += ("--%s\r\n" % limite).encode()
+    corpo += ('Content-Disposition: form-data; name="file"; filename="%s"\r\n'
+              % caminho.name).encode("utf-8")
+    corpo += b"Content-Type: video/mp4\r\n\r\n"
+    corpo += caminho.read_bytes()
+    corpo += ("\r\n--%s--\r\n" % limite).encode()
+    req = urllib.request.Request(url, data=bytes(corpo), method="POST")
+    req.add_header("Content-Type", "multipart/form-data; boundary=" + limite)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.status, json.loads(r.read())
+
+
+def esperar_tarefa(base: str, tid: str, limite=1800) -> dict:
+    fim = time.time() + limite
+    ultimo = ""
+    while time.time() < fim:
+        _, t = pedir("%s/api/tarefas/%s" % (base, tid))
+        estado = t.get("estado")
+        etapa = ""
+        try:
+            etapa = t["etapas"][min(t.get("etapa", 0),
+                                    len(t["etapas"]) - 1)]["nome"]
+        except Exception:
+            pass
+        marca = "%s %.0f%% %s" % (estado, 100 * t.get("progresso", 0), etapa)
+        if marca != ultimo:
+            diz(marca)
+            ultimo = marca
+        if estado in ("ok", "concluida", "erro", "falhou"):
+            return t
+        time.sleep(5)
+    return {"estado": "tempo esgotado"}
+
+
+FALA = ("Hoje eu vou explicar o prazo do processo. "
+        "São sete dias para apresentar o documento. "
+        "Depois disso o pedido é arquivado.")
+
+
+def gerar_fala(destino: Path) -> bool:
+    """Gera fala com o sintetizador do proprio Windows (SAPI).
+
+    O editor corta e legenda com base em FALA. Um tom de 600 Hz faz o
+    Whisper devolver zero palavras e o teste falha por motivo errado --
+    aconteceu aqui. O SAPI existe em qualquer Windows, inclusive nos
+    runners do GitHub, e nao traz dependencia nova.
+    """
+    ps = (
+        "Add-Type -AssemblyName System.Speech; "
+        "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+        "$s.Rate = 0; "
+        "$s.SetOutputToWaveFile('%s'); "
+        "$s.Speak('%s'); "
+        "$s.Dispose()" % (str(destino).replace("'", "''"),
+                          FALA.replace("'", "''"))
+    )
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                       capture_output=True, text=True)
+    return r.returncode == 0 and destino.exists() and destino.stat().st_size > 1000
+
+
+def gerar_video(ff: str, destino: Path) -> float:
+    """Video com fala e audio ATRASADO: o caso que ja quebrou este projeto.
+
+    Devolve a duracao real, que depende de quanto o sintetizador falou.
+    """
+    wav = destino.with_suffix(".fala.wav")
+    if not gerar_fala(wav):
+        raise RuntimeError("o sintetizador do Windows nao gerou a fala")
+
+    dur_fala = float(subprocess.run(
+        [ff.replace("ffmpeg.exe", "ffprobe.exe"), "-v", "error",
+         "-show_entries", "format=duration", "-of", "default=nw=1:nk=1",
+         str(wav)], capture_output=True, text=True).stdout.strip() or 0)
+    total = round(dur_fala + DEFASAGEM + 0.4, 2)
+
+    subprocess.run(
+        [ff, "-y", "-v", "error",
+         "-f", "lavfi", "-i",
+         "testsrc2=size=1080x1920:rate=30:duration=%.2f" % total,
+         "-i", str(wav),
+         "-filter_complex",
+         "[1:a]adelay=%d:all=1,aresample=48000,apad[a]" % int(DEFASAGEM * 1000),
+         "-map", "0:v", "-map", "[a]",
+         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+         "-t", "%.2f" % total, str(destino)], check=True)
+    wav.unlink(missing_ok=True)
+    return total
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--app", required=True, type=Path,
+                    help="pasta onde o VOX Videos esta instalado")
+    ap.add_argument("--chave", default="", help="chave de licenca para exportar")
+    ap.add_argument("--manter", action="store_true",
+                    help="nao apagar o projeto de teste no fim")
+    a = ap.parse_args()
+
+    app = a.app.resolve()
+    py = app / "_python" / "python.exe"
+    ff = app / "_ffmpeg" / "bin" / "ffmpeg.exe"
+    ffp = app / "_ffmpeg" / "bin" / "ffprobe.exe"
+    for n, p in (("python", py), ("ffmpeg", ff), ("vox.pyw", app / "vox.pyw")):
+        if not p.exists():
+            diz("falta %s em %s" % (n, p), False)
+            return 1
+    diz("instalacao encontrada em %s" % app, True)
+
+    # --- sobe o backend como o app sobe ---
+    porta = porta_livre()
+    base = "http://127.0.0.1:%d" % porta
+    env_py = subprocess.Popen(
+        [str(py), "-c",
+         "import sys,os;"
+         "sys.path.insert(0,r'%s');sys.path.insert(0,r'%s');"
+         "os.chdir(r'%s');"
+         "import uvicorn;from app import app as a;"
+         "uvicorn.run(a,host='127.0.0.1',port=%d,log_level='warning')"
+         % (app / "backend", app / "motor", app, porta)],
+        cwd=str(app))
+    try:
+        fim = time.time() + 90
+        vivo = False
+        while time.time() < fim:
+            try:
+                with socket.create_connection(("127.0.0.1", porta), timeout=1):
+                    vivo = True
+                    break
+            except OSError:
+                time.sleep(0.5)
+        if not vivo:
+            diz("o backend nao subiu em 90s", False)
+            return 1
+        diz("backend no ar na porta %d" % porta, True)
+
+        # --- importa ---
+        tmp = Path(app).parent / "_smoke_tmp"
+        tmp.mkdir(exist_ok=True)
+        video = tmp / "teste.mp4"
+        dur_real = gerar_video(str(ff), video)
+        diz("video de teste: %.1fs com fala, audio atrasado %.0fms"
+            % (dur_real, DEFASAGEM * 1000), True)
+
+        st, proj = enviar_arquivo(base + "/api/projetos", video)
+        pid = proj["id"]
+        diz("importado: projeto %s (HTTP %d)" % (pid, st), st == 200)
+
+        # --- edita: legenda e um elemento ---
+        st, t = pedir("%s/api/projetos/%s/auto" % (base, pid), {},
+                      metodo="POST")
+        r = esperar_tarefa(base, t["id"])
+        if r.get("estado") not in ("ok", "concluida"):
+            diz("a edicao automatica falhou: %s" % r.get("erro"), False)
+            return 1
+        diz("edicao automatica concluida", True)
+
+        _, p = pedir("%s/api/projetos/%s" % (base, pid))
+        p["elementos"] = [{"id": "e1", "nome": "calendar", "inicio": 1.0,
+                           "fim": 4.0, "x": 0.5, "y": 0.25, "tamanho": 120,
+                           "cor": "FFE600"}]
+        p["formato"] = "16:9"
+        # Sem remover silencio: o teste mede SINCRONIA, e cortar silencio
+        # desloca o inicio do som de proposito. Com o corte ligado o som
+        # comecava em 292ms contra os 180ms da entrada, e o teste acusava
+        # um erro que era dele, nao do app.
+        p.setdefault("auto", {})["remover_silencios"] = False
+        pedir("%s/api/projetos/%s" % (base, pid), p, metodo="PATCH")
+        diz("elemento (icone) e formato 16:9 aplicados", True)
+
+        # --- exporta ---
+        if a.chave:
+            st, _ = pedir(base + "/api/licenca", {"chave": a.chave},
+                          metodo="POST")
+            diz("licenca ativada (HTTP %d)" % st, st == 200)
+        try:
+            st, t = pedir("%s/api/projetos/%s/exportar" % (base, pid), {},
+                          metodo="POST")
+        except urllib.error.HTTPError as e:
+            if e.code == 402:
+                diz("exportacao bloqueada por licenca (HTTP 402) -- "
+                    "passe --chave para testar o render", False)
+                return 2
+            raise
+        r = esperar_tarefa(base, t["id"])
+        if r.get("estado") not in ("ok", "concluida"):
+            diz("a exportacao falhou: %s" % r.get("erro"), False)
+            return 1
+
+        # --- confere o arquivo gerado ---
+        import json as _j
+        cfg = Path(app).parent  # fallback
+        try:
+            import os
+            appdata = Path(os.environ["APPDATA"]) / "VOX Videos" / "config.json"
+            raiz_proj = Path(_j.loads(appdata.read_text(encoding="utf-8"))
+                             ["projetos"])
+        except Exception:
+            diz("nao achei a pasta de projetos na configuracao", False)
+            return 1
+        render = raiz_proj / pid / "renders" / "final.mp4"
+        if not render.exists():
+            diz("o arquivo exportado nao existe: %s" % render, False)
+            return 1
+        mb = render.stat().st_size / 1048576
+        diz("exportado: %s (%.1f MB)" % (render.name, mb), mb > 0.05)
+
+        def sondar(campos, stream=None):
+            cmd = [str(ffp), "-v", "error"]
+            if stream:
+                cmd += ["-select_streams", stream]
+            cmd += ["-show_entries", campos, "-of", "default=nw=1:nk=1",
+                    str(render)]
+            return subprocess.run(cmd, capture_output=True,
+                                  text=True).stdout.split()
+
+        dur = float((sondar("format=duration") or ["0"])[0])
+        v = sondar("stream=width,height", "v:0")
+        larg, alt = (int(v[0]), int(v[1])) if len(v) > 1 else (0, 0)
+        diz("duracao: %.2fs (entrada tinha %.2fs)" % (dur, dur_real),
+            dur > 1.0 and dur <= dur_real + 1.0)
+        diz("dimensao: %dx%d (16:9 pedido)" % (larg, alt),
+            larg > alt)                       # 16:9 = deitado
+
+        # --- sincronia ---
+        # Comparar o render com a DEFASAGEM NOMINAL da entrada nao serve:
+        # o limiar de deteccao, o loudnorm e o atraso de codificacao do AAC
+        # deslocam o inicio aparente do som. Media em 09/10/2026: 292ms no
+        # render contra 180ms nominais -- e o mesmo deslocamento aparece na
+        # ENTRADA, medida do mesmo jeito.
+        #
+        # A regua certa e a propria entrada, medida com o mesmo criterio.
+        # O que o teste tem de provar e que a exportacao NAO move o som,
+        # nao que ela conserta o limiar de um detector.
+        def inicio_do_som(arq: Path, limiar: float = 0.02) -> float | None:
+            bruto = subprocess.run(
+                [str(ff), "-v", "error", "-i", str(arq), "-ac", "1",
+                 "-ar", "48000", "-t", "2.0", "-f", "f32le", "-"],
+                capture_output=True).stdout
+            import array
+            am = array.array("f")
+            am.frombytes(bruto[:len(bruto) // 4 * 4])
+            for i, x in enumerate(am):
+                if abs(x) > limiar:
+                    return i / 48000.0
+            return None
+
+        t_ent = inicio_do_som(video)
+        t_sai = inicio_do_som(render)
+        if t_ent is None or t_sai is None:
+            diz("nao achei o som (entrada=%s saida=%s)" % (t_ent, t_sai), False)
+        else:
+            desloc = abs(t_sai - t_ent) * 1000
+            diz("som: entrada %.0fms, saida %.0fms, deslocamento %.0fms"
+                % (t_ent * 1000, t_sai * 1000, desloc), desloc < 40)
+
+        if not a.manter:
+            import shutil
+            shutil.rmtree(raiz_proj / pid, ignore_errors=True)
+            shutil.rmtree(tmp, ignore_errors=True)
+            diz("projeto de teste removido", True)
+
+        print()
+        if FALHAS:
+            print("  -> teste de fumaca FALHOU em %d ponto(s):" % len(FALHAS))
+            for f in FALHAS:
+                print("     - " + f)
+            return 1
+        print("  -> teste de fumaca PASSOU")
+        return 0
+    finally:
+        env_py.terminate()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

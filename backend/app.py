@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import os
 import re
 import shutil
@@ -137,19 +138,32 @@ def _preparar() -> None:
     locais.garantir()
     registro = logging.getLogger("vox")
     registro.info("pastas: %s", locais.resumo())
-    try:
-        antiga = caminhos.RAIZ / "projects"
-        if migracao.precisa(antiga, locais.PROJETOS, locais.MIGRACAO):
-            registro.info("migrando projetos de %s", antiga)
-            r = migracao.migrar(antiga, locais.PROJETOS, locais.MIGRACAO)
-            registro.info("migracao: %d copiados, %d conflitos, %d erros",
-                          len(r["copiados"]), len(r["conflitos"]),
-                          len(r["erros"]))
-    except Exception:
-        # Uma falha aqui nao pode impedir o editor de abrir: o cliente
-        # ainda consegue trabalhar com os projetos que ja estiverem no
-        # lugar novo, e o log guarda o motivo.
-        registro.exception("migracao falhou")
+
+    # A migracao NAO roda aqui dentro. Medido em 09/10/2026: copiando os
+    # projetos de verdade ela segurou o `startup` por minutos e o editor
+    # ficou pendurado sem abrir. E ela so faz sentido depois que o cliente
+    # escolheu a pasta -- antes disso nao ha para onde copiar.
+    if not locais.configurado():
+        registro.info("pasta de projetos ainda nao escolhida; sem migrar")
+        return
+
+    def _migrar_ao_fundo() -> None:
+        try:
+            antiga = caminhos.RAIZ / "projects"
+            if migracao.precisa(antiga, locais.PROJETOS, locais.MIGRACAO):
+                registro.info("migrando projetos de %s", antiga)
+                r = migracao.migrar(antiga, locais.PROJETOS, locais.MIGRACAO)
+                registro.info("migracao: %d copiados, %d conflitos, %d erros",
+                              len(r["copiados"]), len(r["conflitos"]),
+                              len(r["erros"]))
+        except Exception:
+            # Uma falha aqui nao pode impedir o editor de abrir: o cliente
+            # ainda trabalha com o que ja estiver no lugar novo, e o log
+            # guarda o motivo.
+            registro.exception("migracao falhou")
+
+    threading.Thread(target=_migrar_ao_fundo, daemon=True,
+                     name="migracao").start()
 
 
 # ----------------------------------------------------------------- infra ----

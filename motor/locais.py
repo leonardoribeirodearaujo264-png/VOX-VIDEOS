@@ -33,6 +33,7 @@ from __future__ import annotations
 import ctypes
 import ctypes.wintypes
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -102,10 +103,127 @@ def _localappdata() -> Path:
 
 
 # ------------------------------------------------------------ as pastas ----
-PROJETOS = (_do_ambiente("VOX_DIR_PROJETOS")
-            or _documentos() / NOME / "Projetos")
 DADOS = _do_ambiente("VOX_DIR_DADOS") or _appdata() / NOME
 CACHE = _do_ambiente("VOX_DIR_CACHE") or _localappdata() / NOME
+CONFIG = DADOS / "config.json"
+
+
+def livre_em(p: Path) -> int:
+    """Bytes livres no disco onde `p` fica (ou ficaria)."""
+    alvo = Path(p)
+    while not alvo.exists() and alvo != alvo.parent:
+        alvo = alvo.parent
+    try:
+        return shutil.disk_usage(alvo).free
+    except OSError:
+        return 0
+
+
+# Video ocupa muito: abaixo disto a pasta nao serve para trabalhar.
+MINIMO_RECOMENDADO = 20 * 1024 ** 3
+
+
+def sugestao_projetos() -> Path:
+    """Onde propor que os projetos fiquem, na primeira abertura.
+
+    Duas regras, as duas aprendidas doendo:
+
+    FORA do OneDrive. `Documentos` costuma estar redirecionado para dentro
+    dele (e esta, nesta maquina), e ai cada exportacao de 50 MB vira
+    upload sem o cliente ter pedido.
+
+    NUM DISCO COM ESPACO. A primeira versao sugeria sempre o perfil do
+    usuario, no C:. Medido em 09/10/2026 nesta maquina: C: com 0,1 GB
+    livre e D: com 202 GB -- a migracao estourou com `WinError 112,
+    espaco insuficiente` em 6 dos 8 projetos. Sugerir a pasta certa e
+    melhor do que explicar o erro depois.
+    """
+    perfil = Path(os.environ.get("USERPROFILE") or Path.home())
+    candidatas = [perfil / NOME]
+
+    if sys.platform == "win32":
+        for letra in "DEFGHIJ":
+            raiz = Path("%s:/" % letra)
+            if raiz.exists():
+                candidatas.append(raiz / NOME)
+
+    # a que tiver mais espaco ganha, desde que passe do minimo
+    melhor, espaco = candidatas[0], livre_em(candidatas[0])
+    for c in candidatas[1:]:
+        e = livre_em(c)
+        if e > espaco:
+            melhor, espaco = c, e
+    if livre_em(candidatas[0]) >= MINIMO_RECOMENDADO:
+        return candidatas[0]      # o perfil basta: e o lugar mais familiar
+    return melhor
+
+
+def dentro_do_onedrive(p: Path) -> bool:
+    try:
+        partes = [x.lower() for x in Path(p).resolve().parts]
+    except OSError:
+        partes = [x.lower() for x in Path(p).parts]
+    if any("onedrive" in x for x in partes):
+        return True
+    for chave in ("OneDrive", "OneDriveCommercial", "OneDriveConsumer"):
+        raiz = os.environ.get(chave)
+        if raiz:
+            try:
+                Path(p).resolve().relative_to(Path(raiz).resolve())
+                return True
+            except (ValueError, OSError):
+                continue
+    return False
+
+
+def _ler_config() -> dict:
+    try:
+        import json
+        d = json.loads(CONFIG.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def gravar_config(novo: dict) -> None:
+    import json
+    d = _ler_config()
+    d.update(novo)
+    CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    tmp = CONFIG.with_suffix(".tmp")
+    tmp.write_text(json.dumps(d, indent=2, ensure_ascii=False),
+                   encoding="utf-8")
+    tmp.replace(CONFIG)
+
+
+def configurado() -> bool:
+    """O cliente ja escolheu onde guardar os projetos?"""
+    if _do_ambiente("VOX_DIR_PROJETOS"):
+        return True
+    return bool(_ler_config().get("projetos"))
+
+
+def pasta_projetos() -> Path:
+    forcado = _do_ambiente("VOX_DIR_PROJETOS")
+    if forcado:
+        return forcado
+    escolhido = _ler_config().get("projetos")
+    if escolhido:
+        return Path(escolhido)
+    return sugestao_projetos()
+
+
+def definir_projetos(p: Path) -> Path:
+    """Grava a escolha e devolve a pasta, ja criada."""
+    global PROJETOS
+    p = Path(p).expanduser()
+    p.mkdir(parents=True, exist_ok=True)
+    gravar_config({"projetos": str(p)})
+    PROJETOS = p
+    return p
+
+
+PROJETOS = pasta_projetos()
 
 LOG = CACHE / "log" / "vox.log"
 CACHE_ELEMENTOS = CACHE / "elementos"

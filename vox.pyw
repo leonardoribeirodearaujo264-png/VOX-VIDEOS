@@ -237,15 +237,218 @@ async function copiar(){
 </script></html>"""
 
 
+# ------------------------------------------------------- instancia unica ---
+_MUTEX = "Global\\VOXVideos_InstanciaUnica_v1"
+_mutex_handle = None
+
+
+def ja_rodando() -> bool:
+    """Ja ha uma copia aberta? Segura o mutex se nao houver.
+
+    Sem isto, clicar duas vezes no atalho sobe dois backends, dois
+    processos de render disputando os mesmos arquivos do projeto, e o
+    cliente vendo duas janelas iguais sem entender qual vale.
+
+    O handle fica guardado numa global de proposito: se o objeto fosse
+    coletado, o Windows liberaria o mutex e a protecao sumiria no meio da
+    execucao.
+    """
+    global _mutex_handle
+    ERROR_ALREADY_EXISTS = 183
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateMutexW.restype = ctypes.c_void_p
+    k32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool,
+                                 ctypes.c_wchar_p]
+    _mutex_handle = k32.CreateMutexW(None, False, _MUTEX)
+    return ctypes.get_last_error() == ERROR_ALREADY_EXISTS
+
+
+def trazer_para_frente(titulo: str = TITULO) -> bool:
+    """Acha a janela da copia que ja estava aberta e a poe na frente."""
+    u32 = ctypes.WinDLL("user32", use_last_error=True)
+    u32.FindWindowW.restype = ctypes.c_void_p
+    u32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
+    h = u32.FindWindowW(None, titulo)
+    if not h:
+        return False
+    SW_RESTORE = 9
+    u32.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    u32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
+    u32.ShowWindow(h, SW_RESTORE)
+    u32.SetForegroundWindow(h)
+    return True
+
+
+# ------------------------------------------------------------- WebView2 ---
+_CLIENTE_WV2 = r"SOFTWARE\Microsoft\EdgeUpdate\Clients" \
+               r"\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+
+
+def tem_webview2() -> bool:
+    """O runtime do WebView2 existe nesta maquina?
+
+    Ele vem junto com o Edge em Windows 10 e 11 atualizados, mas nao esta
+    garantido: uma imagem corporativa antiga ou um LTSC podem nao te-lo. Em
+    vez de abrir uma janela branca sem explicacao, o app detecta e cai para
+    o navegador padrao.
+    """
+    if sys.platform != "win32":
+        return True
+    import winreg
+    for raiz in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+        for vista in (winreg.KEY_WOW64_32KEY, winreg.KEY_WOW64_64KEY):
+            try:
+                with winreg.OpenKey(raiz, _CLIENTE_WV2, 0,
+                                    winreg.KEY_READ | vista) as k:
+                    v, _ = winreg.QueryValueEx(k, "pv")
+                    if v and v != "0.0.0.0":
+                        return True
+            except OSError:
+                continue
+    return False
+
+
+def abrir_no_navegador(porta: int) -> int:
+    """Plano B: sem WebView2, o editor abre no navegador padrao.
+
+    A caixa de mensagem nao e enfeite: ela e o que mantem o processo vivo e
+    da ao cliente um jeito obvio de encerrar o backend. Sem janela nenhuma,
+    o servidor ficaria rodando invisivel depois que ele fechasse a aba.
+    """
+    import webbrowser
+    url = "http://127.0.0.1:%d" % porta
+    webbrowser.open(url)
+    ctypes.windll.user32.MessageBoxW(
+        None,
+        "O seu Windows não tem o componente de janela (WebView2), então o "
+        "VOX Videos abriu no seu navegador.\n\n"
+        "Endereço: %s\n\n"
+        "Tudo funciona igual. Quando terminar, clique em OK aqui para "
+        "encerrar o programa." % url,
+        TITULO, 0x40)          # MB_ICONINFORMATION
+    parar_backend()
+    return 0
+
+
+# ------------------------------------------- primeira abertura: a pasta ---
+def _pedir_pasta(inicial: Path) -> Path | None:
+    """Abre o seletor de pasta do proprio Windows. None se cancelar."""
+    import ctypes.wintypes as w
+    BIF_RETURNONLYFSDIRS = 0x0001
+    BIF_NEWDIALOGSTYLE = 0x0040
+    MAX_PATH = 260
+    sh = ctypes.WinDLL("shell32", use_last_error=True)
+    ole = ctypes.WinDLL("ole32", use_last_error=True)
+
+    class BROWSEINFO(ctypes.Structure):
+        _fields_ = [("hwndOwner", ctypes.c_void_p),
+                    ("pidlRoot", ctypes.c_void_p),
+                    ("pszDisplayName", ctypes.c_wchar_p),
+                    ("lpszTitle", ctypes.c_wchar_p),
+                    ("ulFlags", ctypes.c_uint),
+                    ("lpfn", ctypes.c_void_p),
+                    ("lParam", ctypes.c_void_p),
+                    ("iImage", ctypes.c_int)]
+
+    PROC = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_uint,
+                              ctypes.c_void_p, ctypes.c_void_p)
+    BFFM_INITIALIZED, BFFM_SETSELECTIONW = 1, 0x0467
+
+    def _aviso(hwnd, msg, lp, data):
+        # Sem isto o seletor abre em "Este computador" e o cliente tem de
+        # navegar ate a pasta sozinho.
+        if msg == BFFM_INITIALIZED:
+            ctypes.windll.user32.SendMessageW(
+                hwnd, BFFM_SETSELECTIONW, 1, ctypes.c_wchar_p(str(inicial)))
+        return 0
+
+    cb = PROC(_aviso)
+    nome = ctypes.create_unicode_buffer(MAX_PATH)
+    bi = BROWSEINFO()
+    bi.hwndOwner = None
+    bi.pszDisplayName = ctypes.cast(nome, ctypes.c_wchar_p)
+    bi.lpszTitle = "Onde o VOX Videos deve guardar os seus projetos?"
+    bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE
+    bi.lpfn = ctypes.cast(cb, ctypes.c_void_p)
+
+    sh.SHBrowseForFolderW.restype = ctypes.c_void_p
+    sh.SHBrowseForFolderW.argtypes = [ctypes.POINTER(BROWSEINFO)]
+    pidl = sh.SHBrowseForFolderW(ctypes.byref(bi))
+    if not pidl:
+        return None
+    try:
+        buf = ctypes.create_unicode_buffer(MAX_PATH)
+        sh.SHGetPathFromIDListW.argtypes = [ctypes.c_void_p, w.LPWSTR]
+        if not sh.SHGetPathFromIDListW(ctypes.c_void_p(pidl), buf):
+            return None
+        return Path(buf.value)
+    finally:
+        ole.CoTaskMemFree(ctypes.c_void_p(pidl))
+
+
+def escolher_pasta_projetos() -> Path | None:
+    """Pergunta onde guardar os projetos, uma vez, na primeira abertura.
+
+    A sugestao fica FORA do OneDrive de proposito. Nesta maquina a pasta
+    Documentos esta redirecionada para dentro dele; deixar os projetos ali
+    faria cada exportacao de dezenas de MB virar upload, sem o cliente ter
+    pedido nada. Ele pode escolher o OneDrive, mas escolhendo.
+    """
+    import locais
+    u32 = ctypes.windll.user32
+    sugestao = locais.sugestao_projetos()
+
+    r = u32.MessageBoxW(
+        None,
+        "Onde o VOX Videos deve guardar os seus projetos?\n\n"
+        "Sugestão:\n%s\n\n"
+        "Sim — usar essa pasta\n"
+        "Não — escolher outra" % sugestao,
+        TITULO, 0x04 | 0x20)              # MB_YESNO | MB_ICONQUESTION
+    escolhida = sugestao if r == 6 else _pedir_pasta(sugestao.parent)
+    if escolhida is None:
+        return None
+
+    if locais.dentro_do_onedrive(escolhida):
+        r = u32.MessageBoxW(
+            None,
+            "A pasta que você escolheu fica dentro do OneDrive:\n\n%s\n\n"
+            "Vídeos são arquivos grandes. Tudo que você exportar vai ser "
+            "enviado para a nuvem e pode encher o seu espaço.\n\n"
+            "Sim — usar assim mesmo\n"
+            "Não — escolher outra pasta" % escolhida,
+            TITULO, 0x04 | 0x30)          # MB_YESNO | MB_ICONWARNING
+        if r != 6:
+            return escolher_pasta_projetos()
+    return escolhida
+
+
 # -------------------------------------------------------------------- main ---
 def main() -> int:
     import webview
+
+    # Uma copia ja aberta: trazer a janela dela para a frente e sair, em
+    # vez de subir um segundo backend.
+    if ja_rodando():
+        trazer_para_frente()
+        return 0
+
+    # Primeira abertura: perguntar onde guardar, ANTES de subir o backend.
+    # Depois que ele sobe, a migracao ja quer saber para onde copiar.
+    import locais
+    if not locais.configurado():
+        escolhida = escolher_pasta_projetos()
+        if escolhida is None:
+            return 0          # cancelou: nao abre, nao grava nada
+        locais.definir_projetos(escolhida)
 
     porta = porta_livre()
     t = threading.Thread(target=subir_backend, args=(porta,), daemon=True)
     t.start()
 
     if responde(porta, ESPERA_BACKEND):
+        if not tem_webview2():
+            return abrir_no_navegador(porta)
         janela = webview.create_window(
             TITULO, "http://127.0.0.1:%d" % porta,
             width=LARG, height=ALT,

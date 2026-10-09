@@ -16,6 +16,7 @@ Cada conferencia aqui exercita o caminho de verdade, nao o import.
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -110,6 +111,61 @@ def _modelos_carregam() -> tuple[bool, str]:
         return False, "%s: %s" % (type(e).__name__, str(e)[:100])
 
 
+def _servidor_sobe() -> tuple[bool, str]:
+    """Sobe o servidor de verdade e pede uma pagina.
+
+    POR QUE EXISTE: em 09/10/2026 o empacotador removeu `click`, achando
+    que era dependencia de linha de comando do rembg. E dependencia do
+    uvicorn, que o importa no topo de uvicorn/main.py. O pacote saiu sem
+    servidor -- e ESTA CONFERENCIA disse "tudo certo", porque so olhava
+    ffmpeg, icones e modelo.
+
+    Importar `uvicorn` ja pegaria este caso, mas subir o servidor pega
+    tambem porta bloqueada por antivirus, backend que estoura no startup e
+    rota que nao responde. E o que o cliente faz ao abrir o programa.
+    """
+    import socket
+    import threading
+    import urllib.request
+
+    try:
+        import uvicorn
+    except Exception as e:
+        return False, "uvicorn nao importa (%s: %s)" % (type(e).__name__, e)
+
+    raiz = caminhos.RAIZ
+    sys.path.insert(0, str(raiz / "backend"))
+    try:
+        from app import app as aplicacao
+    except Exception as e:
+        return False, "backend nao carrega (%s: %s)" % (type(e).__name__, e)
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        porta = int(s.getsockname()[1])
+
+    cfg = uvicorn.Config(aplicacao, host="127.0.0.1", port=porta,
+                         log_level="critical", access_log=False)
+    servidor = uvicorn.Server(cfg)
+    t = threading.Thread(target=servidor.run, daemon=True)
+    t.start()
+    try:
+        fim = time.time() + 25
+        while time.time() < fim:
+            try:
+                with urllib.request.urlopen(
+                        "http://127.0.0.1:%d/api/projetos" % porta,
+                        timeout=2) as r:
+                    if r.status == 200:
+                        return True, "servidor respondeu na porta %d" % porta
+            except Exception:
+                time.sleep(0.3)
+        return False, "o servidor nao respondeu em 25s"
+    finally:
+        servidor.should_exit = True
+        t.join(timeout=10)
+
+
 def _ffmpeg() -> tuple[bool, str]:
     import subprocess
     if not caminhos.tem_ffmpeg():
@@ -161,6 +217,9 @@ CONFERENCIAS = [
     ("desenho dos icones", _rasteriza_icone),
     ("recorte da pessoa", _modelos_carregam),
     ("cofre de credenciais", _cofre),
+    # por ultimo porque e a mais demorada, e porque so faz sentido
+    # depois que o resto passou
+    ("servidor do editor", _servidor_sobe),
 ]
 
 

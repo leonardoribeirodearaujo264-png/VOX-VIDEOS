@@ -41,10 +41,24 @@ def iniciar(nivel: int = logging.INFO) -> Path:
 
     # Em desenvolvimento ainda e util ver no terminal; com pythonw.exe nao
     # ha stderr e este handler e simplesmente ignorado.
+    #
+    # O console do Windows responde em cp1252. Um nome de arquivo vindo de
+    # iPhone traz acento COMBINANTE (́), que o cp1252 nao representa:
+    # o handler estourava UnicodeEncodeError dentro do proprio logging, e
+    # isso derrubava a inicializacao inteira do app. Medido em 09/10/2026 --
+    # o editor nao abria, e a causa nao tinha nenhuma relacao aparente com
+    # texto. Forcar UTF-8 com `errors="replace"` resolve: na pior hipotese
+    # um caractere sai trocado no terminal, e nunca mais derruba nada.
     if sys.stderr is not None:
-        c = logging.StreamHandler(sys.stderr)
-        c.setFormatter(logging.Formatter("%(levelname)-7s %(message)s"))
-        raiz.addHandler(c)
+        try:
+            fluxo = sys.stderr
+            if hasattr(fluxo, "reconfigure"):
+                fluxo.reconfigure(encoding="utf-8", errors="replace")
+            c = logging.StreamHandler(fluxo)
+            c.setFormatter(logging.Formatter("%(levelname)-7s %(message)s"))
+            raiz.addHandler(c)
+        except (ValueError, OSError):
+            pass
 
     _pronto = True
     logging.getLogger("vox").info("log iniciado em %s", locais.LOG)

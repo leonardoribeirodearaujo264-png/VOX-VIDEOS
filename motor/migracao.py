@@ -79,6 +79,26 @@ def migrar(origem: Path, destino: Path, registro: Path,
         return resumo
 
     destino.mkdir(parents=True, exist_ok=True)
+
+    # Conferir o espaco ANTES. Sem isto a copia vai ate o meio e estoura
+    # com `WinError 112`, deixando pasta `.copiando` para tras e o cliente
+    # sem ideia do que aconteceu. Medido em 09/10/2026: 6 de 8 projetos
+    # falharam assim. Com folga de 10%, porque o destino pode ter outras
+    # coisas chegando enquanto copiamos.
+    import shutil as _sh
+    preciso = _tamanho(origem)
+    try:
+        livre = _sh.disk_usage(destino).free
+    except OSError:
+        livre = preciso * 10
+    if preciso and livre < preciso * 1.1:
+        aviso = ("espaco insuficiente em %s: %.1f GB livres, precisa de "
+                 "%.1f GB" % (destino, livre / 1024 ** 3,
+                              preciso * 1.1 / 1024 ** 3))
+        log.error("migracao nao comecou -- %s", aviso)
+        resumo["erros"].append({"projeto": "(todos)", "erro": aviso})
+        return resumo
+
     reg = _ler_registro(registro)
     reg["inicio"] = reg.get("inicio") or time.strftime("%Y-%m-%dT%H:%M:%S")
 
