@@ -251,3 +251,53 @@ def test_instalador_le_as_duas_visoes_do_registro():
     iss = (RAIZ / "instalador" / "vox.iss").read_text(encoding="utf-8")
     for vista in ("HKLM32", "HKLM64", "HKCU32", "HKCU64"):
         assert vista in iss, "falta conferir %s" % vista
+
+
+# ------------------------------------- nenhum subprocesso abre janela ----
+@pytest.mark.parametrize("arq", ARQUIVOS_PY, ids=lambda p: p.name)
+def test_todo_subprocesso_esconde_a_janela(arq):
+    """O app roda sob pythonw.exe, que nao tem console.
+
+    Nessa situacao o Windows cria um console NOVO para cada filho que for
+    programa de console -- e ffmpeg, ffprobe e as ferramentas em Python sao
+    todos. Uma usuaria viu janelas pretas pulando na frente do editor a
+    cada analise de audio e miniatura.
+
+    Nao aparece em desenvolvimento: ali se roda com `python.exe`, que ja
+    tem console, e os filhos herdam o dele. So quem abre pelo atalho ve.
+    """
+    texto = arq.read_text(encoding="utf-8")
+    arvore = ast.parse(texto)
+    faltando = []
+    for no in ast.walk(arvore):
+        if not isinstance(no, ast.Call):
+            continue
+        f = no.func
+        if not (isinstance(f, ast.Attribute)
+                and isinstance(f.value, ast.Name)
+                and f.value.id == "subprocess"
+                and f.attr in ("run", "Popen", "call", "check_output")):
+            continue
+        chaves = {k.arg for k in no.keywords if k.arg}
+        if "creationflags" not in chaves:
+            faltando.append(no.lineno)
+    assert not faltando, (
+        "%s: subprocess sem creationflags nas linhas %s -- use "
+        "caminhos.SEM_JANELA" % (arq.name, faltando))
+
+
+def test_sem_janela_e_o_sinalizador_certo():
+    import caminhos
+    import subprocess as sp
+    if sys.platform == "win32":
+        assert caminhos.SEM_JANELA == sp.CREATE_NO_WINDOW
+    else:
+        assert caminhos.SEM_JANELA == 0
+
+
+def test_transcricao_limita_as_threads():
+    """ctranslate2 reserva arena POR THREAD; com todos os nucleos o modelo
+    estourava com mkl_malloc numa maquina com memoria apertada."""
+    fonte = (RAIZ / "motor" / "transcribe_local.py").read_text(encoding="utf-8")
+    assert "min(4, (os.cpu_count() or 4) // 2)" in fonte, (
+        "a transcricao voltou a usar todos os nucleos")

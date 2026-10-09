@@ -112,7 +112,8 @@ def gerar(src: Path, destino: Path, env: dict, duracao: float, fps: float,
         [caminhos.ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-i", str(src),
          "-vf", "scale=%d:%d" % (LADO, LADO), "-f", "rawvideo",
          "-pix_fmt", "rgb24", "-"],
-        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
+        creationflags=caminhos.SEM_JANELA)
 
     escritor = subprocess.Popen(
         [caminhos.ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y",
@@ -120,7 +121,8 @@ def gerar(src: Path, destino: Path, env: dict, duracao: float, fps: float,
          "-r", str(fps), "-i", "-",
          "-c:v", "libx264", "-preset", "veryfast", "-crf", "16",
          "-pix_fmt", "yuv420p", str(destino)],
-        stdin=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
+        stdin=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
+        creationflags=caminhos.SEM_JANELA)
 
     tam = LADO * LADO * 3
     total = max(1, int(duracao * fps))
@@ -174,7 +176,8 @@ def medias_de_cor(src: Path, env: dict, instantes: list[float]) -> list[float]:
             [caminhos.ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-ss", "%.2f" % t,
              "-i", str(src), "-frames:v", "1", "-vf", "scale=64:-1",
              "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
-            capture_output=True, env=env)
+            capture_output=True, env=env,
+        creationflags=caminhos.SEM_JANELA)
         if r.returncode == 0 and r.stdout:
             a = np.frombuffer(r.stdout, np.uint8).astype(np.float64)
             if a.size >= 3:

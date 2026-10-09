@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -86,6 +87,21 @@ def tem_ffmpeg() -> bool:
     return ffmpeg_dir() is not None or shutil.which("ffmpeg") is not None
 
 
+# Sinalizador obrigatorio em TODO subprocesso deste app no Windows.
+#
+# O app roda sob `pythonw.exe`, que nao tem console. Nessa situacao o
+# Windows da um console NOVO a cada processo filho que for de console -- e
+# ffmpeg, ffprobe e as ferramentas em Python sao todos de console. O
+# resultado, visto por uma usuaria em 09/10/2026: janelas pretas pulando na
+# frente do editor a cada analise de audio, miniatura ou previa.
+#
+# Nao aparecia em teste nenhum porque em desenvolvimento se roda com
+# `python.exe`, que JA tem console: os filhos herdam o dele e nada e criado.
+# So quem abre o app pelo atalho ve o problema.
+SEM_JANELA = getattr(subprocess, "CREATE_NO_WINDOW", 0) \
+    if sys.platform == "win32" else 0
+
+
 def _exe(nome: str) -> str:
     """Caminho ABSOLUTO do ffmpeg/ffprobe, com o do produto na frente.
 
@@ -143,6 +159,17 @@ def ambiente() -> dict:
     if d:
         env["PATH"] = str(d) + os.pathsep + env.get("PATH", "")
     env.setdefault("U2NET_HOME", str(MODELOS / "rembg"))
+    # TEMP no cache do usuario, nao no do sistema. O FFmpeg escreve
+    # arquivos intermediarios grandes ali: num C: apertado isso enche o
+    # disco do sistema e derruba o render -- e o cache ja esta no disco que
+    # a cliente escolheu.
+    try:
+        import locais
+        tmp = locais.CACHE / "tmp"
+        tmp.mkdir(parents=True, exist_ok=True)
+        env["TEMP"] = env["TMP"] = str(tmp)
+    except Exception:
+        pass
     return env
 
 

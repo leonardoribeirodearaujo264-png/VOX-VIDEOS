@@ -386,8 +386,8 @@ def _pedir_pasta(inicial: Path) -> Path | None:
         ole.CoTaskMemFree(ctypes.c_void_p(pidl))
 
 
-def escolher_pasta_projetos() -> Path | None:
-    """Pergunta onde guardar os projetos, uma vez, na primeira abertura.
+def escolher_base() -> Path | None:
+    """Pergunta onde guardar TUDO, uma vez, na primeira abertura.
 
     A sugestao fica FORA do OneDrive de proposito. Nesta maquina a pasta
     Documentos esta redirecionada para dentro dele; deixar os projetos ali
@@ -396,7 +396,7 @@ def escolher_pasta_projetos() -> Path | None:
     """
     import locais
     u32 = ctypes.windll.user32
-    sugestao = locais.sugestao_projetos()
+    sugestao = locais.sugestao_base()
 
     r = u32.MessageBoxW(
         None,
@@ -413,13 +413,14 @@ def escolher_pasta_projetos() -> Path | None:
         r = u32.MessageBoxW(
             None,
             "A pasta que você escolheu fica dentro do OneDrive:\n\n%s\n\n"
-            "Vídeos são arquivos grandes. Tudo que você exportar vai ser "
+            "Vídeos são arquivos grandes, e aqui ficam também as prévias "
+            "e miniaturas. Tudo isso vai ser "
             "enviado para a nuvem e pode encher o seu espaço.\n\n"
             "Sim — usar assim mesmo\n"
             "Não — escolher outra pasta" % escolhida,
             TITULO, 0x04 | 0x30)          # MB_YESNO | MB_ICONWARNING
         if r != 6:
-            return escolher_pasta_projetos()
+            return escolher_base()
     return escolhida
 
 
@@ -437,10 +438,10 @@ def main() -> int:
     # Depois que ele sobe, a migracao ja quer saber para onde copiar.
     import locais
     if not locais.configurado():
-        escolhida = escolher_pasta_projetos()
+        escolhida = escolher_base()
         if escolhida is None:
             return 0          # cancelou: nao abre, nao grava nada
-        locais.definir_projetos(escolhida)
+        locais.definir_base(escolhida)
 
     porta = porta_livre()
     t = threading.Thread(target=subir_backend, args=(porta,), daemon=True)

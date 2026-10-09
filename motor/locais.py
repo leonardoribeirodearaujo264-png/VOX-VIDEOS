@@ -103,9 +103,60 @@ def _localappdata() -> Path:
 
 
 # ------------------------------------------------------------ as pastas ----
-DADOS = _do_ambiente("VOX_DIR_DADOS") or _appdata() / NOME
-CACHE = _do_ambiente("VOX_DIR_CACHE") or _localappdata() / NOME
-CONFIG = DADOS / "config.json"
+#
+# TUDO do usuario fica numa pasta base so, no disco que ele escolher:
+#
+#     <base>/Projetos    trabalho do cliente
+#     <base>/Config      configuracao
+#     <base>/Cache       proxies, miniaturas e log
+#
+# Antes, config e cache iam para %APPDATA% e %LOCALAPPDATA%, que estao no
+# C:. Numa maquina com SSD pequeno -- a desta cliente tem 0,1 GB livre no
+# C: e 200 GB no D: -- o cache de video enchia o disco do sistema e
+# derrubava transcricao e render com erro de memoria, porque sem espaco o
+# Windows nao consegue crescer o arquivo de paginacao.
+#
+# O unico resquicio no C: e o PONTEIRO: um arquivo de poucos bytes em
+# %APPDATA% dizendo onde fica a base. Ele e inevitavel -- o app precisa
+# saber onde procurar antes de ler qualquer configuracao -- e e lido
+# tambem de um arquivo ao lado do programa, para funcionar mesmo sem
+# %APPDATA%.
+PONTEIRO_APPDATA = _appdata() / NOME / "base.txt"
+PONTEIRO_LOCAL = Path(__file__).resolve().parent.parent / "base.txt"
+
+
+def _ler_ponteiro() -> Path | None:
+    for p in (PONTEIRO_LOCAL, PONTEIRO_APPDATA):
+        try:
+            v = p.read_text(encoding="utf-8").strip()
+            if v:
+                return Path(v)
+        except OSError:
+            continue
+    return None
+
+
+def _gravar_ponteiro(base: Path) -> None:
+    """Grava nos dois lugares; basta um sobreviver."""
+    for p in (PONTEIRO_APPDATA, PONTEIRO_LOCAL):
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(str(base), encoding="utf-8")
+        except OSError:
+            continue
+
+
+def _base() -> Path:
+    forcada = _do_ambiente("VOX_DIR_BASE")
+    if forcada:
+        return forcada
+    p = _ler_ponteiro()
+    if p:
+        return p
+    return sugestao_base()
+
+
+BASE = None          # definido abaixo, depois de sugestao_base existir
 
 
 def livre_em(p: Path) -> int:
@@ -123,8 +174,8 @@ def livre_em(p: Path) -> int:
 MINIMO_RECOMENDADO = 20 * 1024 ** 3
 
 
-def sugestao_projetos() -> Path:
-    """Onde propor que os projetos fiquem, na primeira abertura.
+def sugestao_base() -> Path:
+    """Onde propor que TUDO do usuario fique, na primeira abertura.
 
     Duas regras, as duas aprendidas doendo:
 
@@ -176,6 +227,13 @@ def dentro_do_onedrive(p: Path) -> bool:
     return False
 
 
+BASE = _base()
+PROJETOS = BASE / "Projetos"
+DADOS = BASE / "Config"
+CACHE = BASE / "Cache"
+CONFIG = DADOS / "config.json"
+
+
 def _ler_config() -> dict:
     try:
         import json
@@ -197,33 +255,24 @@ def gravar_config(novo: dict) -> None:
 
 
 def configurado() -> bool:
-    """O cliente ja escolheu onde guardar os projetos?"""
-    if _do_ambiente("VOX_DIR_PROJETOS"):
-        return True
-    return bool(_ler_config().get("projetos"))
+    """O cliente ja escolheu onde guardar as coisas dele?"""
+    return bool(_do_ambiente("VOX_DIR_BASE") or _ler_ponteiro())
 
 
-def pasta_projetos() -> Path:
-    forcado = _do_ambiente("VOX_DIR_PROJETOS")
-    if forcado:
-        return forcado
-    escolhido = _ler_config().get("projetos")
-    if escolhido:
-        return Path(escolhido)
-    return sugestao_projetos()
-
-
-def definir_projetos(p: Path) -> Path:
-    """Grava a escolha e devolve a pasta, ja criada."""
-    global PROJETOS
-    p = Path(p).expanduser()
-    p.mkdir(parents=True, exist_ok=True)
-    gravar_config({"projetos": str(p)})
-    PROJETOS = p
-    return p
-
-
-PROJETOS = pasta_projetos()
+def definir_base(p: Path) -> Path:
+    """Grava a escolha e reaponta todas as pastas. Devolve a base."""
+    global BASE, PROJETOS, DADOS, CACHE, CONFIG, LOG, CACHE_ELEMENTOS, MIGRACAO
+    BASE = Path(p).expanduser()
+    PROJETOS = BASE / "Projetos"
+    DADOS = BASE / "Config"
+    CACHE = BASE / "Cache"
+    CONFIG = DADOS / "config.json"
+    LOG = CACHE / "log" / "vox.log"
+    CACHE_ELEMENTOS = CACHE / "elementos"
+    MIGRACAO = DADOS / "migracao.json"
+    garantir()
+    _gravar_ponteiro(BASE)
+    return BASE
 
 LOG = CACHE / "log" / "vox.log"
 CACHE_ELEMENTOS = CACHE / "elementos"
@@ -244,6 +293,7 @@ def cache_do_projeto(pid: str) -> Path:
 
 def resumo() -> dict:
     return {
+        "base": str(BASE),
         "projetos": str(PROJETOS),
         "dados": str(DADOS),
         "cache": str(CACHE),

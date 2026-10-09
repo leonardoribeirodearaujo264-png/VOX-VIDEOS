@@ -44,7 +44,8 @@ VERBATIM_PROMPT = {
 
 
 def run(cmd: list[str], **kw):
-    return subprocess.run(cmd, capture_output=True, text=True, **kw)
+    return subprocess.run(cmd, capture_output=True, text=True, **kw,
+                          creationflags=caminhos.SEM_JANELA)
 
 
 def count_audio_tracks(video: Path) -> int:
@@ -88,6 +89,39 @@ def extract_audio(video: Path, dest: Path, track: int = 0) -> None:
     r = run(cmd)
     if r.returncode != 0 or not dest.exists():
         raise RuntimeError("ffmpeg audio extraction failed:\n" + r.stderr[-1500:])
+
+
+def _memoria_livre_mb() -> int | None:
+    """Memoria que o processo ainda consegue pedir, em MB.
+
+    Nao e a RAM livre: o que limita e a memoria VIRTUAL disponivel, que
+    depende do arquivo de paginacao. Num disco cheio o Windows nao
+    consegue aumenta-lo, e a alocacao falha mesmo com RAM sobrando -- foi
+    exatamente o caso medido em 09/10/2026.
+    """
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+
+        class Status(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong),
+                        ("dwMemoryLoad", ctypes.c_ulong),
+                        ("ullTotalPhys", ctypes.c_ulonglong),
+                        ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong),
+                        ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong),
+                        ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+        st = Status()
+        st.dwLength = ctypes.sizeof(Status)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
+            return None
+        return int(min(st.ullAvailPhys, st.ullAvailPageFile) / 1048576)
+    except Exception:
+        return None
 
 
 def transcript_path(edit_dir: Path, video: Path, track: int = 0) -> Path:
@@ -172,9 +206,35 @@ def transcribe_one(video: Path, edit_dir: Path, language: str | None = "pt",
 
         if verbose:
             print("  loading model '%s' (int8/CPU)" % model_size, flush=True)
-        model = WhisperModel(model_size, device="cpu", compute_type="int8",
-                             download_root=str(MODELS_DIR),
-                             cpu_threads=max(1, (os.cpu_count() or 4)))
+        # O ctranslate2 reserva arena de memoria POR THREAD. Com todos os
+        # nucleos, o modelo `small` pedia mais memoria do que a maquina
+        # tinha e estourava com `mkl_malloc: failed to allocate memory` --
+        # no meio do trabalho da cliente, com um traceback na tela. E o
+        # mesmo que ja tinha acontecido no recorte (ver backend/matte.py).
+        #
+        # Metade dos nucleos, no maximo 4: alguns minutos a mais, e
+        # transcreve em vez de morrer.
+        threads = max(1, min(4, (os.cpu_count() or 4) // 2))
+        try:
+            model = WhisperModel(model_size, device="cpu",
+                                 compute_type="int8",
+                                 download_root=str(MODELS_DIR),
+                                 cpu_threads=threads)
+        except (RuntimeError, MemoryError) as e:
+            if "alloc" not in str(e).lower():
+                raise
+            livre = _memoria_livre_mb()
+            raise RuntimeError(
+                "Nao ha memoria suficiente para carregar o modelo de "
+                "transcricao.\n"
+                "Livre agora: %s MB.\n\n"
+                "O que costuma resolver, em ordem:\n"
+                "  1. Fechar o navegador e outros programas pesados.\n"
+                "  2. Liberar espaco no disco C: -- sem espaco o Windows "
+                "nao consegue aumentar a memoria virtual, e e isso que "
+                "costuma causar este erro mesmo com RAM sobrando.\n"
+                "  3. Reiniciar o computador.\n\n"
+                "Detalhe tecnico: %s" % (livre if livre else "?", e)) from None
 
         if verbose:
             print("  transcribing (word-level, verbatim-biased)", flush=True)

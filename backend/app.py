@@ -1031,7 +1031,8 @@ def exportar(pid: str, opcoes: dict | None = None):
         with log.open("w", encoding="utf-8", errors="replace") as ferr:
             proc = subprocess.Popen([caminhos.ffmpeg_exe(), "-hide_banner", *args],
                                     stdout=subprocess.PIPE, stderr=ferr,
-                                    text=True, env=ENV, cwd=str(d / "captions"))
+                                    text=True, env=ENV, cwd=str(d / "captions"),
+        creationflags=caminhos.SEM_JANELA)
             for linha in proc.stdout:
                 m2 = re.match(r"out_time_us=(\d+)", linha.strip())
                 if m2 and total > 0:
@@ -1237,7 +1238,8 @@ def previas_versoes(pid: str):
                      "-shortest", str(dst)]
             r = subprocess.run([caminhos.ffmpeg_exe(), "-hide_banner", "-loglevel", "error",
                                 *args], capture_output=True, text=True,
-                               env=ENV, cwd=str(d / "captions"), timeout=1800)
+                               env=ENV, cwd=str(d / "captions"), timeout=1800,
+        creationflags=caminhos.SEM_JANELA)
             if r.returncode != 0:
                 raise RuntimeError("previa %s falhou: %s"
                                    % (v["nome"], (r.stderr or "")[-400:]))
@@ -1562,7 +1564,8 @@ def aplicar_prompt(pid: str, corpo: dict):
 def abrir_pasta(pid: str):
     d = proj_dir(pid) / "renders"
     d.mkdir(exist_ok=True)
-    subprocess.Popen(["explorer", str(d)])
+    subprocess.Popen(["explorer", str(d)],
+        creationflags=caminhos.SEM_JANELA)
     return {"ok": True, "pasta": str(d)}
 
 

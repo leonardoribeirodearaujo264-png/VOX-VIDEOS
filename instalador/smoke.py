@@ -257,16 +257,17 @@ def main() -> int:
             return 1
 
         # --- confere o arquivo gerado ---
-        import json as _j
-        cfg = Path(app).parent  # fallback
-        try:
-            import os
-            appdata = Path(os.environ["APPDATA"]) / "VOX Videos" / "config.json"
-            raiz_proj = Path(_j.loads(appdata.read_text(encoding="utf-8"))
-                             ["projetos"])
-        except Exception:
-            diz("nao achei a pasta de projetos na configuracao", False)
-            return 1
+        # Pergunta ao PROPRIO app onde ele guarda as coisas, em vez de
+        # adivinhar o caminho: o layout ja mudou uma vez (de %APPDATA% para
+        # uma base unica no disco escolhido) e o teste quebrou junto.
+        import importlib.util
+        esp = importlib.util.spec_from_file_location(
+            "locais_app", Path(app) / "motor" / "locais.py")
+        locais_app = importlib.util.module_from_spec(esp)
+        esp.loader.exec_module(locais_app)
+        raiz_proj = Path(locais_app.PROJETOS)
+        diz("pasta de projetos: %s" % raiz_proj,
+            not str(raiz_proj).upper().startswith("C:"))
         render = raiz_proj / pid / "renders" / "final.mp4"
         if not render.exists():
             diz("o arquivo exportado nao existe: %s" % render, False)

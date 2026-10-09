@@ -81,6 +81,10 @@ desktop.ini
 /presets/*.json
 /presets/legendas/_*.json
 
+# --- ponteiro da pasta de dados ---
+# Guarda o caminho que ESTA maquina escolheu. E de maquina, nao de projeto.
+base.txt
+
 # --- backups locais antes de editar ---
 # Copia de seguranca da maquina de quem desenvolve, nao e fonte. O
 # _backup/projetos-* chega a conter JSON de projeto de cliente.

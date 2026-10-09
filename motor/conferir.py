@@ -67,7 +67,8 @@ def _rasteriza_icone() -> tuple[bool, str]:
         r = subprocess.run(
             [caminhos.python_do_motor(), str(caminhos.MOTOR / "elemento.py"),
              "--icone", icones[0], "--out", str(alvo), "--tamanho", "120"],
-            capture_output=True, text=True, env=caminhos.ambiente(), timeout=90)
+            capture_output=True, text=True, env=caminhos.ambiente(), timeout=90,
+        creationflags=caminhos.SEM_JANELA)
         if r.returncode != 0 or not alvo.exists():
             erro = (r.stderr or "").strip().splitlines()
             pista = erro[-1] if erro else "sem detalhe"
@@ -173,7 +174,8 @@ def _ffmpeg() -> tuple[bool, str]:
     try:
         r = subprocess.run([caminhos.ffmpeg_exe(), "-hide_banner", "-version"],
                            capture_output=True, text=True,
-                           env=caminhos.ambiente(), timeout=20)
+                           env=caminhos.ambiente(), timeout=20,
+        creationflags=caminhos.SEM_JANELA)
         if r.returncode != 0:
             return False, "nao executou"
         return True, r.stdout.splitlines()[0][:48]

@@ -41,8 +41,11 @@ SETPARAMS = ("setparams=color_primaries=bt709:color_trc=bt709:"
 
 
 def rodar(args: list[str], timeout: int = 7200) -> subprocess.CompletedProcess:
+    # creationflags: sem ele, cada ffmpeg abre uma janela de console preta
+    # na frente do editor. Ver caminhos.SEM_JANELA.
     return subprocess.run(args, capture_output=True, text=True, env=ENV,
-                          timeout=timeout)
+                          timeout=timeout,
+                          creationflags=caminhos.SEM_JANELA)
 
 
 def ff(args: list[str], timeout: int = 7200) -> subprocess.CompletedProcess:
