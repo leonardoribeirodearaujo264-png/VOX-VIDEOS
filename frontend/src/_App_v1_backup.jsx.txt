@@ -1,0 +1,495 @@
+import { useEffect, useRef, useState, useCallback } from "react";
+
+const FORMATOS = {
+  "9:16": { r: 9 / 16, nome: "Reels 9:16", w: 1080, h: 1920 },
+  "4:5": { r: 4 / 5, nome: "Feed 4:5", w: 1080, h: 1350 },
+  "1:1": { r: 1, nome: "Quadrado 1:1", w: 1080, h: 1080 },
+  "16:9": { r: 16 / 9, nome: "Horizontal 16:9", w: 1920, h: 1080 },
+};
+
+// Faixas que a interface do Reels ocupa, em % da altura. Nada importante
+// pode cair aqui - e por isso que a safe area e desenhada, nao imaginada.
+const UI_REELS = [
+  { nome: "status / topo", de: 0, ate: 8 },
+  { nome: "legenda do post, @usuario, audio", de: 85, ate: 100 },
+];
+
+const api = {
+  async get(p) {
+    const r = await fetch(`/api${p}`);
+    if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
+    return r.json();
+  },
+  async post(p, body) {
+    const r = await fetch(`/api${p}`, {
+      method: "POST",
+      ...(body
+        ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+        : {}),
+    });
+    if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
+    return r.json();
+  },
+  async patch(p, body) {
+    const r = await fetch(`/api${p}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
+    return r.json();
+  },
+  upload(file, onProgress) {
+    return new Promise((res, rej) => {
+      const fd = new FormData();
+      fd.append("file", file);
+      const x = new XMLHttpRequest();
+      x.open("POST", "/api/projetos");
+      x.upload.onprogress = (e) =>
+        e.lengthComputable && onProgress(e.loaded / e.total);
+      x.onload = () =>
+        x.status === 200 ? res(JSON.parse(x.responseText)) : rej(new Error(x.responseText));
+      x.onerror = () => rej(new Error("falha de rede"));
+      x.send(fd);
+    });
+  },
+};
+
+const hms = (s) => {
+  if (!isFinite(s)) return "0:00";
+  const m = Math.floor(s / 60);
+  const r = Math.floor(s % 60);
+  return `${m}:${String(r).padStart(2, "0")}`;
+};
+
+function Painel({ titulo, children, className = "" }) {
+  return (
+    <div className={`flex flex-col min-h-0 bg-[#121216] border border-[#232329] rounded-lg ${className}`}>
+      <div className="px-3 py-2 text-[11px] font-semibold tracking-wider text-neutral-400 border-b border-[#232329]">
+        {titulo}
+      </div>
+      <div className="flex-1 min-h-0 overflow-y-auto">{children}</div>
+    </div>
+  );
+}
+
+function SafeArea({ mostrar }) {
+  if (!mostrar) return null;
+  return (
+    <div className="absolute inset-0 pointer-events-none">
+      {UI_REELS.map((z) => (
+        <div
+          key={z.nome}
+          className="absolute left-0 right-0 bg-red-500/15 border-y border-red-400/40"
+          style={{ top: `${z.de}%`, height: `${z.ate - z.de}%` }}
+        >
+          <span className="absolute left-1 top-1 text-[9px] text-red-200/90 bg-black/50 px-1 rounded">
+            {z.nome}
+          </span>
+        </div>
+      ))}
+      <div
+        className="absolute right-0 bg-red-500/15 border-l border-red-400/40"
+        style={{ top: "45%", bottom: "15%", width: "15%" }}
+      >
+        <span className="absolute right-1 top-1 text-[9px] text-red-200/90 bg-black/50 px-1 rounded">
+          botoes laterais
+        </span>
+      </div>
+      <div
+        className="absolute left-0 right-0 border-y border-emerald-400/50"
+        style={{ top: "68%", height: "10%" }}
+      >
+        <span className="absolute left-1 -top-4 text-[9px] text-emerald-300 bg-black/50 px-1 rounded">
+          faixa boa para legenda (68-78%)
+        </span>
+      </div>
+    </div>
+  );
+}
+
+export default function App() {
+  const [projeto, setProjeto] = useState(null);
+  const [estilos, setEstilos] = useState([]);
+  const [projetos, setProjetos] = useState([]);
+  const [safe, setSafe] = useState(true);
+  const [prog, setProg] = useState(null);
+  const [erro, setErro] = useState(null);
+  const [salvo, setSalvo] = useState(false);
+  const [tempo, setTempo] = useState(0);
+  const [tocando, setTocando] = useState(false);
+  const [aba, setAba] = useState("legenda");
+  const video = useRef(null);
+  const drop = useRef(null);
+
+  useEffect(() => {
+    api.get("/estilos").then(setEstilos).catch((e) => setErro(String(e)));
+    api.get("/projetos").then(setProjetos).catch(() => {});
+  }, []);
+
+  const importar = useCallback(async (file) => {
+    setErro(null);
+    try {
+      setProg({ etapa: "Enviando video", pct: 0 });
+      const p = await api.upload(file, (f) =>
+        setProg({ etapa: "Enviando video", pct: f * 0.6 })
+      );
+      setProjeto(p);
+      setProg({ etapa: "Gerando proxy de preview", pct: 0.7 });
+      const p2 = await api.post(`/projetos/${p.id}/proxy`);
+      setProjeto(p2);
+      setProg(null);
+      api.get("/projetos").then(setProjetos).catch(() => {});
+    } catch (e) {
+      setErro(String(e));
+      setProg(null);
+    }
+  }, []);
+
+  const abrir = useCallback(async (id) => {
+    try {
+      const p = await api.get(`/projetos/${id}`);
+      setProjeto(p);
+      if (!p.etapas.proxy) {
+        setProg({ etapa: "Gerando proxy de preview", pct: 0.5 });
+        setProjeto(await api.post(`/projetos/${id}/proxy`));
+        setProg(null);
+      }
+    } catch (e) {
+      setErro(String(e));
+      setProg(null);
+    }
+  }, []);
+
+  const mudar = useCallback(
+    async (patch) => {
+      if (!projeto) return;
+      try {
+        const p = await api.patch(`/projetos/${projeto.id}`, patch);
+        setProjeto(p);
+        setSalvo(true);
+        setTimeout(() => setSalvo(false), 1600);
+      } catch (e) {
+        setErro(String(e));
+      }
+    },
+    [projeto]
+  );
+
+  useEffect(() => {
+    const el = drop.current;
+    if (!el) return;
+    const stop = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    const onDrop = (e) => {
+      stop(e);
+      const f = e.dataTransfer.files?.[0];
+      if (f) importar(f);
+    };
+    ["dragenter", "dragover", "dragleave"].forEach((n) => el.addEventListener(n, stop));
+    el.addEventListener("drop", onDrop);
+    return () => {
+      ["dragenter", "dragover", "dragleave"].forEach((n) => el.removeEventListener(n, stop));
+      el.removeEventListener("drop", onDrop);
+    };
+  }, [importar]);
+
+  const fmt = FORMATOS[projeto?.formato || "9:16"];
+  const dur = projeto?.video?.duracao || 0;
+
+  return (
+    <div ref={drop} className="h-full flex flex-col gap-2 p-2">
+      <header className="flex items-center gap-3 px-3 py-2 bg-[#121216] border border-[#232329] rounded-lg">
+        <span className="font-bold tracking-wide">
+          VOX <span className="text-emerald-400">VIDEOS</span>
+        </span>
+        <span className="text-[11px] text-neutral-500">local - sem servidor externo</span>
+        <div className="flex-1" />
+        {salvo && <span className="text-[11px] text-emerald-400">Projeto salvo</span>}
+        {projeto && <span className="text-[11px] text-neutral-400">{projeto.nome}</span>}
+      </header>
+
+      {erro && (
+        <div className="px-3 py-2 bg-red-950/60 border border-red-800 rounded text-[12px] text-red-200">
+          {erro}
+          <button className="underline ml-2" onClick={() => setErro(null)}>
+            fechar
+          </button>
+        </div>
+      )}
+      {prog && (
+        <div className="px-3 py-2 bg-[#121216] border border-[#232329] rounded">
+          <div className="flex justify-between text-[11px] mb-1">
+            <span>{prog.etapa}</span>
+            <span>{Math.round(prog.pct * 100)}%</span>
+          </div>
+          <div className="h-1.5 bg-[#232329] rounded overflow-hidden">
+            <div
+              className="h-full bg-emerald-500 transition-all"
+              style={{ width: `${prog.pct * 100}%` }}
+            />
+          </div>
+        </div>
+      )}
+
+      <div className="flex-1 min-h-0 grid grid-cols-[240px_1fr_300px] gap-2">
+        <Painel titulo="BIBLIOTECA">
+          <div className="p-3 space-y-3">
+            <label className="block border-2 border-dashed border-[#2d2d35] hover:border-emerald-600 rounded-lg p-4 text-center cursor-pointer transition">
+              <input
+                type="file"
+                accept="video/*"
+                className="hidden"
+                onChange={(e) => e.target.files?.[0] && importar(e.target.files[0])}
+              />
+              <div className="text-[12px] text-neutral-300">Arraste um video</div>
+              <div className="text-[11px] text-neutral-500">ou clique para escolher</div>
+            </label>
+            <div className="text-[11px] text-neutral-500 pt-1">PROJETOS</div>
+            {projetos.length === 0 && (
+              <div className="text-[11px] text-neutral-600">nenhum ainda</div>
+            )}
+            {projetos.map((p) => (
+              <button
+                key={p.id}
+                onClick={() => abrir(p.id)}
+                className={`w-full text-left px-2 py-1.5 rounded text-[12px] transition ${
+                  projeto?.id === p.id
+                    ? "bg-emerald-600/20 text-emerald-300"
+                    : "hover:bg-[#1b1b21] text-neutral-300"
+                }`}
+              >
+                <div className="truncate">{p.nome}</div>
+                <div className="text-[10px] text-neutral-500">
+                  {p.criado_em?.replace("T", " ")}
+                </div>
+              </button>
+            ))}
+          </div>
+        </Painel>
+
+        <Painel titulo={`PREVIEW - ${fmt.nome}`}>
+          <div className="h-full flex flex-col items-center justify-center p-3 gap-2">
+            {!projeto ? (
+              <div className="text-center text-neutral-500 text-[13px]">
+                Importe um video para comecar
+              </div>
+            ) : (
+              <>
+                <div
+                  className="relative bg-black rounded-lg overflow-hidden"
+                  style={{ aspectRatio: String(fmt.r), height: "min(100%, 62vh)" }}
+                >
+                  <video
+                    ref={video}
+                    src={`/api/projetos/${projeto.id}/midia/proxy`}
+                    className="w-full h-full object-cover"
+                    playsInline
+                    onTimeUpdate={(e) => setTempo(e.target.currentTime)}
+                    onPlay={() => setTocando(true)}
+                    onPause={() => setTocando(false)}
+                  />
+                  <SafeArea mostrar={safe} />
+                </div>
+                <div className="flex items-center gap-2 text-[12px] flex-wrap justify-center">
+                  <button
+                    onClick={() => {
+                      const v = video.current;
+                      if (v) v.paused ? v.play() : v.pause();
+                    }}
+                    className="px-3 py-1 rounded bg-emerald-600 hover:bg-emerald-500 font-medium"
+                  >
+                    {tocando ? "Pausar" : "Reproduzir"}
+                  </button>
+                  <button
+                    onClick={() => video.current && (video.current.currentTime = Math.max(0, tempo - 5))}
+                    className="px-2 py-1 rounded bg-[#1b1b21] hover:bg-[#24242c]"
+                  >
+                    -5s
+                  </button>
+                  <button
+                    onClick={() => video.current && (video.current.currentTime = Math.min(dur, tempo + 5))}
+                    className="px-2 py-1 rounded bg-[#1b1b21] hover:bg-[#24242c]"
+                  >
+                    +5s
+                  </button>
+                  <span className="text-neutral-400 tabular-nums">
+                    {hms(tempo)} / {hms(dur)}
+                  </span>
+                  <label className="flex items-center gap-1 ml-2 text-neutral-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={safe}
+                      onChange={(e) => setSafe(e.target.checked)}
+                    />
+                    Area segura
+                  </label>
+                </div>
+              </>
+            )}
+          </div>
+        </Painel>
+
+        <Painel titulo="AJUSTES">
+          <div className="flex border-b border-[#232329] text-[11px]">
+            {["legenda", "visual", "audio", "marca"].map((a) => (
+              <button
+                key={a}
+                onClick={() => setAba(a)}
+                className={`flex-1 py-2 capitalize transition ${
+                  aba === a ? "bg-[#1b1b21] text-emerald-400" : "text-neutral-500 hover:text-neutral-300"
+                }`}
+              >
+                {a}
+              </button>
+            ))}
+          </div>
+          <div className="p-3 space-y-3 text-[12px]">
+            {!projeto && <div className="text-neutral-600">importe um video</div>}
+
+            {projeto && aba === "legenda" && (
+              <>
+                <div className="text-neutral-400">Estilos disponiveis</div>
+                <div className="space-y-1">
+                  {estilos.map((e) => (
+                    <button
+                      key={e.id}
+                      onClick={() => mudar({ legenda: { estilo: e.id } })}
+                      className={`w-full text-left px-2 py-1.5 rounded transition ${
+                        projeto.legenda?.estilo === e.id
+                          ? "bg-emerald-600/20 text-emerald-300"
+                          : "hover:bg-[#1b1b21]"
+                      }`}
+                    >
+                      <div className="font-medium">{e.nome}</div>
+                      <div className="text-[10px] text-neutral-500 leading-tight">
+                        {e.descricao}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+                <div className="text-[11px] text-neutral-500 pt-2 border-t border-[#232329]">
+                  A galeria com preview sobre o frame real do seu video entra na proxima etapa.
+                </div>
+              </>
+            )}
+
+            {projeto && aba === "visual" && (
+              <>
+                <div className="text-neutral-400">Formato de saida</div>
+                {Object.entries(FORMATOS).map(([k, f]) => (
+                  <button
+                    key={k}
+                    onClick={() => mudar({ formato: k })}
+                    className={`w-full text-left px-2 py-1.5 rounded transition ${
+                      projeto.formato === k
+                        ? "bg-emerald-600/20 text-emerald-300"
+                        : "hover:bg-[#1b1b21]"
+                    }`}
+                  >
+                    {f.nome} <span className="text-neutral-500">- {f.w}x{f.h}</span>
+                  </button>
+                ))}
+                <div className="pt-2 border-t border-[#232329] text-[11px] text-neutral-500">
+                  Origem: {projeto.video.largura}x{projeto.video.altura} @ {projeto.video.fps} fps
+                  {projeto.video.hdr && " - HDR (tone mapping aplicado)"}
+                </div>
+              </>
+            )}
+
+            {projeto && aba === "audio" && (
+              <>
+                {[
+                  ["normalizar", "Normalizar (-14 LUFS)"],
+                  ["reduzir_ruido", "Reduzir ruido"],
+                  ["remover_silencios", "Remover silencios longos"],
+                  ["zoom_dinamico", "Zoom dinamico"],
+                ].map(([k, label]) => (
+                  <label key={k} className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={!!projeto.auto?.[k]}
+                      onChange={(e) => mudar({ auto: { [k]: e.target.checked } })}
+                    />
+                    {label}
+                  </label>
+                ))}
+              </>
+            )}
+
+            {projeto && aba === "marca" && (
+              <>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={!!projeto.marca?.ativa}
+                    onChange={(e) => mudar({ marca: { ativa: e.target.checked } })}
+                  />
+                  Ativar marca d'agua
+                </label>
+                <input
+                  className="w-full bg-[#1b1b21] border border-[#2d2d35] rounded px-2 py-1"
+                  placeholder="@usuario"
+                  defaultValue={projeto.marca?.arroba || ""}
+                  onBlur={(e) => mudar({ marca: { arroba: e.target.value } })}
+                />
+                <select
+                  className="w-full bg-[#1b1b21] border border-[#2d2d35] rounded px-2 py-1"
+                  value={projeto.marca?.pos || "sup-esq"}
+                  onChange={(e) => mudar({ marca: { pos: e.target.value } })}
+                >
+                  {["sup-esq", "sup-dir", "inf-esq", "inf-dir"].map((p) => (
+                    <option key={p}>{p}</option>
+                  ))}
+                </select>
+                <div className="text-[11px] text-neutral-500">
+                  Sem asset licenciado do icone do Instagram, a marca sai como texto.
+                </div>
+              </>
+            )}
+          </div>
+        </Painel>
+      </div>
+
+      <div className="h-24 bg-[#121216] border border-[#232329] rounded-lg p-2">
+        <div className="text-[11px] text-neutral-400 mb-1">TIMELINE</div>
+        {!projeto ? (
+          <div className="text-[11px] text-neutral-600">sem projeto</div>
+        ) : (
+          <div
+            className="space-y-1"
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              if (video.current)
+                video.current.currentTime = ((e.clientX - r.left) / r.width) * dur;
+            }}
+          >
+            {[
+              ["VIDEO", "bg-sky-700"],
+              ["AUDIO", projeto.video.tem_audio ? "bg-violet-700" : "bg-neutral-800"],
+            ].map(([n, c]) => (
+              <div key={n} className="flex items-center gap-2 cursor-pointer">
+                <span className="w-16 text-[10px] text-neutral-500">{n}</span>
+                <div className="relative flex-1 h-4 bg-[#1b1b21] rounded overflow-hidden">
+                  <div className={`h-full ${c} opacity-70`} style={{ width: "100%" }} />
+                  <div
+                    className="absolute top-0 bottom-0 w-0.5 bg-emerald-400"
+                    style={{ left: `${dur ? (tempo / dur) * 100 : 0}%` }}
+                  />
+                </div>
+              </div>
+            ))}
+            <div className="flex items-center gap-2">
+              <span className="w-16 text-[10px] text-neutral-500">LEGENDAS</span>
+              <div className="flex-1 h-4 bg-[#1b1b21] rounded flex items-center px-1 text-[10px] text-neutral-600">
+                transcreva para ver os blocos
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

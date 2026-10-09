@@ -1,0 +1,612 @@
+{
+  "_comentario": [
+    "Casos compartilhados entre motor/tempo.py e frontend/src/tempo.js.",
+    "Os dois leem ESTE arquivo nos testes. Divergiu, o teste quebra -- e e",
+    "exatamente o que precisa acontecer: o preview e o render calculam a",
+    "mesma coisa em linguagens diferentes, e a unica garantia de que",
+    "continuam iguais e um caso de teste que vale para os dois.",
+    "",
+    "Convencao: 'cortes' sao os trechos MANTIDOS, em tempo da FONTE.",
+    "Lista vazia significa o video inteiro.",
+    "Valores a menos de 1ms de uma emenda sao ambiguos por construcao e nao entram nos casos: a emenda tem regra propria (pertence ao proximo trecho).",
+    "'quadros' testa quantizar(t, fps); 'ultimo_quadro' testa que o fim do video mostra o ULTIMO QUADRO e nao a borda depois dele.",
+    "Os casos de empate usam fps e instantes em que 'meio quadro' e exato em binario (0.5s a 5fps = 2.5 quadros). Em 30fps o empate nao e representavel, entao nao serviria para flagrar a divergencia entre o round() do Python e o Math.round() do JavaScript."
+  ],
+  "casos": [
+    {
+      "nome": "sem cortes: saida == fonte",
+      "duracao": 10.0,
+      "cortes": [],
+      "duracao_saida": 10.0,
+      "fonte_para_saida": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          5.0,
+          5.0
+        ],
+        [
+          10.0,
+          10.0
+        ]
+      ],
+      "saida_para_fonte": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          5.0,
+          5.0
+        ],
+        [
+          9.99,
+          9.99
+        ]
+      ]
+    },
+    {
+      "nome": "um trecho no meio",
+      "duracao": 10.0,
+      "cortes": [
+        [
+          2.0,
+          6.0
+        ]
+      ],
+      "duracao_saida": 4.0,
+      "fonte_para_saida": [
+        [
+          2.0,
+          0.0
+        ],
+        [
+          4.0,
+          2.0
+        ],
+        [
+          5.999,
+          3.999
+        ]
+      ],
+      "saida_para_fonte": [
+        [
+          0.0,
+          2.0
+        ],
+        [
+          2.0,
+          4.0
+        ],
+        [
+          3.99,
+          5.99
+        ]
+      ],
+      "removido": [
+        0.0,
+        1.5,
+        6.5,
+        9.0
+      ]
+    },
+    {
+      "nome": "dois trechos com buraco",
+      "duracao": 20.0,
+      "cortes": [
+        [
+          0.0,
+          5.0
+        ],
+        [
+          10.0,
+          15.0
+        ]
+      ],
+      "duracao_saida": 10.0,
+      "fonte_para_saida": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          4.9,
+          4.9
+        ],
+        [
+          10.0,
+          5.0
+        ],
+        [
+          12.5,
+          7.5
+        ]
+      ],
+      "saida_para_fonte": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          4.9,
+          4.9
+        ],
+        [
+          5.0,
+          10.0
+        ],
+        [
+          7.5,
+          12.5
+        ]
+      ],
+      "removido": [
+        5.5,
+        7.0,
+        9.99,
+        15.5,
+        19.0
+      ]
+    },
+    {
+      "nome": "trechos colados: nao ha buraco entre eles",
+      "duracao": 9.0,
+      "cortes": [
+        [
+          0.0,
+          3.0
+        ],
+        [
+          3.0,
+          6.0
+        ]
+      ],
+      "duracao_saida": 6.0,
+      "fonte_para_saida": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          3.0,
+          3.0
+        ],
+        [
+          5.5,
+          5.5
+        ]
+      ],
+      "saida_para_fonte": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          3.0,
+          3.0
+        ],
+        [
+          5.5,
+          5.5
+        ]
+      ],
+      "removido": [
+        6.5,
+        8.0
+      ]
+    },
+    {
+      "nome": "o caso real do projeto auditado",
+      "duracao": 35.36,
+      "cortes": [
+        [
+          0.0,
+          14.1
+        ],
+        [
+          14.6,
+          22.7
+        ],
+        [
+          23.0,
+          34.9
+        ]
+      ],
+      "duracao_saida": 34.1,
+      "fonte_para_saida": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          14.0,
+          14.0
+        ],
+        [
+          14.6,
+          14.1
+        ],
+        [
+          22.6,
+          22.1
+        ],
+        [
+          23.0,
+          22.2
+        ],
+        [
+          34.8,
+          34.0
+        ]
+      ],
+      "saida_para_fonte": [
+        [
+          14.0,
+          14.0
+        ],
+        [
+          14.1,
+          14.6
+        ],
+        [
+          22.1,
+          22.6
+        ],
+        [
+          22.2,
+          23.0
+        ]
+      ],
+      "removido": [
+        14.3,
+        22.8,
+        35.0
+      ]
+    },
+    {
+      "nome": "corte unico comecando depois do zero",
+      "duracao": 8.0,
+      "cortes": [
+        [
+          3.0,
+          8.0
+        ]
+      ],
+      "duracao_saida": 5.0,
+      "fonte_para_saida": [
+        [
+          3.0,
+          0.0
+        ],
+        [
+          5.0,
+          2.0
+        ]
+      ],
+      "saida_para_fonte": [
+        [
+          0.0,
+          3.0
+        ],
+        [
+          2.0,
+          5.0
+        ],
+        [
+          4.99,
+          7.99
+        ]
+      ],
+      "removido": [
+        0.0,
+        2.9
+      ]
+    }
+  ],
+  "saltos": [
+    {
+      "nome": "tocando dentro do primeiro trecho, nao salta",
+      "duracao": 20.0,
+      "cortes": [
+        [
+          0.0,
+          5.0
+        ],
+        [
+          10.0,
+          15.0
+        ]
+      ],
+      "t_fonte": 3.0,
+      "salto": null
+    },
+    {
+      "nome": "chegou ao fim do trecho: salta para o proximo",
+      "duracao": 20.0,
+      "cortes": [
+        [
+          0.0,
+          5.0
+        ],
+        [
+          10.0,
+          15.0
+        ]
+      ],
+      "t_fonte": 5.0,
+      "salto": 10.0
+    },
+    {
+      "nome": "caiu dentro de um trecho removido: vai para o proximo mantido",
+      "duracao": 20.0,
+      "cortes": [
+        [
+          0.0,
+          5.0
+        ],
+        [
+          10.0,
+          15.0
+        ]
+      ],
+      "t_fonte": 7.3,
+      "salto": 10.0
+    },
+    {
+      "nome": "passou do ultimo trecho: acabou",
+      "duracao": 20.0,
+      "cortes": [
+        [
+          0.0,
+          5.0
+        ],
+        [
+          10.0,
+          15.0
+        ]
+      ],
+      "t_fonte": 16.0,
+      "salto": null
+    },
+    {
+      "nome": "o buraco de 0,5s do projeto auditado",
+      "duracao": 35.36,
+      "cortes": [
+        [
+          0.0,
+          14.1
+        ],
+        [
+          14.6,
+          22.7
+        ],
+        [
+          23.0,
+          34.9
+        ]
+      ],
+      "t_fonte": 14.1,
+      "salto": 14.6
+    }
+  ],
+  "quadros": [
+    {
+      "nome": "30 fps: quadro mais proximo",
+      "fps": 30,
+      "entradas": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          14.1037,
+          14.1
+        ],
+        [
+          14.12,
+          14.133333
+        ],
+        [
+          0.0166,
+          0.0
+        ],
+        [
+          0.017,
+          0.033333
+        ],
+        [
+          35.36,
+          35.366667
+        ]
+      ]
+    },
+    {
+      "nome": "60 fps: grade mais fina",
+      "fps": 60,
+      "entradas": [
+        [
+          14.1037,
+          14.1
+        ],
+        [
+          0.008,
+          0.0
+        ],
+        [
+          0.009,
+          0.016667
+        ]
+      ]
+    },
+    {
+      "nome": "fps desconhecido nao quantiza",
+      "fps": 0,
+      "entradas": [
+        [
+          14.1037,
+          14.1037
+        ],
+        [
+          0.5,
+          0.5
+        ]
+      ]
+    },
+    {
+      "nome": "empate exato vai para cima (onde Python e JS divergiriam)",
+      "fps": 5,
+      "entradas": [
+        [
+          0.5,
+          0.6
+        ],
+        [
+          0.1,
+          0.2
+        ],
+        [
+          0.3,
+          0.4
+        ]
+      ]
+    },
+    {
+      "nome": "empate exato a 2 fps",
+      "fps": 2,
+      "entradas": [
+        [
+          1.25,
+          1.5
+        ],
+        [
+          0.25,
+          0.5
+        ],
+        [
+          0.75,
+          1.0
+        ]
+      ]
+    },
+    {
+      "nome": "o contraexemplo de floor(x+0.5), vindo pelos quadros",
+      "fps": 1,
+      "entradas": [
+        [
+          0.49999999999999994,
+          0.0
+        ],
+        [
+          0.5,
+          1.0
+        ],
+        [
+          2.5,
+          3.0
+        ]
+      ]
+    }
+  ],
+  "ultimo_quadro": [
+    {
+      "nome": "sem cortes, 30 fps: um quadro antes do fim",
+      "duracao": 10.0,
+      "cortes": [],
+      "fps": 30,
+      "esperado": 9.966667
+    },
+    {
+      "nome": "com cortes: dentro do ultimo trecho, nao na borda",
+      "duracao": 35.36,
+      "cortes": [
+        [
+          0.0,
+          14.1
+        ],
+        [
+          14.6,
+          22.7
+        ],
+        [
+          23.0,
+          34.9
+        ]
+      ],
+      "fps": 30,
+      "esperado": 34.866667
+    },
+    {
+      "nome": "60 fps: a borda fica mais perto",
+      "duracao": 10.0,
+      "cortes": [],
+      "fps": 60,
+      "esperado": 9.983333
+    },
+    {
+      "nome": "trecho mais curto que um quadro nao volta ao inicio",
+      "duracao": 10.0,
+      "cortes": [
+        [
+          5.0,
+          5.01
+        ]
+      ],
+      "fps": 30,
+      "esperado": 5.0
+    },
+    {
+      "nome": "video vazio devolve zero",
+      "duracao": 0.0,
+      "cortes": [],
+      "fps": 30,
+      "esperado": 0.0
+    }
+  ],
+  "arredondamento": {
+    "_nota": "Math.round do JavaScript, caso a caso. O valor 0.49999999999999994 e o contraexemplo classico de floor(x+0.5): a soma ja arredonda para 1.0 dentro do float, mas o inteiro mais proximo e 0.",
+    "entradas": [
+      [
+        0.49999999999999994,
+        0
+      ],
+      [
+        0.4999,
+        0
+      ],
+      [
+        0.5,
+        1
+      ],
+      [
+        1.5,
+        2
+      ],
+      [
+        2.5,
+        3
+      ],
+      [
+        3.5,
+        4
+      ],
+      [
+        -1.5,
+        -1
+      ],
+      [
+        -2.5,
+        -2
+      ],
+      [
+        0.0,
+        0
+      ],
+      [
+        7.0,
+        7
+      ]
+    ]
+  }
+}

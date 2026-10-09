@@ -1,0 +1,380 @@
+"""Motor local de edicao: analise, transcricao e render.
+
+Este modulo e o que faz o VOX funcionar sozinho. Nenhuma etapa aqui depende
+de IA generativa externa nem de alguem rodando comando no terminal: tudo sai
+de FFmpeg, faster-whisper e das ferramentas de motor/.
+
+Regra nao negociavel: o arquivo de origem nunca e tocado. O render le o
+original e escreve em renders/.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+import unicodedata
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "motor"))
+import caminhos  # noqa: E402
+import tempo  # noqa: E402
+
+# Tudo vem de caminhos.py: a instalacao pode estar em qualquer pasta, de
+# qualquer maquina. Antes era um punhado de caminhos escritos a mao
+# apontando para a pasta de um usuario -- so rodava naquela maquina.
+BIN = caminhos.MOTOR
+PRESETS_LEG = caminhos.PRESETS_LEGENDA
+PY = caminhos.python_do_motor()
+ENV = caminhos.ambiente()
+
+# HDR do iPhone (HLG/PQ) -> SDR. O setparams no FIM e obrigatorio: o filtro
+# overlay descarta as propriedades de cor definidas antes dele, e sem a tag
+# correta o player converte de novo e lava a imagem.
+TONEMAP = ("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
+           "tonemap=tonemap=hable:desat=0,"
+           "zscale=t=bt709:m=bt709:p=bt709:r=tv,format=yuv420p")
+SETPARAMS = ("setparams=color_primaries=bt709:color_trc=bt709:"
+             "colorspace=bt709:range=tv")
+
+
+def rodar(args: list[str], timeout: int = 7200) -> subprocess.CompletedProcess:
+    return subprocess.run(args, capture_output=True, text=True, env=ENV,
+                          timeout=timeout)
+
+
+def ff(args: list[str], timeout: int = 7200) -> subprocess.CompletedProcess:
+    return rodar(["ffmpeg", "-hide_banner", "-nostats", *args], timeout)
+
+
+def ferramenta(nome: str, *args: str, timeout: int = 7200):
+    return rodar([PY, str(BIN / (nome + ".py")), *args], timeout)
+
+
+# ------------------------------------------------------------ hardware ----
+_CAPS: dict | None = None
+
+
+def capacidades() -> dict:
+    """Testa de verdade cada encoder, em vez de confiar em -encoders.
+
+    `ffmpeg -encoders` lista h264_nvenc, h264_qsv e h264_amf em qualquer build
+    completo, mesmo sem GPU: a lista e do build, nao da maquina. So uma
+    codificacao real de um frame diz se o driver existe.
+    """
+    global _CAPS
+    if _CAPS is not None:
+        return _CAPS
+    achados = []
+    for enc, rotulo in (("h264_nvenc", "NVIDIA NVENC"),
+                        ("h264_qsv", "Intel Quick Sync"),
+                        ("h264_amf", "AMD AMF")):
+        r = ff(["-loglevel", "error", "-f", "lavfi",
+                "-i", "color=black:s=320x240:d=0.1", "-c:v", enc,
+                "-f", "null", "-"], timeout=90)
+        if r.returncode == 0 and "Error" not in (r.stderr or ""):
+            achados.append({"encoder": enc, "nome": rotulo})
+    _CAPS = {"hardware": achados,
+             "escolhido": achados[0]["encoder"] if achados else "libx264",
+             "nome": achados[0]["nome"] if achados else "libx264 (CPU)",
+             "aviso": None if achados else
+                      "Nenhum encoder de hardware funcional nesta maquina: os "
+                      "drivers NVENC/QSV/AMF nao respondem. O render usa CPU."}
+    return _CAPS
+
+
+def params_encoder(qualidade: str, escolhido: str) -> list[str]:
+    crf = {"alta": "18", "media": "21", "rapida": "24"}.get(qualidade, "18")
+    if escolhido == "libx264":
+        return ["-c:v", "libx264", "-preset",
+                "medium" if qualidade == "alta" else "veryfast",
+                "-crf", crf, "-pix_fmt", "yuv420p"]
+    return ["-c:v", escolhido, "-cq", crf, "-pix_fmt", "yuv420p"]
+
+
+# ----------------------------------------------------------- transcricao ----
+def transcrever(src: Path, destino: Path, idioma: str = "pt",
+                modelo: str = "small") -> dict:
+    """--no-vad e obrigatorio: com o VAD ligado o faster-whisper devolve os
+    tempos numa linha comprimida (33,1s de audio voltavam como 25,9s) e a
+    legenda sai adiantada em relacao a fala."""
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    r = ferramenta("transcribe_local", str(src), "--edit-dir",
+                   str(destino.parent), "--language", idioma,
+                   "--model", modelo, "--no-vad", "--force")
+    if r.returncode != 0:
+        raise RuntimeError("transcricao falhou: " + (r.stderr or "")[-700:])
+    # o transcribe_local grava em <edit-dir>/transcripts/<nome>.json, nao na
+    # raiz do edit-dir; por isso a busca e recursiva e ignora o proprio
+    # destino, que ainda nao existe nesta altura
+    achado = None
+    for f in sorted(destino.parent.rglob("*.json")):
+        if f == destino:
+            continue
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if isinstance(d, dict) and d.get("words"):
+            achado = d
+            break
+    if not achado:
+        raise RuntimeError("transcricao sem palavras: " + (r.stdout or "")[-500:])
+    palavras = [w for w in achado["words"]
+                if w.get("type") == "word" and (w.get("text") or "").strip()]
+    dados = {"words": palavras, "idioma": idioma, "modelo": modelo}
+    destino.write_text(json.dumps(dados, indent=2, ensure_ascii=False),
+                       encoding="utf-8")
+    return dados
+
+
+# -------------------------------------------------------------- silencio ----
+def silencios(src: Path, limiar_db: float = -32.0,
+              minimo_s: float = 0.8) -> list[list[float]]:
+    r = ff(["-i", str(src), "-af",
+            "silencedetect=noise=%ddB:d=%.2f" % (int(limiar_db), minimo_s),
+            "-f", "null", "-"], timeout=1800)
+    saida, ini, fora = r.stderr or "", None, []
+    for m in re.finditer(r"silence_(start|end):\s*(-?[\d.]+)", saida):
+        tipo, v = m.group(1), float(m.group(2))
+        if tipo == "start":
+            ini = v
+        elif ini is not None:
+            fora.append([max(0.0, ini), v])
+            ini = None
+    return fora
+
+
+def manter(duracao: float, cortar: list[list[float]],
+           margem: float = 0.15) -> list[list[float]]:
+    """Inverte os trechos a remover, devolvendo o que fica."""
+    blocos, t = [], 0.0
+    for a, b in sorted(cortar):
+        a, b = a + margem, b - margem
+        if b - a <= 0.05:
+            continue
+        if a > t:
+            blocos.append([t, min(a, duracao)])
+        t = max(t, b)
+    if t < duracao:
+        blocos.append([t, duracao])
+    return [x for x in blocos if x[1] - x[0] > 0.08]
+
+
+# ---------------------------------------------------------------- legenda ----
+def ass_do_projeto(p: dict, transcript: Path, destino: Path,
+                   larg: int = 1080, alt: int = 1920) -> Path | None:
+    """Gera o ASS usando o MESMO motor do preview: um unico renderizador.
+
+    `larg`/`alt` sao o quadro de saida. O preset guarda posicao em
+    PORCENTAGEM, entao o mesmo preset serve para o vertical e para o
+    YouTube -- o que muda e so o tamanho do canvas.
+    """
+    leg = p.get("legenda") or {}
+    estilo = leg.get("estilo")
+    if not estilo or not transcript.exists():
+        return None
+    preset = PRESETS_LEG / ("%s.json" % estilo)
+    if not preset.exists():
+        raise RuntimeError("preset inexistente: %s" % estilo)
+    args = [str(transcript), "--preset", str(preset), "--out", str(destino),
+            "--largura", str(int(larg)), "--altura", str(int(alt))]
+    for k, v in (leg.get("ajustes") or {}).items():
+        if isinstance(v, bool):
+            v = "true" if v else "false"
+        args += ["--sobrepor", "%s=%s" % (k, v)]
+    r = ferramenta("caption_styles", *args)
+    if r.returncode != 0 or not destino.exists():
+        raise RuntimeError("legenda falhou: " + (r.stderr or "")[-700:])
+    return destino
+
+
+def ass_para_ffmpeg(p: Path) -> str:
+    """Caminho do ASS como o filtergraph do ffmpeg aceita no Windows.
+
+    Duas armadilhas, nesta ordem:
+      1. a barra invertida escapa dentro do filtergraph, entao C:\\Users
+         chegava como C:Users. Por isso tudo vira barra normal.
+      2. o dois-pontos separa opcoes de filtro, entao o "D:" do drive precisa
+         de UMA barra invertida. Com duas (\\\\:) o ffmpeg le a barra escapada,
+         o dois-pontos volta a separar opcoes e o caminho e cortado ao meio --
+         foi o que quebrou o render com "Unable to parse original_size".
+    """
+    return str(p).replace("\\", "/").replace(":", r"\:")
+
+
+# ----------------------------------------------------------------- render ----
+def construir_filtros(p: dict, caps: dict, ass: Path | None,
+                      marca: Path | None, blocos: list[list[float]] | None,
+                      larg: int, alt: int) -> tuple[str, str]:
+    """Monta o grafo de video e o de audio.
+
+    A ordem importa: tonemap -> escala/enquadramento -> zoom -> legenda ->
+    marca -> setparams. O setparams fica por ultimo porque o overlay da marca
+    apaga as propriedades de cor definidas antes dele.
+    """
+    v = p["video"]
+    auto = p.get("auto") or {}
+    partes = []
+
+    if blocos:
+        sel = "+".join("between(t,%.3f,%.3f)" % (a, b) for a, b in blocos)
+        partes.append("select='%s',setpts=N/FRAME_RATE/TB" % sel)
+
+    if v.get("hdr"):
+        partes.append(TONEMAP)
+
+    partes.append("scale=%d:%d:force_original_aspect_ratio=increase" % (larg, alt))
+    partes.append("crop=%d:%d" % (larg, alt))
+
+    if auto.get("zoom_dinamico"):
+        # zoompan e nao crop: crop so aceita x/y variaveis no tempo, nao w/h.
+        # `it` e o timestamp de entrada, entao o zoom acompanha o relogio real.
+        fim = max(1.0, float(v.get("duracao") or 1))
+        intens = float(auto.get("zoom_intensidade") or 1.06)
+        partes.append(
+            "zoompan=z='min(1+(%0.4f-1)*it/%0.2f,%0.4f)':d=1:"
+            "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%s"
+            % (intens, fim, intens, larg, alt, v.get("fps") or 30))
+
+    if ass is not None:
+        # `ass=` (e nao `subtitles=`) com nome relativo, rodando com cwd na
+        # pasta do arquivo: e exatamente o que o caption_preview usa, entao
+        # preview e render chegam ao libass pelo mesmo caminho. De quebra,
+        # some o inferno de escapar "D:\" dentro do filtergraph.
+        partes.append("ass=%s" % ass.name)
+
+    vf = ",".join(partes)
+    if marca is not None:
+        vf = "[0:v]%s[base];[base][1:v]overlay=0:0,%s[v]" % (vf, SETPARAMS)
+    else:
+        vf = "[0:v]%s,%s[v]" % (vf, SETPARAMS)
+
+    return vf, filtro_audio(p, blocos,
+                            float((p.get('video') or {}).get('fps') or 0))
+
+
+# Duracao do fade em cada emenda de corte, em segundos.
+#
+# O `aselect` e um corte seco: a onda salta de um valor para outro e o
+# ouvido registra isso como um ESTALO. 10ms e curto demais para soar como
+# uma queda de volume (a silaba nao perde nada) e longo o bastante para a
+# transicao deixar de ser um degrau. O mesmo numero e usado no preview, em
+# Preview.jsx -- se mudar aqui, mude la.
+FADE_EMENDA = 0.010
+
+
+def envelope_emendas(blocos: list[list[float]] | None) -> str | None:
+    """Expressao de `volume` que suaviza cada emenda, em tempo de SAIDA.
+
+    Depois do `aselect,asetpts` a linha do tempo ja e a da saida: os trechos
+    estao colados. As emendas ficam nos tempos acumulados, e em cada uma a
+    onda da um salto. Aqui o ganho desce e sobe em rampa em volta de cada
+    uma -- inclusive do inicio e do fim do video, que sao emendas contra o
+    silencio.
+
+    Devolve None quando nao ha emenda (sem corte, nada a suavizar).
+    """
+    if not blocos or len(blocos) < 1:
+        return None
+    d = FADE_EMENDA
+    # tempos de saida onde a onda salta: 0, cada junta, e o fim
+    pontos = [0.0]
+    acc = 0.0
+    for a, b in blocos:
+        acc += b - a
+        pontos.append(round(acc, 6))
+    if len(pontos) < 2:
+        return None
+    # ganho = o menor dos ganhos de cada emenda; longe de todas, vale 1
+    partes = ["min(1,abs(t-%.6f)/%.4f)" % (s, d) for s in pontos]
+    expr = partes[0]
+    for x in partes[1:]:
+        expr = "min(%s,%s)" % (expr, x)
+    return "volume='%s':eval=frame" % expr
+
+
+def faixas_de_amostra(blocos, duracao: float, fps: float, sr: int = 48000):
+    """Trechos mantidos como faixas de AMOSTRA, ou lista vazia."""
+    return tempo.amostras_mantidas(blocos, duracao, fps, sr) if blocos else []
+
+
+def filtro_audio(p: dict, blocos: list[list[float]] | None,
+                 fps: float = 0, sr: int = 48000) -> str:
+    """Cadeia de audio: corte por amostra, fade nas emendas e tratamento.
+
+    O CORTE E POR AMOSTRA, nao por tempo. Duas coisas que o `aselect` nao
+    fazia, as duas medidas neste projeto:
+
+    1. EXATIDAO. O aselect escolhe QUADROS DE AUDIO (~21ms a 48kHz). Cada
+       emenda perdia uma fracao de quadro e, somando tres trechos, a trilha
+       saia 0,1s mais curta que o video -- e, com `-shortest`, levava o video
+       junto. `atrim` com start_sample/end_sample corta na amostra: 1600 por
+       quadro a 48kHz/30fps, exato.
+
+    2. O ATRASO DA ORIGEM. Gravacao de celular traz a trilha comecando depois
+       do video -- 181,7ms no arquivo em que isto foi medido. O `asetpts`
+       renumerava do zero e jogava o atraso fora: a fala saia 182ms
+       ADIANTADA em relacao a imagem, do inicio ao fim. `adelay` repoe esse
+       silencio antes de cortar; so entao a amostra 0 corresponde ao quadro 0.
+
+    Depois do corte vem o fade das emendas, e so depois o tratamento (ruido,
+    voz, loudness) -- nessa ordem porque o loudnorm desfaria a rampa.
+    """
+    auto = p.get("auto") or {}
+    v = p.get("video") or {}
+    dur = float(v.get("duracao") or 0)
+    faixas = faixas_de_amostra(blocos, dur, fps, sr)
+
+    # ---- tratamento, igual com ou sem corte ----
+    pos = []
+    env = envelope_emendas(tempo.tempos_mantidos(blocos, dur, fps))         if faixas and fps else None
+    if env:
+        pos.append(env)
+    if auto.get("reduzir_ruido"):
+        pos.append("afftdn=nf=-25")
+    if auto.get("melhorar_voz"):
+        pos.append("highpass=f=90,lowpass=f=12000,"
+                   "equalizer=f=220:t=q:w=1.2:g=-2,"
+                   "equalizer=f=3200:t=q:w=1.4:g=3")
+    if auto.get("normalizar", True):
+        # linear=false: com linear=true o loudnorm preserva picos acima de 1.0
+        # que a origem trouxe, e o audio sai clipado em 0 dBFS.
+        pos.append("loudnorm=I=-14:TP=-1.5:LRA=11:linear=false")
+    # level=false, senao o alimiter renormaliza a saida de volta ao teto.
+    pos.append("alimiter=limit=0.891:level=false")
+    pos.append("aresample=%d" % sr)
+
+    if not faixas:
+        return "[0:a]" + ",".join(pos) + "[a]"
+
+    # ---- corte por amostra ----
+    entrada = ["aresample=%d" % sr]
+    atraso = float(v.get("audio_inicio") or 0)
+    if atraso > 0.0005:
+        entrada.append("adelay=%.3f:all=1" % (atraso * 1000.0))
+
+    n = len(faixas)
+    partes = ["[0:a]%s,asplit=%d%s" % (",".join(entrada), n,
+                                       "".join("[c%d]" % i for i in range(n)))]
+    for i, (a, b) in enumerate(faixas):
+        partes.append("[c%d]atrim=start_sample=%d:end_sample=%d,"
+                      "asetpts=N/SR/TB[t%d]" % (i, a, b, i))
+    partes.append("%sconcat=n=%d:v=0:a=1[corte]"
+                  % ("".join("[t%d]" % i for i in range(n)), n))
+    # apad fica como PROTECAO, nao como correcao: a soma das amostras ja bate
+    # com os quadros do video. Se algum filtro adiante encurtar por conta
+    # propria, o `-shortest` ainda termina no video.
+    partes.append("[corte]%s,apad[a]" % ",".join(pos))
+    return ";".join(partes)
+
+
+def duracao_de(src: Path) -> float:
+    r = rodar(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+               "-of", "csv=p=0", str(src)], timeout=120)
+    try:
+        return float((r.stdout or "0").strip())
+    except ValueError:
+        return 0.0

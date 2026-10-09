@@ -1,0 +1,641 @@
+# VOX Videos — arquitetura
+
+Decidida depois da auditoria desta máquina, não por preferência abstrata.
+
+## O que a auditoria encontrou
+
+| | |
+|---|---|
+| CPU | Intel i5-3470 (2012), 4 núcleos / 4 threads, **sem AVX2** |
+| RAM | 15,9 GB |
+| GPU | Intel HD Graphics 2500 |
+| **Encoder por hardware** | **nenhum funciona** — `h264_qsv`, `h264_nvenc` e `h264_amf` todos falham ao gerar arquivo. A Ivy Bridge não expõe sessão MFX utilizável aqui. **Encode é por CPU (libx264).** |
+| Disco C: | 6,4 GB livres — **apertado, o projeto não pode morar aqui** |
+| Disco D: | 209 GB livres — **é onde o app vive** |
+| Node / npm | v24.14.0 / 11.9.0 |
+| Python | 3.12.10, com venv já montado |
+| FFmpeg | 9.0.1 full build |
+
+## Decisões
+
+### Backend: FastAPI sobre o motor local
+
+As dependências estão em `requirements.txt`, com versões travadas. Instaladas e
+testadas: faster-whisper (transcrição palavra a palavra), OpenCV (prévia de
+legenda), Pillow, numpy, onnxruntime + rembg (recorte da pessoa), svglib +
+reportlab (SVG dos elementos). O app **expõe** esse pipeline em vez de
+reimplementá-lo.
+
+Nada fora da pasta de instalação é lido. `motor/caminhos.py` deriva todo
+caminho da raiz do produto, ou procura no sistema (FFmpeg, fontes). É o que
+permite empacotar: sem isso o app só rodava na máquina de quem o escreveu.
+O `.bat` acha o Python nesta ordem — `_python/`, `.venv/`, `python-ref.txt`
+(uma linha, local, fora do Git), variável `VOX_PYTHON`.
+
+### Legendas: ASS/libass — **não Remotion**
+
+Remotion era a preferência declarada. Não é a escolha certa nesta máquina:
+
+1. **O pipeline já existe e está testado.** 12 presets de legenda, rastreio de
+   rosto, marca d'água, QC. Migrar para Remotion é reescrever e re-testar o que
+   já funciona.
+2. **Velocidade.** Medido aqui: HyperFrames (mesma abordagem de render por
+   Chromium headless) levou 30s para 10s de composição em branco. O caminho
+   libass renderizou um vídeo completo de 35s — com correção de cor, zoom
+   dinâmico, 3 overlays e legenda animada — em 62s.
+3. **Licença.** O próprio repositório do Remotion sinaliza necessidade de
+   licença comercial para empresas. Isto é trabalho pago para cliente.
+4. **Fidelidade do preview.** Este é o ponto decisivo — ver abaixo.
+
+### Preview: duas camadas, com papéis distintos
+
+| Camada | Para quê | Fidelidade |
+|---|---|---|
+| **HTML/CSS sobre `<video>`** | arrastar, redimensionar, alinhar — resposta instantânea | aproximada |
+| **Frame real via libass** | botão "preview fiel" | **idêntica ao render**, pixel a pixel |
+
+A camada fiel funciona assim: o frame vira um vídeo de 1 quadro, o mesmo ASS é
+queimado pelo mesmo libass do render final, volta um PNG. Leva ~0,3s.
+
+Isso é o oposto de ter um renderizador para o preview e outro para a entrega —
+que é como se produz a divergência entre "o que eu escolhi" e "o que saiu".
+
+### Frontend: React + Vite + Tailwind
+
+Vite por ser leve (o dev server sobe em segundos nesta CPU). Sem Next.js: não
+há SSR nem rotas de servidor a justificar o peso.
+
+### Preview sem travar
+
+Ao importar, o backend gera um **proxy** em 540×960 / CRF 30. O player usa o
+proxy; o render final usa o original. Numa CPU de 2012 isso é a diferença entre
+preview fluido e preview travado.
+
+## Estrutura
+
+```
+<pasta da instalação>\
+  backend\            API: app.py, motor.py, grafo.py, matte.py, versoes.py...
+  motor\              ferramentas absorvidas, chamadas por linha de comando:
+                      caption_styles, caption_preview, watermark, elemento,
+                      transcribe_local — e caminhos.py, o ÚNICO arquivo do
+                      projeto que pode conter caminho absoluto
+  frontend\           React + Vite + Tailwind
+  presets\legendas\   27 presets de legenda (JSON)
+  _fontes\            fontes próprias (OFL), viajam com o produto
+  _elementos\icones\  SVG do Lucide (ISC); cache\ guarda os PNG recoloridos
+  _modelos\           pesos baixados sob demanda (u2netp, 4,6 MB)
+  _ffmpeg\bin\        opcional — FFmpeg entregue pelo instalador
+  _python\            opcional — Python embutido, entregue pelo instalador
+  requirements.txt
+  projects\
+    <id>\
+      source\         vídeo original — NUNCA alterado
+      proxy\          versão leve para o preview
+      captions\       transcrição + ASS gerado
+      thumbnails\     frames e previews de estilo
+      renders\        saídas
+      project.json    toda a configuração (edição não destrutiva)
+  START-VOX-VIDEOS.bat
+  STOP-VOX-VIDEOS.bat
+```
+
+## Portas
+
+- backend: `http://localhost:8000`
+- frontend: `http://localhost:3000`
+
+O frontend fala com o backend por `/api`. Em produção local o backend serve o
+build do frontend, e aí só a porta 3000 importa.
+
+## Ordem de construção
+
+Cada etapa é testada antes da seguinte. Uma função só é dada como pronta depois
+de rodar de verdade, não depois de escrita.
+
+1. ✅ auditoria e arquitetura
+2. estrutura + backend subindo + frontend subindo + .bat
+3. importar vídeo, proxy, player, safe area
+4. transcrição palavra a palavra
+5. galeria de estilos sobre frame real
+6. preview interativo + editor de texto
+7. render final + progresso
+8. enquadramento, timeline, cortes automáticos, marca d'água, presets
+
+---
+
+# Reformulação para editor profissional
+
+Esta parte documenta a segunda fase: a interface deixou de ser um painel de
+três colunas e virou um editor, e o backend ganhou o motor que faz o vídeo
+sair sozinho.
+
+## A regra que organiza tudo: um renderizador só
+
+O preview precisa reagir no instante do clique — esperar o servidor queimar
+um frame a cada mudança de cor seria inutilizável. Mas dois renderizadores
+diferentes (um para a tela, outro para o arquivo) é a receita para o usuário
+escolher uma coisa e receber outra.
+
+A solução tem três camadas, e nenhuma delas é "mais ou menos parecida":
+
+1. **`bin/caption_styles.py`** gera o ASS. É o único lugar que decide
+   agrupamento em blocos, palavra ativa, cores e animação.
+2. **`frontend/src/legenda.js`** é o espelho em JS das MESMAS decisões, em
+   1080×1920, convertidas para pixels por um fator de escala único. Não
+   interpreta o estilo: reproduz o algoritmo.
+3. **Os cards da galeria** usam o frame real do vídeo, extraído pelo
+   `caption_preview.py`, que queima o ASS pelo próprio libass.
+
+E o render final usa o filtro `ass=` — o mesmo que o preview — e não
+`subtitles=`. O caminho até o libass é idêntico nos dois.
+
+Quando `caption_styles.py` mudar, `legenda.js` muda junto. É o preço de ter
+preview instantâneo e fidelidade ao mesmo tempo.
+
+## Decisões que mereciam estar escritas
+
+### Encoder: detecção por teste real, não pela lista do FFmpeg
+
+`ffmpeg -encoders` lista `h264_nvenc`, `h264_qsv` e `h264_amf` em qualquer
+build completo — a lista é do build, não da máquina. `motor.capacidades()`
+codifica um frame de verdade com cada um e só aceita o que funciona. Nesta
+máquina: nenhum. A interface diz isso em vez de prometer GPU.
+
+### `etapas` é derivado do disco
+
+O resumo de etapas no `project.json` é conveniência de interface. Se ele
+divergir do que existe em disco — arquivo gerado por fora, pasta limpa na
+mão — quem vale é o arquivo. `conferir_etapas()` reconcilia a cada leitura.
+
+### Uma tarefa pesada por projeto
+
+Duas exportações do mesmo projeto escrevem no mesmo `renders/final.mp4`. A
+segunda corrompia o arquivo que a primeira estava fechando e o usuário
+recebia um MP4 sem moov atom. `exigir_livre()` recusa com 409.
+
+### `stderr` do render vai para arquivo, nunca para um pipe
+
+O progresso vem do `stdout` (`-progress pipe:1`). Deixando o `stderr` num
+pipe que ninguém esvazia, o buffer enchia com os avisos do libass (um por
+diálogo) e o FFmpeg **travava no fim do render**, sem erro nenhum. Fica em
+`renders/ffmpeg.log`.
+
+### Histórico fora do updater do `setState`
+
+Registrar no histórico é efeito colateral. Dentro do updater do `setProjeto`
+ele rodava duas vezes (o React chama updaters duas vezes em
+desenvolvimento), cada edição entrava em dobro na pilha e um Ctrl+Z voltava
+meio passo. O projeto corrente vive num ref.
+
+### Deslocamento horizontal da legenda
+
+O ASS centraliza entre `MarginL` e `MarginR`; desbalancear as duas desloca o
+texto. É linear até a margem lateral do preset — além disso a margem oposta
+zera e o texto para de andar. Por isso o slider é limitado a ±`margem_lateral_pct`.
+
+## O que NÃO está aqui, e por quê
+
+- **Remotion** continua fora. A decisão da primeira fase não mudou: não há
+  Remotion instalado neste projeto e o renderizador é FFmpeg + libass.
+- **Reenquadramento automático por rosto**, **detecção de melhores momentos**
+  e **destaque automático de palavras importantes**: o rastreio de rosto
+  existe (`face_track.py`) e é usado para conferir se a legenda cobre o
+  rosto, mas transformá-lo em reenquadramento confiável exige mais do que
+  está pronto. Preferi não colocar botão que não funciona.
+- **Altura de linha** na tipografia: o formato ASS não tem controle de
+  entrelinha. Seria um controle que mexe no preview e não no arquivo final.
+- **Aceleração por GPU**: detectada de verdade, indisponível nesta máquina.
+
+## Fluxo completo, sem terminal
+
+```
+importar → (proxy automático) → EDITAR AUTOMATICAMENTE
+   → analisa silêncios → transcreve → monta blocos → aplica estilo → cards
+→ revisar: escolher estilo, ajustar cor/posição, editar transcrição, cortar
+→ EXPORTAR → salva, valida, transcreve se faltar, sincroniza legenda,
+   trata áudio, renderiza (com progresso), confere o arquivo → MP4
+```
+
+## Atalhos
+
+| | |
+|---|---|
+| Espaço | reproduzir / pausar |
+| ← → | frame anterior / próximo |
+| S | dividir no playhead |
+| Delete | excluir trecho selecionado |
+| Ctrl+S | salvar |
+| Ctrl+Z / Ctrl+Shift+Z | desfazer / refazer |
+
+## Onde abrir
+
+- `http://localhost:8000` — build de produção, servido pelo próprio backend.
+- `http://localhost:3000` — dev server do Vite, com recarga a quente.
+
+---
+
+# Recorte, fundo e cena atrás da pessoa
+
+## Dois modelos de recorte, de propósito
+
+| | preview | exportação |
+|---|---|---|
+| modelo | MediaPipe Selfie Segmentation | RobustVideoMatting (ONNX) |
+| onde roda | navegador, WebGL | servidor, onnxruntime |
+| velocidade | ~30 fps | ~0,03 s/quadro (≈2 min para 35 s) |
+| borda no cabelo | aceitável | melhor |
+
+Não é inconsistência: é a única forma de ter preview em tempo real **e**
+borda boa no arquivo. O que precisa bater entre os dois — posição, escala,
+tempo das cenas, ganho do color match — vem do mesmo cálculo, escrito duas
+vezes de propósito em `composicao.js` e `composicao.py`. **Quando mexer numa,
+mexa na outra.**
+
+O MediaPipe roda no navegador, não em Python: por isso a falta de AVX2 nesta
+CPU não impede nada. O RVM usa `onnxruntime`, que funciona sem AVX2.
+
+Modelos e WASM são servidos pelo próprio app (`/modelos`, `/mediapipe`).
+Nada sai da máquina.
+
+## Ordem da composição
+
+```
+fundo (cor | imagem | vídeo | desfoque do próprio ambiente)
+  → cena do trecho, com fade de entrada e saída
+    → sombra: o próprio alfa, borrado e deslocado
+      → pessoa recortada, com color match
+        → legenda
+          → marca d'água
+            → setparams
+```
+
+Legenda e marca ficam sempre por último: são elementos de tela, não fazem
+parte do mundo atrás da pessoa.
+
+## Armadilhas que custaram tempo
+
+**`color` e `-loop 1` são infinitos.** A composição usa um canvas `color` e
+mídias em loop. Sem `shortest=1` no overlay final da pessoa, o render nunca
+termina — o fim de quem manda é a pessoa, que é finita.
+
+**`overlay` em vez de `pad`+`crop`** para posicionar o cenário: o overlay
+aceita deslocamento negativo e recorta sozinho. Com `pad`+`crop` seria preciso
+calcular bordas à mão e `pos_x` negativo quebrava.
+
+**O canvas do preview depende de `requestAnimationFrame`**, que o navegador
+suspende quando a janela está atrás de outra. Por isso o `<video>` continua
+visível até o canvas pintar o primeiro quadro: sem isso o usuário veria um
+retângulo preto enquanto o modelo carrega.
+
+**Uma cena criada com o playhead no fim do vídeo** nascia com fim antes do
+início. O início recua para caber a duração mínima.
+
+## Desempenho real nesta máquina
+
+Vídeo de 35 s, 1080×1920, com recorte + fundo desfocado + uma cena:
+recorte ~1 min, render ~4 min. Sem fundo nem cena o recorte nem roda.
+
+---
+
+# Desempenho da interface
+
+Quatro coisas pesavam, em ordem de impacto:
+
+**Os cards da galeria carregavam o PNG de 1080×1920.** Quatorze cópias na
+tela davam ~111 MB de bitmap decodificado. Numa HD Graphics 2500 isso
+engasgava a interface inteira. Agora o endpoint `/api/projetos/{id}/cartao`
+devolve um JPEG de 220 px (~11 KB) — e, quando o frame caprichado ainda não
+existe, tira um quadro do proxy na hora, para o card já mostrar o vídeo real
+em vez de um retângulo cinza com texto de exemplo.
+
+**O atalho abria a porta 3000**, o servidor de desenvolvimento do Vite: código
+sem minificar, mapas de fonte e um processo Node a mais disputando a CPU.
+O `START-VOX-VIDEOS.bat` agora abre a **8000**, o build otimizado servido pelo
+próprio backend. A 3000 continua para desenvolvimento (`npm run dev`).
+
+**O preview segmentava a cada `requestAnimationFrame`** — até 60 vezes por
+segundo num vídeo de 30 fps, e mesmo com o vídeo parado. Agora só re-segmenta
+quando `currentTime` muda.
+
+**Cada quadro alocava um canvas novo** para o cache de máscaras (240 entradas
+de 256×256 ≈ 63 MB, mais a coleta de lixo a 30/s). Tocando, o cache nunca
+acertava, porque todo quadro é novo. Trocado por guardar apenas o último
+quadro — que é exatamente o caso que importa: vídeo parado enquanto o usuário
+mexe nos controles.
+
+**O color match fazia dois `getImageData` por quadro**, forçando leitura da
+GPU. Agora no máximo duas vezes por segundo; a luz média de uma cena não muda
+em 500 ms.
+
+Nada disso mexe na qualidade do vídeo: o render continua lendo o arquivo
+original em 1080×1920, com o mesmo encoder e o mesmo CRF. As reduções são
+todas na interface.
+
+## Clareza
+
+A barra de etapas abaixo do cabeçalho mostra o estado (Pré-visualização →
+Transcrição → Estilo → Vídeo final) e oferece **um** botão de próximo passo,
+mais um "Fazer tudo". Antes, abrir um projeto deixava o usuário diante de
+cinco abas sem indicação de por onde começar: a galeria mostrava cards vazios
+e a timeline dizia "transcreva para ver os blocos".
+
+A caixa de seleção da legenda só aparece quando há legenda. Antes desenhava um
+retângulo vazio rotulado LEGENDA sobre o rosto, e parecia defeito.
+
+---
+
+# Biblioteca de estilos de legenda
+
+27 presets, todos no mesmo formato declarativo de antes — nenhum componente
+fixo. Campos novos: `destaque_fonte`, `destaque_italico`,
+`destaque_tamanho_pct` e `giro_graus`.
+
+## Fontes sem instalar no Windows
+
+As famílias do Google ficam em `_fontes/` e servem **as duas pontas**: o
+navegador recebe por `/api/fonte/<família>`, o libass recebe pelo
+`fontsdir` do filtro `ass`. O caminho vai **relativo** (`../../../_fontes`),
+porque o ffmpeg roda com `cwd` na pasta das legendas e um caminho absoluto
+traria o `D:` — e o dois-pontos separa opções de filtro, a mesma armadilha que
+já partiu o caminho do `.ass` ao meio.
+
+## Animações novas no motor ASS
+
+| tag | como sai |
+|---|---|
+| `mola` | 0.8 → alvo → 1, duas `\t` encadeadas (overshoot do Hormozi) |
+| `giro` | bounce + `\frz` por palavra |
+| `gigante` | `\fscx130` → 100 |
+| `blur` | `\blur6` → `\blur0` |
+| `subir` | `\move` de 8px com `\fad`, ancorado no centro-base da linha |
+| `lento` | `\fad(200,200)` |
+| `glow` | contorno na cor do destaque, borrado e pulsando |
+| `alternada` | cor por paridade do índice |
+| `escada` | uma palavra por linha com `\h` de recuo crescente |
+| `maquina` | um diálogo por caractere, cursor `_` piscando a 2 Hz |
+
+**O ângulo do `giro` vem do índice da palavra, nunca de `random()`.** Cada
+palavra ativa reemite o bloco inteiro; um ângulo sorteado a cada diálogo faria
+o texto tremer.
+
+## O que o libass NÃO faz
+
+- **Gradiente animado**: o formato ASS não tem gradiente. Só com um
+  renderizador em navegador.
+- **Emoji colorido**: testado — sai monocromático. O libass não lê as tabelas
+  CBDT/COLR. Emoji colorido exigiria compor PNGs por palavra.
+- **Caixa deslizando entre palavras**: a caixa por palavra existe (contorno
+  grosso na cor da caixa), mas deslizar suave de uma para outra precisaria de
+  `\move` num layer de desenho, com a largura do texto calculada à mão.
+
+## Espelho no preview
+
+`legenda.js` reproduz cada animação nova em CSS, incluindo a mesma fórmula de
+ângulo do `giro`. Verificado no navegador: com o preset EDITORIAL, o bloco sai
+em Inter Tight e a palavra ativa em Instrument Serif itálico
+`rgb(200,115,90)` — o `#C8735A` do preset, igual ao que o ASS escreve.
+
+---
+
+# O proxy não é uma concessão de qualidade
+
+Ele existe por dois motivos concretos: **o navegador não decodifica HEVC**
+(que é o que o iPhone grava) e arquivos 4K travam nesta CPU. O arquivo que
+você envia fica **intacto** em `source/`, e é dele que a exportação lê.
+
+O proxy antigo era fixo em 540×960 com CRF 30 — **373 kbps, um dezoito avos
+do bitrate da origem**. Dava para editar, mas o player parecia ter estragado o
+vídeo, e a reclamação era legítima: era isso que estava na tela o tempo todo.
+
+Agora o proxy **acompanha a resolução da origem até 1080 de largura**; só
+acima disso reduz, que é o caso para o qual ele foi inventado. CRF 20.
+
+Medido no vídeo de 35 s, 1080×1920 HEVC a 6,87 Mbps:
+
+| | SSIM vs. original | tamanho | tempo |
+|---|---|---|---|
+| proxy antigo 540p CRF 30 | 0,9402 | 1,0 MB | 9 s |
+| **proxy novo 1080p CRF 20** | **0,9830** | 33 MB | 36 s |
+
+Com busca exata no mesmo quadro, o novo é indistinguível do original a olho:
+lábios, textura de pele e fios de cabelo soltos preservados. O antigo borra
+os três.
+
+O seletor **Prévia: alta / leve** fica na barra do player, ao lado do vídeo —
+não numa aba de configuração — porque é ali que o usuário associa o controle
+ao que está vendo. "Leve" volta a 640 px e CRF 28, para vídeos longos ou
+máquinas lentas.
+
+Projetos antigos continuam com o proxy que já tinham; trocar o seletor
+regenera.
+
+## Nome de arquivo do iPhone
+
+O upload chegava com `'Vi' + U+0301 + 'deo saidinha .mov'` — acento
+decomposto (NFD) e espaço antes da extensão. Normalizado para NFC e com as
+pontas aparadas na entrada, senão é um caminho que aparece na listagem mas não
+abre no FFmpeg.
+
+---
+
+# Três edições, e por que elas não viram três MP4
+
+O editor monta **três edições completas e opostas** do mesmo material —
+Impacto, Editorial e Social — variando estilo de legenda, ritmo, zoom,
+tratamento de áudio e marca. Clicar numa aplica na hora e o preview mostra.
+
+Elas **não renderizam três arquivos**. Renderizar é a parte cara (minutos por
+vídeo nesta máquina) e duas dos três seriam jogadas fora. Cada versão é só um
+conjunto de ajustes no `project.json`; só a escolhida vira MP4.
+
+As três são opostas de propósito: três variações do mesmo visual não ajudam
+ninguém a decidir. Impacto corta silêncios e usa zoom contínuo; Editorial não
+corta nada e deixa o plano parado; Social fica no meio, com legenda gorda.
+
+Aplicar uma versão muda a **edição**, nunca o material: cortes, fundo e cenas
+ficam como estão.
+
+# O travamento: medido, não adivinhado
+
+| hipótese | medição | veredito |
+|---|---|---|
+| JavaScript bloqueando | 0 tarefas longas em 6 s | não era |
+| DOM grande demais | 608 nós | não era |
+| Seek rebaixando o arquivo | HTTP 206, range funciona | não era |
+| Decodificação do vídeo | 29 fps, 0 quadros perdidos | não era |
+| **CPU saturada** | **100%, OneDrive com 1082 s de CPU** | **era** |
+
+O proxy em 1080p que eu tinha acabado de adotar piorava: 5× o custo de
+decodificação do antigo. Medido neste vídeo:
+
+| largura | CRF | SSIM | MB/35s | decodificação |
+|---|---|---|---|---|
+| 480 | 26 | 0,956 | 1,4 | 1,0× |
+| **720** | **22** | **0,968** | **6,9** | **2,3×** |
+| 1080 | 20 | 0,984 | 35,5 | 5,1× |
+
+De 720 para 1080 o custo **dobra** para ganhar 0,016 de SSIM que ninguém
+enxerga num preview de ~400 px. Padrão passou a ser 720; "alta" continua
+disponível para quem quiser inspecionar em 100%.
+
+**A URL do proxy leva a assinatura do arquivo** (`?v=720x1280-7.6`). Sem isso,
+regenerar não trocava nada na tela: a URL era a mesma e o navegador servia a
+versão antiga do cache.
+
+---
+
+# Elementos gráficos
+
+63 ícones do [Lucide](https://github.com/lucide-icons/lucide) (ISC, uso
+comercial liberado), em 6 categorias: Identidade, Texto de impacto,
+Explicativos, Ilustrativos, Engajamento e Composição.
+
+**Guardados como SVG, não PNG.** São desenhos de traço: a cor e a espessura
+não estão fixadas no arquivo, então dá para recolorir e redimensionar sem
+perder qualidade.
+
+**O preview e o render usam o MESMO PNG.** `/api/elemento.png` rasteriza sob
+demanda e guarda em cache; o `<img>` do preview e o `-i` do FFmpeg apontam
+para o mesmo arquivo. Não é um desenho parecido feito em CSS.
+
+**A busca é em português.** Cada ícone tem palavras do que a pessoa pensa
+("prazo", "justiça", "fogo", "seta"), não o nome em inglês do arquivo.
+
+## Três armadilhas na rasterização e na composição
+
+**O `renderPM` não entrega alfa confiável.** Pedir `transparent` ainda deixava
+um retângulo branco atrás do desenho — no vídeo virava um adesivo. A saída:
+desenhar o traço em **branco sobre preto** e usar a luminância como canal
+alfa. Ícone de traço é monocromático, então a luminância descreve exatamente
+onde há tinta; depois é só pintar da cor pedida. A borda sai suavizada de
+graça.
+
+**PNG sem `-loop 1` entrega UM quadro, em t=0.** Depois do deslocamento no
+tempo não sobrava nada para o `overlay` mostrar e o elemento simplesmente não
+aparecia.
+
+**Com `-loop 1` a entrada vira infinita** e o render não terminava — 28 MB de
+um clipe de 4 s antes de ser morto. `shortest=1` no overlay resolve: quem
+define o fim é o vídeo.
+
+## Ordem na composição
+
+Os elementos entram **acima do vídeo e abaixo da legenda**. A legenda é o
+texto principal; um ícone por cima dela atrapalharia a leitura.
+
+## Sobre o catálogo
+
+O pedido original citava uma skill `elementos-graficos-video` com catálogo e
+regras de posicionamento prontos. **Ela não existe nesta máquina** — nem nas
+138 skills locais, nem no catálogo da conta. As categorias aqui são uma
+proposta minha, montada a partir dos ícones disponíveis, e estão documentadas
+como tal em `backend/elementos.py`.
+
+---
+
+# Mover e apagar direto no preview
+
+Tudo que aparece sobre o vídeo — legenda, marca d'água e elementos gráficos —
+é arrastável no preview e some com a tecla **Delete** ou com o botão de
+lixeira que segue a seleção.
+
+**A marca d'água passou a ter posição livre.** Antes ela só pulava entre os
+quatro cantos, porque `watermark.py` desenhava o chip já posicionado num
+canvas de 1080×1920. Agora aceita `--x --y` (o CENTRO do chip, em fração da
+tela — a mesma convenção dos elementos, para o arraste funcionar igual nos
+dois). Mesmo no modo livre o chip é mantido dentro da área útil: fora dela o
+Reels cobre com a própria interface.
+
+**Apagar virou uma operação só.** Antes a tecla Delete servia apenas para
+cortes da timeline, e remover um elemento ou a marca exigia caçar a lista no
+painel lateral. `excluirSelecionado` decide pelo tipo do que está
+selecionado: elemento sai da lista, marca e legenda são desligadas, corte usa
+o caminho que já existia.
+
+Verificado no navegador: a marca arrastada gravou `x=0.92 y=0.80` (travada no
+limite da área útil), o elemento arrastado gravou a nova posição, e Delete
+removeu os dois — `marca.ativa=false` e só o segundo elemento restando.
+
+---
+
+# Corte manual: por que parecia quebrado
+
+Nenhuma função estava com defeito. O problema era o playhead ficar em
+**00:00:00:00** e a interface não dizer nada sobre isso:
+
+- **Dividir** aparecia habilitado e não fazia nada — não existe corte no
+  instante zero.
+- **Excluir** e **Ripple** ficavam apagados, porque exigem um trecho
+  selecionado.
+- **Fim aqui** criaria um trecho de duração zero.
+
+E mover o playhead exigia acertar a régua de 24 px no topo: clicar na trilha
+apenas selecionava.
+
+O que mudou:
+
+- **Clicar em qualquer ponto da timeline move o playhead**, inclusive sobre
+  as trilhas. Os blocos continuam selecionando, mas já não engolem o clique.
+- **Dividir fica desabilitado** quando não há onde cortar, com a explicação na
+  dica em vez do silêncio.
+- **Início aqui / Fim aqui** se desabilitam quando criariam um trecho vazio.
+- O tempo do playhead (`corte em 15.59s`) fica à vista na barra.
+
+# Editar escrevendo
+
+Uma caixa de texto na aba Efeitos lê o pedido e devolve os ajustes.
+
+**É um interpretador por REGRAS, não um modelo de linguagem.** Procura
+palavras e números conhecidos e mapeia para campos do projeto: estilo, cor,
+tamanho, posição, caixa alta, silêncio (com o limite em segundos), zoom,
+ruído, voz, fundo e marca.
+
+A escolha é deliberada: um modelo de verdade exigiria API externa, com chave
+e custo por chamada, e a regra deste projeto é não ativar serviço pago sem
+autorização. Este roda local e de graça.
+
+**Mostra o que entendeu antes de aplicar.** E quando não reconhece nada, diz
+isso com todas as letras em vez de fingir — "deixa mais emocionante" devolve
+a lista vazia e explica a limitação. Pedido aberto, ordem temporal ("põe fogo
+quando ela falar de prazo") e negação complexa estão fora do alcance.
+
+---
+
+# A timeline deixou de ser uma faixa fixa
+
+Ela tinha **190 px fixos**. Num notebook as trilhas ficavam espremidas e a de
+legenda encostava na borda da janela — dava para ver, mas não para trabalhar.
+
+- **Altura ajustável:** arraste a barra entre o preview e a timeline. Duplo
+  clique alterna entre compacto e alto. A altura fica no `localStorage`, não
+  no projeto: é preferência de quem edita, vale para todos os vídeos da mesma
+  máquina.
+- **Trilhas mais altas:** 58/38/34/34 no lugar de 44/30/26.
+- **Trilha EL nova:** elementos gráficos e cenas estavam no projeto mas não
+  apareciam na timeline — não dava para ver quando cada um entra sem abrir o
+  painel.
+
+# O botão "+"
+
+Junta num lugar só o que dava para acrescentar ao vídeo mas estava espalhado:
+era preciso saber de antemão que "cena" morava na aba Fundo e "ícone" em
+Elementos. O menu pergunta o que o **usuário** quer, não como o código está
+organizado:
+
+| opção | o que faz |
+|---|---|
+| Vídeo ou imagem na tela | cobre o vídeo no trecho (B-roll) |
+| Cena atrás da pessoa | entra no fundo, pessoa recortada na frente |
+| Elemento gráfico | abre o catálogo de ícones |
+| Legendas | transcreve, ou avisa que já está feito |
+| Outro vídeo | importa como projeto separado |
+
+## B-roll não paga o preço do recorte
+
+A cena ganhou um campo `modo`. Com `"atras"` ela entra antes da pessoa no
+grafo e **exige o alfa** — que leva minutos nesta máquina. Com `"cobrir"` ela
+tapa a tela inteira, depois da pessoa, e **nenhuma segmentação é necessária**.
+
+Verificado: um projeto só com B-roll devolve `compondo: False` e o render sai
+em segundos, com a cena entrando e saindo no tempo certo.

@@ -1,0 +1,51 @@
+# Dependencias do motor do VOX Videos.
+#
+# As versoes estao travadas de proposito: numpy 2.x, onnxruntime 1.29 e
+# rembg 2.0.85 funcionam juntos nesta combinacao. onnxruntime ainda nao
+# aceita qualquer numpy, e rembg puxa onnxruntime por conta propria -- deixar
+# as tres soltas quebra a instalacao em maquina limpa.
+
+# --- servidor ---
+fastapi==0.142.2
+uvicorn==0.54.0
+python-multipart==0.0.32      # upload de video pelo navegador
+pydantic==2.13.5
+
+# --- imagem e video ---
+numpy==2.5.2
+pillow==12.3.0
+opencv-python-headless==5.0.0.93   # previa de legenda; headless = sem Qt/GTK
+
+# --- recorte da pessoa (sem GPU) ---
+# u2netp via rembg (MIT) + pesos Apache-2.0. NAO trocar por
+# RobustVideoMatting: GPL-3.0, obrigaria a abrir o codigo deste editor.
+onnxruntime==1.29.0
+rembg==2.0.85
+
+# --- transcricao local ---
+faster-whisper==1.2.1
+# av TEM de ficar travado. O faster-whisper o declara sem limite de versao,
+# entao uma instalacao nova pega a mais recente -- e a 19.0.1 removeu o
+# parametro `metadata_errors`, que o faster_whisper/audio.py ainda passa.
+# O resultado nao aparece na instalacao nem no import: so na hora de
+# transcrever, com TypeError no meio do trabalho do cliente.
+av==18.1.0
+
+# --- elementos graficos (SVG -> PNG) ---
+svglib==2.3.0
+reportlab==5.0.1
+lxml==6.1.3
+# rlPyCairo + pycairo NAO sao opcionais, apesar de o reportlab instalar sem
+# eles. A partir do reportlab 4 o renderPM usa rlPyCairo como backend padrao;
+# sem ele, rasterizar um SVG estoura RenderPMError -- e isso NAO aparece na
+# instalacao nem no import, so na hora de desenhar o primeiro icone.
+# Pior: o cache em _elementos/cache/ esconde a falha em qualquer maquina que
+# ja tenha PNGs gerados, entao o teste passa e o cliente recebe quebrado.
+rlPyCairo==0.4.0
+pycairo==1.29.2
+
+# FFmpeg NAO vem pelo pip: o instalador entrega em _ffmpeg/bin, ou o app
+# procura no sistema (ver motor/caminhos.py).
+
+# --- cofre de credenciais do sistema (chave de API do cliente) ---
+keyring==25.7.0

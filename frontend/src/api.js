@@ -1,0 +1,130 @@
+const base = "";
+
+async function j(url, opc) {
+  const r = await fetch(base + url, opc);
+  if (!r.ok) {
+    let m = r.statusText;
+    try { m = (await r.json()).detail || m; } catch { /* corpo nao-json */ }
+    throw new Error(m);
+  }
+  const ct = r.headers.get("content-type") || "";
+  return ct.includes("json") ? r.json() : r.text();
+}
+
+export const api = {
+  saude: () => j("/api/saude"),
+  capacidades: () => j("/api/capacidades"),
+  estilos: () => j("/api/estilos"),
+  elementos: () => j("/api/elementos"),
+  iconePng: (icone, cor = "FFFFFF", tamanho = 180, espessura = 2.2, sombra = 0.45) =>
+    `/api/elemento.png?icone=${encodeURIComponent(icone)}&cor=${String(cor).replace("#","")}`
+    + `&tamanho=${Math.round(tamanho)}&espessura=${espessura}&sombra=${sombra}`,
+
+  projetos: () => j("/api/projetos"),
+  projeto: (id) => j(`/api/projetos/${id}`),
+  criar: (arquivo) => {
+    const fd = new FormData();
+    fd.append("file", arquivo);
+    return j("/api/projetos", { method: "POST", body: fd });
+  },
+  salvar: (id, patch) => j(`/api/projetos/${id}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(patch),
+  }),
+  apagar: (id) => j(`/api/projetos/${id}`, { method: "DELETE" }),
+  proxy: (id, refazer = false) =>
+    j(`/api/projetos/${id}/proxy?refazer=${refazer}`, { method: "POST" }),
+  enviarMidia: (id, alvo, arquivo) => {
+    const fd = new FormData();
+    fd.append("file", arquivo);
+    return j(`/api/projetos/${id}/midia?alvo=${encodeURIComponent(alvo)}`,
+      { method: "POST", body: fd });
+  },
+
+  transcricao: (id) => j(`/api/projetos/${id}/transcricao`),
+  gravarTranscricao: (id, words) => j(`/api/projetos/${id}/transcricao`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ words }),
+  }),
+  transcrever: (id, opc = {}) => j(`/api/projetos/${id}/transcrever`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(opc),
+  }),
+  galeria: (id) => j(`/api/projetos/${id}/galeria`, { method: "POST" }),
+  silencios: (id) => j(`/api/projetos/${id}/silencios`, { method: "POST" }),
+  auto: (id) => j(`/api/projetos/${id}/auto`, { method: "POST" }),
+  prompt: (id, texto, aplicar = false) => j(`/api/projetos/${id}/prompt`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ texto, aplicar }),
+  }),
+  // --- configuracao da IA ---
+  // A chave so viaja do navegador para o backend, nunca de volta: o GET
+  // devolve apenas se existe e o disfarce.
+  config: () => j("/api/config"),
+  licenca: () => j("/api/licenca"),
+  ativarLicenca: (chave) => j("/api/licenca", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chave }),
+  }),
+  salvarChave: (chave) => j("/api/config/chave", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chave }),
+  }),
+  removerChave: () => j("/api/config/chave", { method: "DELETE" }),
+  testarChave: () => j("/api/config/testar", { method: "POST" }),
+
+  // --- edicao automatica por IA ---
+  // aplicar=false PROPOE o plano; aplicar=true grava. Sao duas chamadas de
+  // proposito: o plano mexe em corte, estilo e elementos de uma vez.
+  iaEditar: (id, aplicar = false) => j(`/api/projetos/${id}/ia/editar`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ aplicar }),
+  }),
+
+  // --- chat de edicao ---
+  // O POST do chat NAO passa por j(): a resposta e um stream SSE, lido
+  // direto no PainelChat. Aqui so o historico e a limpeza.
+  chatHistorico: (id) => j(`/api/projetos/${id}/chat`),
+  chatLimpar: (id) => j(`/api/projetos/${id}/chat`, { method: "DELETE" }),
+
+  versoes: (id) => j(`/api/projetos/${id}/versoes`),
+  gerarPrevias: (id) =>
+    j(`/api/projetos/${id}/previas`, { method: "POST" }),
+  aplicarVersao: (id, vid) =>
+    j(`/api/projetos/${id}/versoes/${vid}`, { method: "POST" }),
+  exportar: (id, opc = {}) => j(`/api/projetos/${id}/exportar`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(opc),
+  }),
+  abrirPasta: (id) => j(`/api/projetos/${id}/abrir-pasta`, { method: "POST" }),
+
+  tarefa: (tid) => j(`/api/tarefas/${tid}`),
+
+  presets: () => j("/api/presets"),
+  salvarPreset: (corpo) => j("/api/presets", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(corpo),
+  }),
+  apagarPreset: (slug) => j(`/api/presets/${slug}`, { method: "DELETE" }),
+  aplicarPreset: (id, slug) =>
+    j(`/api/projetos/${id}/aplicar-preset/${slug}`, { method: "POST" }),
+
+  midia: (id, tipo) => `/api/projetos/${id}/midia/${tipo}`,
+  cartao: (id) => `/api/projetos/${id}/cartao`,
+  arquivo: (id, sub, nome) => `/api/projetos/${id}/arquivo/${sub}/${nome}`,
+};
+
+/** Acompanha uma tarefa ate terminar, chamando `aoAndar` a cada passo. */
+export async function acompanhar(tid, aoAndar, intervalo = 500) {
+  for (;;) {
+    const t = await api.tarefa(tid);
+    aoAndar?.(t);
+    if (t.estado !== "rodando") return t;
+    await new Promise((r) => setTimeout(r, intervalo));
+  }
+}

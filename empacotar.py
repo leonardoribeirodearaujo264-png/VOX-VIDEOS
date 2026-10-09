@@ -1,0 +1,299 @@
+"""Monta o pacote que o cliente baixa.
+
+Rode do lado de QUEM VENDE, nunca na maquina do cliente:
+
+    python empacotar.py              # ZIP enxuto (~45 MB), baixa o resto
+    python empacotar.py --completo   # ZIP com tudo dentro (~1 GB), sem internet
+
+A diferenca entre os dois:
+
+  ENXUTO     carrega so o editor e a interface ja construida. Na primeira
+             execucao o INSTALAR.bat baixa Python, bibliotecas e FFmpeg dos
+             sites oficiais. Precisa de internet boa, leva de 5 a 15 min.
+
+  COMPLETO   carrega tambem _python/ e _ffmpeg/, se existirem nesta maquina.
+             Instala em ~3 min e funciona offline. O arquivo fica grande
+             demais para e-mail -- vai por link.
+
+POR QUE A INTERFACE VAI PRONTA: construir exige Node.js, que e ferramenta de
+programador. Nenhum cliente tem motivo para instalar Node por causa de um
+editor de video. O `dist` e gerado aqui, uma vez, e viaja no pacote.
+
+POR QUE O FFMPEG NAO VAI NO ENXUTO: o build usado inclui libx264, que e GPL.
+Distribuir o binario dentro de um produto fechado exige oferecer o codigo
+correspondente. Deixando o instalador baixar do site oficial, o cliente o
+recebe de quem o publica, com licenca e fonte no mesmo lugar. Ver
+THIRD_PARTY_LICENSES.md antes de mudar isto.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parent
+SAIDA = RAIZ / "_pacote"
+NOME = "VOX-Videos"
+
+# O que o cliente precisa receber. Caminho relativo a raiz.
+INCLUIR = [
+    "backend", "motor", "presets", "_fontes", "_elementos/icones",
+    "frontend/dist",
+    "INSTALAR.bat", "START-VOX-VIDEOS.bat", "STOP-VOX-VIDEOS.bat",
+    "DESINSTALAR.bat", "requirements.txt",
+    "README.md", "TERMOS.md", "THIRD_PARTY_LICENSES.md", "PENDENCIAS.md",
+]
+
+# Nunca, em hipotese alguma. A primeira linha e a que importa: projects/
+# guarda video de cliente real.
+JAMAIS = {
+    "projects", "_tmp", "_uso", "_instalacao", "node_modules", ".git",
+    ".venv", "python-ref.txt", ".env", "_pacote", "_backup",
+    # cache de icones ja rasterizados: nao e conteudo do produto, e foi ele
+    # que escondeu a falha do rasterizador num teste que dizia "HTTP 200".
+    # Se viajasse no pacote, esconderia a mesma falha na maquina do cliente.
+    "cache",
+}
+
+# Ruido que so pesa.
+LIXO = {"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"}
+
+# Presets feitos por QUEM EDITA nesta instalacao, nao pelo produto.
+# Um deles guardava o @ de uma cliente real: se viajasse no pacote, viraria a
+# marca d'agua padrao de todo mundo que instalasse o editor. O .gitignore ja
+# barrava isso no repositorio; faltava barrar aqui, no pacote -- a mesma
+# falha, em dois lugares diferentes.
+def _preset_do_usuario(rel: pathlib.Path) -> bool:
+    partes = rel.parts
+    if partes[:1] != ("presets",) or rel.suffix != ".json":
+        return False
+    if len(partes) == 2:          # presets/<qualquer>.json
+        return True
+    return rel.name.startswith("_")   # presets/legendas/_meu_padrao.json
+
+
+def _limpo(p: Path) -> bool:
+    partes = set(p.parts)
+    if partes & JAMAIS or partes & LIXO:
+        return False
+    if _preset_do_usuario(p):
+        return False
+    if p.name.startswith("_app_v1") or p.name.startswith("_App_v1"):
+        return False  # backup antigo, com caminho de maquina dentro
+    return p.suffix not in {".pyc", ".pyo", ".log"}
+
+
+def construir_interface() -> None:
+    dist = RAIZ / "frontend" / "dist" / "index.html"
+    print("[1/4] construindo a interface...")
+    r = subprocess.run("npm run build", cwd=RAIZ / "frontend", shell=True,
+                       capture_output=True, text=True)
+    if r.returncode != 0 or not dist.exists():
+        print(r.stdout[-2000:])
+        print(r.stderr[-2000:], file=sys.stderr)
+        raise SystemExit("a interface nao foi construida -- pacote abortado")
+    print("      ok")
+
+
+def reunir(completo: bool) -> Path:
+    destino = SAIDA / NOME
+    if destino.exists():
+        shutil.rmtree(destino)
+    destino.mkdir(parents=True)
+
+    alvos = list(INCLUIR)
+    if completo:
+        for extra in ("_python", "_ffmpeg", "_modelos"):
+            if (RAIZ / extra).exists():
+                alvos.append(extra)
+            else:
+                print("      aviso: %s nao existe aqui, ficou de fora" % extra)
+
+    print("[2/4] reunindo arquivos...")
+    n = 0
+    for rel in alvos:
+        origem = RAIZ / rel
+        if not origem.exists():
+            print("      FALTA: %s" % rel)
+            continue
+        if origem.is_file():
+            alvo = destino / rel
+            alvo.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(origem, alvo)
+            n += 1
+            continue
+        for f in origem.rglob("*"):
+            if not f.is_file():
+                continue
+            r = f.relative_to(RAIZ)
+            if not _limpo(r):
+                continue
+            alvo = destino / r
+            alvo.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(f, alvo)
+            n += 1
+    print("      %d arquivos" % n)
+    return destino
+
+
+def conferir(destino: Path, permitir_exemplo: bool = False) -> None:
+    """Ultima trava antes de o pacote sair. Falhar aqui e barato."""
+    print("[3/4] conferindo...")
+    erros = []
+
+    vazou = [p for p in destino.rglob("*")
+             if set(p.relative_to(destino).parts) & JAMAIS]
+    if vazou:
+        erros.append("material que nao podia sair: %s"
+                     % ", ".join(str(p.relative_to(destino)) for p in vazou[:5]))
+
+    midia = [p for p in destino.rglob("*")
+             if p.suffix.lower() in {".mp4", ".mov", ".mkv", ".avi", ".wav"}]
+    if midia:
+        erros.append("VIDEO DE CLIENTE no pacote: %s"
+                     % ", ".join(p.name for p in midia[:5]))
+
+    pessoais = [p for p in destino.rglob("*.json")
+                if _preset_do_usuario(p.relative_to(destino))]
+    if pessoais:
+        erros.append("preset pessoal no pacote (pode conter @ de cliente): %s"
+                     % ", ".join(p.name for p in pessoais))
+
+    for obrigatorio in ("frontend/dist/index.html", "INSTALAR.bat",
+                        "THIRD_PARTY_LICENSES.md", "TERMOS.md", "README.md",
+                        "backend/app.py", "motor/caminhos.py",
+                        "requirements.txt"):
+        if not (destino / obrigatorio).exists():
+            erros.append("falta o arquivo obrigatorio: %s" % obrigatorio)
+
+    import re
+    suspeitas = re.compile(r"sk-ant-[A-Za-z0-9_\-]{20,}|AKIA[A-Z0-9]{16}")
+    for f in destino.rglob("*"):
+        if f.suffix in {".py", ".js", ".json", ".bat", ".md", ".txt"}:
+            try:
+                if suspeitas.search(f.read_text(encoding="utf-8",
+                                                errors="ignore")):
+                    erros.append("possivel chave de API em %s"
+                                 % f.relative_to(destino))
+            except OSError:
+                pass
+
+    # O segredo de exemplo nao pode sair daqui: com ele, qualquer pessoa
+    # que leia o codigo emite a propria chave.
+    lic = destino / "backend" / "licenca.py"
+    if lic.exists() and not permitir_exemplo:
+        t = lic.read_text(encoding="utf-8", errors="ignore")
+        if 'VOX_SEGREDO_LICENCA", _EXEMPLO' in t:
+            erros.append("o pacote saiu com o segredo de licenca de exemplo")
+
+    if erros:
+        for e in erros:
+            print("      ERRO: %s" % e)
+        raise SystemExit("pacote abortado")
+    print("      ok")
+
+
+def injetar_segredo(destino: Path, permitir_exemplo: bool) -> None:
+    """Poe o segredo de licenca real no pacote, lendo do ambiente.
+
+    O segredo tem de viajar DENTRO do pacote: a conferencia e HMAC, entao a
+    instalacao do cliente precisa do mesmo valor que o gerador de chaves.
+    Mas ele nao pode morar no repositorio, que vai publico. Entao o
+    repositorio guarda o valor de exemplo e o segredo de verdade entra aqui,
+    na hora de montar o ZIP.
+
+    Sem a variavel definida o empacotamento PARA. Um pacote assinado com o
+    segredo de exemplo aceita chave feita por qualquer um que leia o codigo,
+    e esse erro so apareceria depois de vendido.
+    """
+    print("[3/4] injetando o segredo de licenca...")
+    segredo = os.environ.get("VOX_SEGREDO_LICENCA", "").strip()
+    alvo = destino / "backend" / "licenca.py"
+    if not alvo.exists():
+        raise SystemExit("backend/licenca.py nao veio para o pacote")
+
+    if not segredo:
+        if not permitir_exemplo:
+            print()
+            print("  O pacote NAO foi gerado: falta o segredo de licenca.")
+            print()
+            print("  Defina uma vez, numa janela do PowerShell:")
+            print()
+            print('    [Environment]::SetEnvironmentVariable(')
+            print('      "VOX_SEGREDO_LICENCA",')
+            print('      [Convert]::ToBase64String(')
+            print('        (1..32 | %% { Get-Random -Max 256 })), "User")')
+            print()
+            print("  Feche e reabra o terminal, e rode o empacotador de")
+            print("  novo. Guarde esse valor: e ele que assina as chaves,")
+            print("  e trocar depois invalida toda chave ja vendida.")
+            print()
+            print("  Para um pacote de teste, use --licenca-exemplo.")
+            raise SystemExit("pacote abortado: sem segredo de licenca")
+        print("      AVISO: usando o segredo de EXEMPLO (--licenca-exemplo).")
+        print("      Este pacote nao serve para vender.")
+        return
+
+    texto = alvo.read_text(encoding="utf-8")
+    velho = 'os.environ.get("VOX_SEGREDO_LICENCA", _EXEMPLO)'
+    if velho not in texto:
+        raise SystemExit(
+            "licenca.py mudou de forma e nao reconheci onde injetar o "
+            "segredo -- corrija o empacotador antes de gerar o pacote")
+    alvo.write_text(
+        texto.replace(velho,
+                      'os.environ.get("VOX_SEGREDO_LICENCA", %r)' % segredo),
+        encoding="utf-8")
+    print("      ok (%d caracteres)" % len(segredo))
+
+
+def zipar(destino: Path, completo: bool) -> Path:
+    sufixo = "completo" if completo else "instalador"
+    zpath = SAIDA / ("%s-%s.zip" % (NOME, sufixo))
+    print("[4/4] compactando...")
+    with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+        for f in sorted(destino.rglob("*")):
+            if f.is_file():
+                z.write(f, Path(NOME) / f.relative_to(destino))
+    mb = zpath.stat().st_size / 1048576
+    print("      %s  (%.0f MB)" % (zpath, mb))
+    return zpath
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--completo", action="store_true",
+                    help="inclui Python, FFmpeg e modelos (instala offline)")
+    ap.add_argument("--sem-build", action="store_true",
+                    help="reaproveita o dist que ja existe")
+    ap.add_argument("--licenca-exemplo", action="store_true",
+                    help="pacote de TESTE: aceita o segredo de exemplo")
+    a = ap.parse_args()
+
+    SAIDA.mkdir(exist_ok=True)
+    if not a.sem_build:
+        construir_interface()
+    elif not (RAIZ / "frontend" / "dist" / "index.html").exists():
+        raise SystemExit("--sem-build pedido, mas nao ha dist construido")
+
+    destino = reunir(a.completo)
+    injetar_segredo(destino, a.licenca_exemplo)
+    conferir(destino, a.licenca_exemplo)
+    z = zipar(destino, a.completo)
+
+    print()
+    print("Pronto. Envie este arquivo:")
+    print("  %s" % z)
+    print()
+    print("O cliente descompacta e da dois cliques em INSTALAR.bat.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

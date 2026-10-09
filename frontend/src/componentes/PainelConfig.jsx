@@ -1,0 +1,322 @@
+import { useCallback, useEffect, useState } from "react";
+import { Botao, Secao } from "../ui.jsx";
+import * as Ic from "../icones.jsx";
+
+/**
+ * Tela de configuração: é aqui que o cliente cola a chave de API dele.
+ *
+ * Três decisões que valem a leitura:
+ *
+ * 1. A chave NUNCA volta do servidor. A tela recebe só "tem chave: sim" e o
+ *    disfarce ("sk-ant-...4Xy2"). Chave inteira chegando no navegador acaba
+ *    em log, captura de tela ou histórico do DevTools.
+ *
+ * 2. Salvar TESTA antes. Sem isso o pior caso é cruel: a pessoa cola a chave
+ *    errada, a tela diz "salvo", e o erro só aparece dez minutos depois no
+ *    meio de uma edição. O teste gasta poucos tokens.
+ *
+ * 3. O campo é type="password" com botão de ver. Pessoas configuram isso com
+ *    alguém olhando a tela, ou gravando o próprio tutorial.
+ */
+export default function PainelConfig({ api, aoFechar, aoMudar }) {
+  const [cfg, setCfg] = useState(null);
+  const [chave, setChave] = useState("");
+  const [vendo, setVendo] = useState(false);
+  const [ocupado, setOcupado] = useState("");
+  const [recado, setRecado] = useState(null);
+  const [chaveLic, setChaveLic] = useState("");
+  const [recadoLic, setRecadoLic] = useState(null);
+
+  const carregar = useCallback(async () => {
+    try {
+      const d = await api.config();
+      setCfg(d);
+      aoMudar?.(d);
+    } catch (e) {
+      setRecado({ tipo: "erro", texto: e.message });
+    }
+  }, [api, aoMudar]);
+
+  useEffect(() => { carregar(); }, [carregar]);
+
+  async function salvar() {
+    if (!chave.trim()) return;
+    setOcupado("salvar");
+    setRecado(null);
+    try {
+      const d = await api.salvarChave(chave.trim());
+      setChave("");
+      setVendo(false);
+      setCfg((c) => ({ ...c, ...d }));
+      aoMudar?.(d);
+      setRecado({
+        tipo: "ok",
+        texto: `Chave aceita e guardada no cofre do Windows. Testei com ${d.testado_com} em ${d.segundos}s.`,
+      });
+    } catch (e) {
+      setRecado({ tipo: "erro", texto: e.message });
+    } finally {
+      setOcupado("");
+    }
+  }
+
+  async function ativarLicenca() {
+    if (!chaveLic.trim()) return;
+    setOcupado("licenca");
+    setRecadoLic(null);
+    try {
+      const d = await api.ativarLicenca(chaveLic.trim());
+      setChaveLic("");
+      await carregar();
+      setRecadoLic({
+        tipo: "ok",
+        texto: `Licença ativada para ${d.cliente}`
+          + (d.vence_em ? `, válida até ${d.vence_em}.` : ", sem prazo de validade."),
+      });
+    } catch (e) {
+      setRecadoLic({ tipo: "erro", texto: e.message });
+    } finally {
+      setOcupado("");
+    }
+  }
+
+  async function testar() {
+    setOcupado("testar");
+    setRecado(null);
+    try {
+      const d = await api.testarChave();
+      setRecado({ tipo: "ok", texto: `Conexão funcionando (${d.modelo}, ${d.segundos}s).` });
+    } catch (e) {
+      setRecado({ tipo: "erro", texto: e.message });
+    } finally {
+      setOcupado("");
+    }
+  }
+
+  async function remover() {
+    setOcupado("remover");
+    setRecado(null);
+    try {
+      const d = await api.removerChave();
+      setCfg((c) => ({ ...c, ...d }));
+      aoMudar?.(d);
+      setRecado({ tipo: "ok", texto: "Chave removida do cofre deste computador." });
+    } catch (e) {
+      setRecado({ tipo: "erro", texto: e.message });
+    } finally {
+      setOcupado("");
+    }
+  }
+
+  if (!cfg) {
+    return <div className="p-6 text-[12px] text-zinc-500">carregando…</div>;
+  }
+
+  const temChave = cfg.tem_chave;
+  const lic = cfg.licenca;
+
+  return (
+    <div className="flex max-h-[82vh] w-[560px] flex-col overflow-hidden rounded-xl
+      border border-zinc-800 bg-zinc-900 shadow-2xl">
+
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-zinc-800 px-4">
+        <Ic.Engrenagem className="h-4 w-4 text-zinc-400" />
+        <span className="text-[13px] font-semibold">Configuração</span>
+        <div className="flex-1" />
+        <button onClick={aoFechar} className="rounded p-1 text-zinc-500 hover:text-zinc-200">
+          <Ic.Fechar className="h-4 w-4" />
+        </button>
+      </header>
+
+      <div className="min-h-0 flex-1 overflow-y-auto p-4">
+
+        {!cfg.cofre && (
+          <p className="mb-4 rounded-lg border border-red-900/60 bg-red-950/40 p-3
+            text-[12px] leading-relaxed text-red-300">
+            {cfg.erro}
+          </p>
+        )}
+
+        <Secao titulo="Licença">
+          <p className="mb-3 text-[12px] leading-relaxed text-zinc-400">
+            Cole a chave que você recebeu na compra. Sem ela o editor abre e
+            edita normalmente, mas <strong className="text-zinc-300">não
+            exporta</strong>. A conferência é feita neste computador, sem
+            internet.
+          </p>
+
+          {lic?.ativa ? (
+            <div className="flex items-center gap-2 rounded-lg border border-emerald-900/60
+              bg-emerald-950/30 px-3 py-2">
+              <Ic.Ok className="h-4 w-4 shrink-0 text-emerald-400" />
+              <span className="text-[12px] text-emerald-300">
+                Licenciado para <strong>{lic.cliente}</strong>
+                {lic.vence_em ? ` · até ${lic.vence_em}` : " · sem prazo"}
+              </span>
+            </div>
+          ) : (
+            <>
+              <div className="mb-2 flex items-center gap-2 rounded-lg border
+                border-red-900/60 bg-red-950/30 px-3 py-2">
+                <Ic.Erro className="h-4 w-4 shrink-0 text-red-400" />
+                <span className="text-[12px] text-red-300">
+                  Sem licença — a exportação está bloqueada.
+                </span>
+              </div>
+              <div className="flex gap-2">
+                <input
+                  value={chaveLic}
+                  onChange={(e) => setChaveLic(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && ativarLicenca()}
+                  placeholder="VOX-..."
+                  spellCheck={false}
+                  autoComplete="off"
+                  className="flex-1 rounded-lg border border-zinc-700 bg-zinc-950
+                    px-3 py-2 font-mono text-[12px] uppercase text-zinc-200
+                    outline-none placeholder:text-zinc-600 focus:border-emerald-700"
+                />
+                <Botao variante="forte" onClick={ativarLicenca}
+                  disabled={!chaveLic.trim() || ocupado === "licenca"}>
+                  {ocupado === "licenca" ? "conferindo…" : "Ativar"}
+                </Botao>
+              </div>
+            </>
+          )}
+
+          {recadoLic && (
+            <p className={`mt-3 rounded-lg border p-3 text-[12px] leading-relaxed ${
+              recadoLic.tipo === "ok"
+                ? "border-emerald-900/60 bg-emerald-950/30 text-emerald-300"
+                : "border-red-900/60 bg-red-950/40 text-red-300"}`}>
+              {recadoLic.texto}
+            </p>
+          )}
+        </Secao>
+
+        <Secao titulo="Chave de API">
+          <p className="mb-3 text-[12px] leading-relaxed text-zinc-400">
+            A edição automática usa inteligência artificial, cobrada por uso na
+            <strong className="text-zinc-300"> sua própria conta</strong>. Cole aqui a
+            sua chave. Ela fica guardada no cofre de credenciais do Windows,
+            nunca em arquivo de texto, e não é enviada para nenhum servidor
+            nosso — as chamadas saem deste computador direto para o provedor.
+          </p>
+
+          {temChave ? (
+            <div className="mb-3 flex items-center gap-2 rounded-lg border border-emerald-900/60
+              bg-emerald-950/30 px-3 py-2">
+              <Ic.Ok className="h-4 w-4 shrink-0 text-emerald-400" />
+              <span className="text-[12px] text-emerald-300">
+                Chave configurada: <code className="text-emerald-200">{cfg.chave_disfarcada}</code>
+              </span>
+            </div>
+          ) : (
+            <div className="mb-3 flex items-center gap-2 rounded-lg border border-amber-900/60
+              bg-amber-950/30 px-3 py-2">
+              <Ic.Erro className="h-4 w-4 shrink-0 text-amber-400" />
+              <span className="text-[12px] text-amber-300">
+                Sem chave. A edição automática fica indisponível.
+              </span>
+            </div>
+          )}
+
+          <div className="flex gap-2">
+            <div className="relative flex-1">
+              <input
+                type={vendo ? "text" : "password"}
+                value={chave}
+                onChange={(e) => setChave(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && salvar()}
+                placeholder={temChave ? "colar uma chave nova para substituir" : "sk-ant-..."}
+                spellCheck={false}
+                autoComplete="off"
+                className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2
+                  pr-9 font-mono text-[12px] text-zinc-200 outline-none
+                  placeholder:text-zinc-600 focus:border-emerald-700"
+              />
+              <button
+                onClick={() => setVendo((v) => !v)}
+                title={vendo ? "esconder" : "mostrar"}
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-zinc-500
+                  hover:text-zinc-300">
+                <Ic.Olho className="h-4 w-4" />
+              </button>
+            </div>
+            <Botao variante="forte" onClick={salvar}
+              disabled={!chave.trim() || ocupado === "salvar"}>
+              {ocupado === "salvar" ? "testando…" : "Salvar"}
+            </Botao>
+          </div>
+
+          <p className="mt-2 text-[11px] text-zinc-600">
+            Ao salvar, faço uma chamada mínima de teste para confirmar que a
+            chave funciona antes de guardar.
+          </p>
+
+          {recado && (
+            <p className={`mt-3 rounded-lg border p-3 text-[12px] leading-relaxed ${
+              recado.tipo === "ok"
+                ? "border-emerald-900/60 bg-emerald-950/30 text-emerald-300"
+                : "border-red-900/60 bg-red-950/40 text-red-300"}`}>
+              {recado.texto}
+            </p>
+          )}
+
+          {temChave && (
+            <div className="mt-3 flex gap-2">
+              <Botao onClick={testar} disabled={ocupado === "testar"}>
+                {ocupado === "testar" ? "testando…" : "Testar conexão"}
+              </Botao>
+              <Botao variante="perigo" onClick={remover} disabled={ocupado === "remover"}>
+                Remover chave
+              </Botao>
+            </div>
+          )}
+        </Secao>
+
+        <Secao titulo="Consumo neste computador">
+          <p className="mb-2 text-[12px] leading-relaxed text-zinc-400">
+            Contagem local, somada das respostas do provedor. Serve para
+            conferir; a cobrança oficial é a do painel da sua conta.
+          </p>
+          <dl className="grid grid-cols-3 gap-2 text-center">
+            {[
+              ["chamadas", cfg.consumo?.chamadas ?? 0],
+              ["tokens enviados", (cfg.consumo?.tokens_entrada ?? 0).toLocaleString("pt-BR")],
+              ["tokens recebidos", (cfg.consumo?.tokens_saida ?? 0).toLocaleString("pt-BR")],
+            ].map(([r, v]) => (
+              <div key={r} className="rounded-lg border border-zinc-800 bg-zinc-950 p-2">
+                <dd className="text-[15px] font-semibold text-zinc-200">{v}</dd>
+                <dt className="text-[10px] text-zinc-500">{r}</dt>
+              </div>
+            ))}
+          </dl>
+          {cfg.consumo?.custo == null && (cfg.consumo?.chamadas ?? 0) > 0 && (
+            <p className="mt-2 text-[11px] text-zinc-600">
+              Valor em dinheiro não é mostrado porque a tabela de preços ainda
+              não foi conferida — número inventado aqui viraria cobrança errada
+              na sua tela.
+            </p>
+          )}
+        </Secao>
+
+        <Secao titulo="Sobre">
+          <dl className="space-y-1 text-[12px]">
+            <div className="flex justify-between">
+              <dt className="text-zinc-500">provedor</dt>
+              <dd className="text-zinc-300">{cfg.provedor}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-zinc-500">modelo</dt>
+              <dd className="font-mono text-zinc-300">{cfg.modelo}</dd>
+            </div>
+            <div className="flex justify-between">
+              <dt className="text-zinc-500">a chave fica em</dt>
+              <dd className="text-zinc-300">Gerenciador de Credenciais do Windows</dd>
+            </div>
+          </dl>
+        </Secao>
+      </div>
+    </div>
+  );
+}

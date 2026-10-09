@@ -1,0 +1,1010 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { acompanhar, api } from "./api.js";
+import { registrarAviso } from "./avisos.js";
+import * as Ic from "./icones.jsx";
+import { Abas, Botao, IconeBotao, Interruptor, Linha, Secao, Selecao,
+  Slider, Vazio } from "./ui.jsx";
+import Preview from "./componentes/Preview.jsx";
+import Timeline from "./componentes/Timeline.jsx";
+import Galeria from "./componentes/Galeria.jsx";
+import EditorLegenda from "./componentes/EditorLegenda.jsx";
+import Transcricao from "./componentes/Transcricao.jsx";
+import BarraEtapas from "./componentes/BarraEtapas.jsx";
+import TresVersoes from "./componentes/TresVersoes.jsx";
+import CaixaPrompt from "./componentes/CaixaPrompt.jsx";
+import Divisor from "./componentes/Divisor.jsx";
+import Comparador from "./componentes/Comparador.jsx";
+import PainelFundo from "./componentes/PainelFundo.jsx";
+import PainelMarca from "./componentes/PainelMarca.jsx";
+import PainelElementos from "./componentes/PainelElementos.jsx";
+import PainelAudio from "./componentes/PainelAudio.jsx";
+import EdicaoIA from "./componentes/EdicaoIA.jsx";
+import PainelConfig from "./componentes/PainelConfig.jsx";
+import PainelChat from "./componentes/PainelChat.jsx";
+import { ModalExportar, ModalProgresso } from "./componentes/ModalExportar.jsx";
+import * as Cortes from "./cortes.js";
+import { FUNDO_PADRAO } from "./composicao.js";
+
+const ABAS = [
+  // O chat vem primeiro de proposito: e o caminho mais curto para editar.
+  // As abas manuais continuam todas ali para quem quiser ajustar na mao.
+  { id: "chat", nome: "Chat IA", icone: Ic.Faisca },
+  { id: "estilos", nome: "Estilos", icone: Ic.Camada },
+  { id: "legendas", nome: "Legendas", icone: Ic.Texto },
+  { id: "fundo", nome: "Fundo", icone: Ic.Olho },
+  { id: "elementos", nome: "Elementos", icone: Ic.Sparkles ?? Ic.Camada },
+  { id: "efeitos", nome: "Efeitos", icone: Ic.Faisca },
+  { id: "audio", nome: "Áudio", icone: Ic.Onda },
+];
+
+export default function App() {
+  const [saude, setSaude] = useState(null);
+  const [caps, setCaps] = useState(null);
+  const [estilos, setEstilos] = useState([]);
+  const [presets, setPresets] = useState([]);
+  const [lista, setLista] = useState([]);
+  const [projeto, setProjeto] = useState(null);
+  const [palavras, setPalavras] = useState([]);
+  const [aba, setAba] = useState("estilos");
+  const [selecao, setSelecao] = useState(null);
+  const [tempoAtual, setTempoAtual] = useState(0);
+  const [tocando, setTocando] = useState(false);
+  const [sujo, setSujo] = useState(false);
+  const [salvando, setSalvando] = useState(false);
+  const [ocupado, setOcupado] = useState(null);
+  const [silencios, setSilencios] = useState(null);
+  const [modal, setModal] = useState(null);
+  const [tarefa, setTarefa] = useState(null);
+  const [recado, setRecado] = useState(null);
+  // estilo apenas "espiado" com o mouse: entra no preview sem ser salvo
+  const [espiado, setEspiado] = useState(null);
+  const [estadoRecorte, setEstadoRecorte] = useState({ carregando: false, erro: null });
+  const [subLegenda, setSubLegenda] = useState("estilo");
+  const [versoes, setVersoes] = useState([]);
+  const [catalogoEl, setCatalogoEl] = useState([]);
+  const [elEspiado, setElEspiado] = useState(null);
+  const [leitura, setLeitura] = useState(null);
+  const [ultimoPedido, setUltimoPedido] = useState("");
+  // estado da chave de API. Nunca guarda a chave: so "tem chave" e o
+  // disfarce que o backend manda.
+  const [configIA, setConfigIA] = useState(null);
+  // altura da timeline: preferencia de quem edita, nao do projeto -- fica no
+  // navegador e vale para todos os videos desta maquina
+  const [alturaTimeline, setAlturaTimeline] = useState(() => {
+    const g = Number(localStorage.getItem("vox:alturaTimeline"));
+    return g >= 150 && g <= 600 ? g : 260;
+  });
+  useEffect(() => {
+    try { localStorage.setItem("vox:alturaTimeline", String(alturaTimeline)); }
+    catch { /* modo privado: segue com o padrao */ }
+  }, [alturaTimeline]);
+  const [comparando, setComparando] = useState(false);
+
+  const historico = useRef({ pilha: [], pos: -1 });
+  const timerSalvar = useRef(null);
+  // espelho do projeto corrente: as operacoes precisam do valor mais recente
+  // sem passar pelo updater do setState, que o React pode chamar duas vezes
+  const projetoRef = useRef(null);
+  const aplicarProjeto = useCallback((p) => {
+    projetoRef.current = p;
+    setProjeto(p);
+  }, []);
+  // espelho do historico em estado: lido direto do ref durante o render, os
+  // botoes de desfazer/refazer nao reavaliariam e ficariam travados
+  const [navegavel, setNavegavel] = useState({ atras: false, frente: false });
+  const sincronizarHistorico = useCallback(() => {
+    const h = historico.current;
+    setNavegavel({ atras: h.pos > 0, frente: h.pos < h.pilha.length - 1 });
+  }, []);
+
+  // ------------------------------------------------------------- carga ----
+  useEffect(() => {
+    api.saude().then(setSaude).catch(() => setSaude({ ok: false }));
+    api.capacidades().then(setCaps).catch(() => { });
+    // Primeiro uso: sem chave configurada, a tela de configuracao abre
+    // sozinha UMA vez. Depois disso quem quiser mexe pela engrenagem --
+    // abrir toda vez viraria estorvo para quem decidiu nao usar IA.
+    api.config().then((c) => {
+      setConfigIA(c);
+      if (!c.tem_chave && !localStorage.getItem("vox:configVista")) {
+        try { localStorage.setItem("vox:configVista", "1"); } catch { /* modo privado */ }
+        setModal("config");
+      }
+    }).catch(() => { });
+    api.estilos().then(setEstilos).catch(() => { });
+    api.presets().then(setPresets).catch(() => { });
+    api.projetos().then(setLista).catch(() => { });
+    api.elementos().then((d) => setCatalogoEl(d.categorias || [])).catch(() => { });
+  }, []);
+
+  const avisar = useCallback((txt, tipo = "ok") => {
+    setRecado({ txt, tipo });
+    setTimeout(() => setRecado(null), 3200);
+  }, []);
+
+  // Componentes que não recebem `avisar` por prop (as imagens que falham,
+  // espalhadas em Preview/PainelElementos/Galeria) avisam por este canal.
+  // Tem de vir DEPOIS da declaração de `avisar`: um useEffect que cita um
+  // const declarado abaixo estoura "Cannot access before initialization" e a
+  // tela fica em branco.
+  useEffect(() => registrarAviso(avisar), [avisar]);
+
+  // --------------------------------------------------------- historico ----
+  // `gravar` vem antes de quem a usa: declarada depois, ficaria na zona morta
+  // do const e as callbacks memoizadas prenderiam a versao da primeira
+  // renderizacao.
+  const gravar = useCallback(async (p) => {
+    if (!p) return;
+    setSalvando(true);
+    try {
+      // id/criado_em/video/etapas sao do servidor: reenviar sobrescreveria o
+      // que o backend acabou de calcular (como o resultado de um render)
+      const { id, criado_em, atualizado_em, video, etapas, ...resto } = p;
+      void id; void criado_em; void atualizado_em; void video; void etapas;
+      await api.salvar(p.id, resto);
+      setSujo(false);
+    } catch (e) {
+      avisar("não consegui salvar: " + e.message, "erro");
+    } finally {
+      setSalvando(false);
+    }
+  }, [avisar]);
+
+  const registrar = useCallback((p) => {
+    const h = historico.current;
+    h.pilha = h.pilha.slice(0, h.pos + 1);
+    h.pilha.push(JSON.stringify(p));
+    if (h.pilha.length > 60) h.pilha.shift();
+    h.pos = h.pilha.length - 1;
+    sincronizarHistorico();
+  }, [sincronizarHistorico]);
+
+  /** Mudanca local: entra no preview na hora, no historico sempre, e no disco
+   *  depois de 700ms parado. Nenhuma etapa espera o servidor.
+   *
+   *  O projeto corrente vem do ref, nao do updater do setState: registrar no
+   *  historico e um efeito colateral, e o React chama o updater duas vezes em
+   *  desenvolvimento — cada edicao entrava duas vezes na pilha e um Ctrl+Z
+   *  voltava so meio passo.
+   */
+  const mudar = useCallback((patch, { semHistorico } = {}) => {
+    const atual = projetoRef.current;
+    if (!atual) return;
+    const novo = funde(atual, patch);
+    aplicarProjeto(novo);
+    if (!semHistorico) registrar(novo);
+    setSujo(true);
+    clearTimeout(timerSalvar.current);
+    timerSalvar.current = setTimeout(() => gravar(novo), 700);
+  }, [registrar, gravar, aplicarProjeto]);
+
+  const andarHistorico = useCallback((d) => {
+    const h = historico.current;
+    const alvo = h.pos + d;
+    if (alvo < 0 || alvo >= h.pilha.length) return;
+    h.pos = alvo;
+    const p = JSON.parse(h.pilha[alvo]);
+    aplicarProjeto(p);
+    setSujo(true);
+    sincronizarHistorico();
+    clearTimeout(timerSalvar.current);
+    timerSalvar.current = setTimeout(() => gravar(p), 400);
+  }, [gravar, sincronizarHistorico, aplicarProjeto]);
+
+  // ----------------------------------------------------------- projeto ----
+  const abrir = useCallback(async (id) => {
+    setTocando(false);
+    setTempoAtual(0);
+    setSilencios(null);
+    const p = await api.projeto(id);
+    aplicarProjeto(p);
+    historico.current = { pilha: [JSON.stringify(p)], pos: 0 };
+    sincronizarHistorico();
+    setSujo(false);
+    api.transcricao(id).then((t) => setPalavras(t.words || [])).catch(() => setPalavras([]));
+    api.versoes(id).then(setVersoes).catch(() => setVersoes([]));
+    if (!p.etapas?.proxy) {
+      setOcupado("proxy");
+      api.proxy(id).then((q) => {
+        if (projetoRef.current?.id === id) aplicarProjeto({ ...projetoRef.current, ...q });
+      })
+        .catch((e) => avisar("proxy falhou: " + e.message, "erro"))
+        .finally(() => setOcupado(null));
+    }
+  }, [avisar, sincronizarHistorico, aplicarProjeto]);
+
+  const importar = useCallback(async (arquivo) => {
+    if (!arquivo) return;
+    setOcupado("importar");
+    try {
+      const p = await api.criar(arquivo);
+      setLista(await api.projetos());
+      await abrir(p.id);
+      avisar("vídeo importado");
+    } catch (e) {
+      avisar("importação falhou: " + e.message, "erro");
+    } finally {
+      setOcupado(null);
+    }
+  }, [abrir, avisar]);
+
+  // --------------------------------------------------- preset efetivo ----
+  /** O que o preview desenha e o que o render recebe sao o MESMO objeto:
+   *  preset base + ajustes do usuario. Nao ha segunda fonte de verdade. */
+  const preset = useMemo(() => {
+    // `espiado` vence enquanto o mouse estiver sobre um card: o preview mostra
+    // o estilo antes do clique, sem gravar nada no projeto
+    const id = espiado || projeto?.legenda?.estilo;
+    if (!id) return null;
+    const base = estilos.find((e) => e.id === id)?.params;
+    if (!base) return null;
+    // ajustes so valem para o estilo escolhido; espiando, mostra o preset puro
+    return espiado ? { ...base } : { ...base, ...(projeto.legenda.ajustes || {}) };
+  }, [espiado, projeto?.legenda?.estilo, projeto?.legenda?.ajustes, estilos]);
+
+  // fundo e cenas com as URLs resolvidas para o preview desenhar
+  const fundoVivo = useMemo(() => {
+    const f = { ...FUNDO_PADRAO, ...(projeto?.fundo || {}) };
+    return {
+      ...f,
+      url: f.arquivo && projeto ? api.arquivo(projeto.id, "midia", f.arquivo) : null,
+    };
+  }, [projeto?.fundo, projeto?.id]);
+
+  /** A URL do proxy leva a assinatura do arquivo. Sem isso, regenerar o
+   *  proxy nao trocava nada na tela: a URL era a mesma e o navegador servia
+   *  a versao antiga do cache -- o usuario pedia "alta" e continuava vendo a
+   *  anterior. */
+  const urlProxy = useMemo(() => {
+    if (!projeto) return null;
+    const px = projeto.proxy || {};
+    const selo = `${px.largura || 0}x${px.altura || 0}-${px.tamanho_mb || 0}`;
+    return `${api.midia(projeto.id, "proxy")}?v=${encodeURIComponent(selo)}`;
+  }, [projeto?.id, projeto?.proxy]);
+
+  const marcaViva = useMemo(() => {
+    const m = projeto?.marca || {};
+    return {
+      ...m,
+      logoUrl: m.logo && projeto ? api.arquivo(projeto.id, "midia", m.logo) : null,
+    };
+  }, [projeto?.marca, projeto?.id]);
+
+  const cenasVivas = useMemo(() => (projeto?.cenas || []).map((c) => ({
+    ...c,
+    url: c.arquivo ? api.arquivo(projeto.id, "midia", c.arquivo) : null,
+  })), [projeto?.cenas, projeto?.id]);
+
+  const mudarPreset = useCallback((patch) => {
+    mudar({ legenda: { ajustes: { ...(projeto?.legenda?.ajustes || {}), ...patch } } });
+  }, [mudar, projeto?.legenda?.ajustes]);
+
+  const escolherEstilo = useCallback((id) => {
+    // troca de estilo zera os ajustes: senao o tamanho de um preset vazava
+    // para o outro e o card deixava de corresponder ao resultado
+    mudar({ legenda: { estilo: id, ajustes: {} } });
+    setSelecao("legenda");
+  }, [mudar]);
+
+  // ------------------------------------------------------------ tarefas ----
+  const rodarTarefa = useCallback(async (nome, iniciar, aoFim) => {
+    setOcupado(nome);
+    try {
+      const t0 = await iniciar();
+      const t = await acompanhar(t0.id, setTarefa);
+      if (t.estado === "erro") throw new Error(t.erro);
+      await aoFim?.(t);
+      return t;
+    } catch (e) {
+      avisar(e.message, "erro");
+      throw e;
+    } finally {
+      setOcupado(null);
+      setTarefa(null);
+    }
+  }, [avisar]);
+
+  const transcrever = useCallback(() => rodarTarefa("transcrever",
+    () => api.transcrever(projeto.id),
+    async () => {
+      const t = await api.transcricao(projeto.id);
+      setPalavras(t.words || []);
+      aplicarProjeto(await api.projeto(projeto.id));
+      avisar("transcrição pronta");
+    }).catch(() => { }), [projeto, rodarTarefa, avisar, aplicarProjeto]);
+
+  const gerarGaleria = useCallback(() => rodarTarefa("galeria",
+    () => api.galeria(projeto.id),
+    async () => {
+      aplicarProjeto(await api.projeto(projeto.id));
+      avisar("cards gerados no seu vídeo");
+    }).catch(() => { }), [projeto, rodarTarefa, avisar, aplicarProjeto]);
+
+  const editarAuto = useCallback(() => rodarTarefa("auto",
+    () => api.auto(projeto.id),
+    async () => {
+      const t = await api.transcricao(projeto.id);
+      setPalavras(t.words || []);
+      const p = await api.projeto(projeto.id);
+      aplicarProjeto(p);
+      historico.current = { pilha: [JSON.stringify(p)], pos: 0 };
+      sincronizarHistorico();
+      avisar("edição automática aplicada — revise antes de exportar");
+    }).catch(() => { }), [projeto, rodarTarefa, avisar, sincronizarHistorico, aplicarProjeto]);
+
+  const medirSilencios = useCallback(async () => {
+    setOcupado("silencios");
+    try {
+      setSilencios(await api.silencios(projeto.id));
+    } catch (e) { avisar(e.message, "erro"); }
+    finally { setOcupado(null); }
+  }, [projeto, avisar]);
+
+  const exportar = useCallback(async (opc) => {
+    if (sujo) await gravar(projeto);
+    setModal("progresso");
+    try {
+      const t0 = await api.exportar(projeto.id, opc);
+      const t = await acompanhar(t0.id, setTarefa, 400);
+      setTarefa(t);
+      if (t.estado === "ok") aplicarProjeto(await api.projeto(projeto.id));
+    } catch (e) {
+      setTarefa({ estado: "erro", erro: e.message, etapas: [] });
+    }
+  }, [projeto, sujo, gravar, aplicarProjeto]);
+
+  const salvarTranscricao = useCallback(async (novas) => {
+    setPalavras(novas);
+    setSalvando(true);
+    try { await api.gravarTranscricao(projeto.id, novas); }
+    catch (e) { avisar(e.message, "erro"); }
+    finally { setSalvando(false); }
+  }, [projeto, avisar]);
+
+  /** Troca a qualidade da copia de edicao e regenera o proxy.
+   *  Nao mexe no original: o render final sempre le source/. */
+  const mudarPreview = useCallback(async (q) => {
+    if (!projeto) return;
+    setOcupado("proxy");
+    try {
+      await api.salvar(projeto.id, { preview: { qualidade: q } });
+      const p = await api.proxy(projeto.id, true);
+      aplicarProjeto(p);
+      avisar(q === "alta" ? "preview em alta qualidade" : "preview leve");
+    } catch (e) {
+      avisar("não consegui refazer o preview: " + e.message, "erro");
+    } finally {
+      setOcupado(null);
+    }
+  }, [projeto, avisar, aplicarProjeto]);
+
+  /** Aplica uma das tres edicoes. Muda so a EDICAO -- cortes, fundo e cenas
+   *  continuam como estao, porque sao material, nao estilo. */
+  const gerarPrevias = useCallback(() => rodarTarefa("previas",
+    () => api.gerarPrevias(projeto.id),
+    async () => {
+      const p = await api.projeto(projeto.id);
+      aplicarProjeto(p);
+      const t = await api.transcricao(projeto.id);
+      setPalavras(t.words || []);
+      setComparando(true);
+      avisar("três edições prontas — compare e escolha");
+    }).catch(() => { }), [projeto, rodarTarefa, avisar, aplicarProjeto]);
+
+  const escolherVersao = useCallback(async (vid) => {
+    if (!projeto) return;
+    setOcupado("versao");
+    try {
+      const p = await api.aplicarVersao(projeto.id, vid);
+      aplicarProjeto(p);
+      registrar(p);
+      avisar("edição aplicada: " + (versoes.find((v) => v.id === vid)?.nome || vid));
+    } catch (e) {
+      avisar(e.message, "erro");
+    } finally {
+      setOcupado(null);
+    }
+  }, [projeto, versoes, avisar, aplicarProjeto, registrar]);
+
+  /** Elementos graficos: a lista vive no projeto e o render le a mesma. */
+  const addElemento = useCallback((icone) => {
+    const dur = projeto?.video?.duracao || 10;
+    const t0 = Math.max(0, Math.min(tempoAtual, dur - 1));
+    const novo = {
+      id: "g" + Date.now(), icone, cor: "FFE600", tamanho: 180,
+      x: 0.5, y: 0.28, t0, t1: Math.min(dur, t0 + 2.5),
+      entrada: "pop", transicao: 0.25, opacidade: 1,
+      espessura: 2.2, sombra: 0.45,
+    };
+    mudar({ elementos: [...(projeto?.elementos || []), novo] });
+    setSelecao("elemento:" + novo.id);
+  }, [projeto, tempoAtual, mudar]);
+
+  const mudarElemento = useCallback((id, patch) => {
+    mudar({
+      elementos: (projeto?.elementos || []).map((e) =>
+        e.id === id ? { ...e, ...patch } : e),
+    });
+  }, [projeto, mudar]);
+
+  const removerElemento = useCallback((id) => {
+    mudar({ elementos: (projeto?.elementos || []).filter((e) => e.id !== id) });
+    setSelecao(null);
+  }, [projeto, mudar]);
+
+  /** Le o pedido escrito e mostra o que entendeu, SEM gravar ainda. */
+  const interpretarPedido = useCallback(async (texto) => {
+    if (!projeto) return;
+    setOcupado("prompt");
+    try {
+      setUltimoPedido(texto);
+      setLeitura(await api.prompt(projeto.id, texto, false));
+    } catch (e) {
+      avisar(e.message, "erro");
+    } finally {
+      setOcupado(null);
+    }
+  }, [projeto, avisar]);
+
+  const aplicarPedido = useCallback(async () => {
+    if (!projeto || !ultimoPedido) return;
+    setOcupado("prompt");
+    try {
+      const r = await api.prompt(projeto.id, ultimoPedido, true);
+      if (r.projeto) { aplicarProjeto(r.projeto); registrar(r.projeto); }
+      setLeitura(null);
+      avisar("aplicado: " + (r.entendido || []).join("; "));
+    } catch (e) {
+      avisar(e.message, "erro");
+    } finally {
+      setOcupado(null);
+    }
+  }, [projeto, ultimoPedido, avisar, aplicarProjeto, registrar]);
+
+  /** Cena nova pelo botao +. `modo` decide se cobre o video (B-roll) ou
+   *  entra atras da pessoa. O arquivo e escolhido logo depois, no painel. */
+  const addCena = useCallback((modo) => {
+    if (!projeto) return;
+    const dur = Math.max(1, projeto.video?.duracao || 1);
+    const alvo = Math.min(4, dur);
+    const t0 = Math.max(0, Math.min(tempoAtual, dur - alvo));
+    const nova = {
+      id: "s" + Date.now(), t0, t1: Math.min(dur, t0 + alvo),
+      transicao: 0.4, arquivo: null, tipo: "video", modo,
+      escala: 1, pos_x: 0, pos_y: 0,
+    };
+    mudar({ cenas: [...(projeto.cenas || []), nova] });
+    setAba("fundo");
+    avisar(modo === "cobrir"
+      ? "cena criada — escolha o arquivo na aba Fundo"
+      : "cena atrás da pessoa criada — escolha o arquivo na aba Fundo");
+  }, [projeto, tempoAtual, mudar, avisar]);
+
+  const enviarMidia = useCallback(async (arquivo, alvo) => {
+    if (!arquivo || !projeto) return;
+    setOcupado("midia");
+    try {
+      const p = await api.enviarMidia(projeto.id, alvo, arquivo);
+      aplicarProjeto(p);
+      registrar(p);
+      avisar("mídia carregada");
+    } catch (e) {
+      avisar("não consegui carregar: " + e.message, "erro");
+    } finally {
+      setOcupado(null);
+    }
+  }, [projeto, avisar, aplicarProjeto, registrar]);
+
+  const salvarPadrao = useCallback(async () => {
+    if (!preset) return;
+    try {
+      await api.salvarPreset({
+        nome: "Meu padrão", formato: projeto.formato,
+        legenda: projeto.legenda, marca: projeto.marca,
+        auto: projeto.auto, render: projeto.render,
+      });
+      setPresets(await api.presets());
+      avisar("padrão salvo");
+    } catch (e) { avisar(e.message, "erro"); }
+  }, [preset, projeto, avisar]);
+
+  // ------------------------------------------------------------- cortes ----
+  // um unico conjunto de operacoes serve os botoes da timeline e o teclado
+  const ops = useMemo(() => {
+    const dur = projeto?.video?.duracao || 0;
+    const cortes = projeto?.cortes || [];
+    const idSel = selecao?.startsWith?.("corte:") ? selecao.slice(6) : null;
+    const aplicar = (lista) => {
+      if (!lista) return;
+      mudar({ cortes: lista });
+      setSelecao(null);
+    };
+    /** Apaga o que estiver selecionado, seja qual for o tipo.
+     *  A tecla Delete e o botao do preview chamam a mesma coisa -- antes so
+     *  servia para corte, e o usuario nao tinha como remover um elemento ou a
+     *  marca sem ir ate a lista do painel lateral. */
+    const excluirSelecionado = () => {
+      if (!selecao) return;
+      if (selecao.startsWith("elemento:")) {
+        const id = selecao.slice(9);
+        mudar({ elementos: (projeto?.elementos || []).filter((e) => e.id !== id) });
+        setSelecao(null);
+      } else if (selecao === "marca") {
+        mudar({ marca: { ativa: false } });
+        setSelecao(null);
+      } else if (selecao === "legenda") {
+        mudar({ legenda: { ativa: false } });
+        setSelecao(null);
+      } else if (idSel) {
+        aplicar(Cortes.excluir(cortes, dur, idSel));
+      }
+    };
+
+    return {
+      dividir: () => aplicar(Cortes.dividir(cortes, dur, tempoAtual)),
+      excluir: excluirSelecionado,
+      excluirSelecionado,
+      ripple: () => idSel && aplicar(Cortes.ripple(cortes, dur, idSel)),
+      definirInicio: () => aplicar(Cortes.definirInicio(cortes, dur, tempoAtual)),
+      definirFim: () => aplicar(Cortes.definirFim(cortes, dur, tempoAtual)),
+    };
+  }, [projeto?.video?.duracao, projeto?.cortes, projeto?.elementos,
+      selecao, tempoAtual, mudar]);
+
+  // ----------------------------------------------------------- atalhos ----
+  useEffect(() => {
+    const k = (e) => {
+      const campo = ["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName);
+      if (campo) return;
+      const ctrl = e.ctrlKey || e.metaKey;
+      if (ctrl && e.key.toLowerCase() === "s") { e.preventDefault(); gravar(projeto); return; }
+      if (ctrl && e.key.toLowerCase() === "z") {
+        e.preventDefault(); andarHistorico(e.shiftKey ? 1 : -1); return;
+      }
+      if (!projeto) return;
+      if (e.code === "Space") { e.preventDefault(); setTocando((v) => !v); }
+      if (e.key === "Delete" || e.key === "Backspace") {
+        e.preventDefault(); ops.excluir();
+      }
+      if (e.key.toLowerCase() === "s" && !ctrl) { e.preventDefault(); ops.dividir(); }
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        setTempoAtual((t) => Math.max(0, t - 1 / (projeto.video.fps || 30)));
+      }
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        setTempoAtual((t) => Math.min(projeto.video.duracao,
+          t + 1 / (projeto.video.fps || 30)));
+      }
+    };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [projeto, gravar, andarHistorico, ops]);
+
+  const temFrame = !!projeto?.etapas?.galeria;
+
+  // -------------------------------------------------------------- vista ----
+  return (
+    <div className="flex h-screen flex-col overflow-hidden bg-[#0b0b0d] text-zinc-200">
+      <Cabecalho {...{
+        saude, projeto, sujo, salvando, navegavel, andarHistorico, configIA,
+        aoSalvar: () => gravar(projeto),
+        aoExportar: () => setModal("exportar"),
+        aoConfigurar: () => setModal("config"),
+      }} />
+
+      <BarraEtapas projeto={projeto} ocupado={ocupado} aoIrPara={setAba}
+        aoTranscrever={transcrever} aoAuto={editarAuto}
+        aoExportar={() => setModal("exportar")} />
+
+      <div className="flex min-h-0 flex-1">
+        <Biblioteca {...{ lista, projeto, abrir, importar, ocupado, presets, api, avisar, setProjeto, setLista }} />
+
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex min-h-0 flex-1">
+            {projeto && comparando && projeto.previas?.itens?.length ? (
+              <Comparador versoes={versoes}
+                previas={Object.fromEntries(
+                  (projeto.previas?.itens || []).map((x) => [x.id, x.arquivo]))}
+                urlPrevia={(nome) => api.arquivo(projeto.id, "thumbnails", nome)}
+                atual={projeto.versao} ocupado={!!ocupado}
+                aoEscolher={(vid) => { escolherVersao(vid); setComparando(false); }}
+                aoFechar={() => setComparando(false)} />
+            ) : projeto ? (
+              <Preview
+                projeto={projeto} preset={preset} palavras={palavras}
+                urlVideo={projeto.etapas?.proxy ? urlProxy : null}
+                aoMudarPreset={mudarPreset}
+                aoMudarMarca={(p) => mudar({ marca: p })}
+                selecao={selecao} aoSelecionar={setSelecao}
+                tempoAtual={tempoAtual} aoMudarTempo={setTempoAtual}
+                tocando={tocando} aoTocar={setTocando}
+                fundo={fundoVivo} cenas={cenasVivas} marca={marcaViva}
+                elementos={projeto.elementos || []} elEspiado={elEspiado}
+                aoMudarElemento={mudarElemento}
+                aoApagarSelecao={ops.excluirSelecionado}
+                aoEstadoRecorte={setEstadoRecorte}
+                aoTranscrever={transcrever}
+                qualidade={projeto.preview?.qualidade || "alta"}
+                aoMudarQualidade={mudarPreview}
+                refazendo={ocupado === "proxy"}
+                infoProxy={projeto.proxy}
+              />
+            ) : (
+              <div className="grid flex-1 place-items-center">
+                <Vazio>
+                  Importe um vídeo pela barra da esquerda<br />para começar a editar.
+                </Vazio>
+              </div>
+            )}
+
+            <aside className="flex w-[320px] shrink-0 flex-col border-l border-zinc-800 bg-zinc-900/40">
+              <Abas abas={ABAS} atual={aba} aoMudar={setAba} />
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                {!projeto ? <Vazio>Nenhum projeto aberto.</Vazio> : (
+                  <>
+                    {aba === "chat" && (
+                      <PainelChat projeto={projeto} api={api}
+                        tempoAtual={tempoAtual} avisar={avisar}
+                        aoDesfazer={() => andarHistorico(-1)}
+                        aoAplicarProjeto={(x, o) => {
+                          // A IA manda ora um patch, ora o projeto inteiro.
+                          // Os dois entram pelo MESMO caminho das edicoes
+                          // manuais, entao cada acao vira um passo do
+                          // historico e o Ctrl+Z desfaz uma de cada vez.
+                          if (o?.completo) aplicarProjeto(registrar(x));
+                          else mudar(x);
+                        }} />
+                    )}
+                    {aba === "estilos" && (
+                      <>
+                      <SeletorFormato formatos={caps?.formatos}
+                        atual={projeto.formato || "9:16"}
+                        video={projeto.video}
+                        aoEscolher={(f) => {
+                          mudar({ formato: f });
+                          avisar(`formato ${f}`);
+                        }} />
+                      <TresVersoes versoes={versoes} atual={projeto.versao}
+                        aoEscolher={escolherVersao} ocupado={!!ocupado}
+                        previas={Object.fromEntries(
+                          (projeto.previas?.itens || []).map((x) => [x.id, x.arquivo]))}
+                        aoGerarPrevias={() => {
+                          if (projeto.previas?.itens?.length) setComparando(true);
+                          else gerarPrevias();
+                        }}
+                        gerando={ocupado === "previas"} />
+                      <Galeria projeto={projeto} estilos={estilos}
+                        atual={projeto.legenda?.estilo} aoEscolher={escolherEstilo}
+                        aoEspiar={setEspiado}
+                        palavras={palavras} temFrame={temFrame}
+                        aoGerarFrame={gerarGaleria} gerando={ocupado === "galeria"}
+                        presets={presets}
+                        aoAplicarPreset={async (slug) => {
+                          const p = await api.aplicarPreset(projeto.id, slug);
+                          aplicarProjeto(p); avisar("preset aplicado");
+                        }}
+                        aoSalvarPreset={async (nome) => {
+                          await api.salvarPreset({ ...projeto, nome });
+                          setPresets(await api.presets()); avisar("preset salvo");
+                        }}
+                        aoApagarPreset={async (slug) => {
+                          await api.apagarPreset(slug);
+                          setPresets(await api.presets());
+                        }} />
+                      </>
+                    )}
+                    {aba === "legendas" && (
+                      <>
+                        <div className="flex gap-1 border-b border-zinc-800 px-3 py-2">
+                          {[["estilo", "Aparência"], ["texto", "Transcrição"]].map(([k, r]) => (
+                            <button key={k} onClick={() => setSubLegenda(k)}
+                              className={`rounded-md px-2.5 py-1 text-[11px] transition
+                                ${subLegenda === k
+                                  ? "bg-zinc-800 text-zinc-100"
+                                  : "text-zinc-500 hover:text-zinc-300"}`}>{r}</button>
+                          ))}
+                        </div>
+                        {subLegenda === "estilo" ? (
+                          <EditorLegenda preset={preset} aoMudar={mudarPreset}
+                            ativa={projeto.legenda?.ativa !== false}
+                            aoAtivar={(v) => mudar({ legenda: { ativa: v } })}
+                            aoSalvarPadrao={salvarPadrao} />
+                        ) : (
+                          <Transcricao palavras={palavras} aoMudar={salvarTranscricao}
+                            preset={preset} tempoAtual={tempoAtual}
+                            aoMudarTempo={setTempoAtual} aoTranscrever={transcrever}
+                            transcrevendo={ocupado === "transcrever"} salvando={salvando} />
+                        )}
+                      </>
+                    )}
+                    {aba === "fundo" && (
+                      <PainelFundo fundo={{ ...FUNDO_PADRAO, ...(projeto.fundo || {}) }}
+                        aoMudar={(p) => mudar({ fundo: p })}
+                        aoEnviarArquivo={enviarMidia} enviando={ocupado === "midia"}
+                        estadoRecorte={estadoRecorte}
+                        cenas={projeto.cenas || []}
+                        aoMudarCenas={(c) => mudar({ cenas: c })}
+                        tempoAtual={tempoAtual}
+                        duracao={projeto.video?.duracao || 0} />
+                    )}
+                    {aba === "elementos" && (
+                      <PainelElementos catalogo={catalogoEl}
+                        elementos={projeto.elementos || []}
+                        selecao={selecao?.startsWith?.("elemento:")
+                          ? selecao.slice(9) : null}
+                        aoSelecionar={(id) => setSelecao("elemento:" + id)}
+                        aoAdicionar={addElemento}
+                        aoMudar={mudarElemento}
+                        aoRemover={removerElemento}
+                        aoEspiar={setElEspiado}
+                        urlIcone={api.iconePng}
+                        tempoAtual={tempoAtual}
+                        duracao={projeto.video?.duracao || 0} />
+                    )}
+                    {aba === "efeitos" && (
+                      <>
+                        <CaixaPrompt aoInterpretar={interpretarPedido}
+                          aoAplicar={aplicarPedido} resultado={leitura}
+                          ocupado={ocupado === "prompt"}
+                          aoLimpar={() => setLeitura(null)} />
+                        <EdicaoIA auto={projeto.auto} aoMudar={(p) => mudar({ auto: p })}
+                          silencios={silencios} analisando={ocupado === "silencios"}
+                          aoAnalisar={medirSilencios} aoAuto={editarAuto}
+                          rodandoAuto={ocupado === "auto"} somenteImagem />
+                        <PainelMarca marca={projeto.marca}
+                          aoMudar={(p) => mudar({ marca: p })}
+                          aoEnviarLogo={(f) => enviarMidia(f, "logo")}
+                          enviando={ocupado === "midia"} />
+                      </>
+                    )}
+                    {aba === "audio" && (
+                      <PainelAudio auto={projeto.auto} aoMudar={(p) => mudar({ auto: p })}
+                        silencios={silencios} analisando={ocupado === "silencios"}
+                        aoAnalisar={medirSilencios} />
+                    )}
+                  </>
+                )}
+              </div>
+            </aside>
+          </div>
+
+          <Divisor altura={alturaTimeline} aoMudar={setAlturaTimeline} />
+          <div className="shrink-0" style={{ height: alturaTimeline }}>
+            {projeto ? (
+              <Timeline projeto={projeto} preset={preset} palavras={palavras}
+                tempoAtual={tempoAtual} aoMudarTempo={setTempoAtual}
+                cortes={projeto.cortes || []}
+                aoMudarCortes={(c) => mudar({ cortes: c })}
+                selecao={selecao} aoSelecionar={setSelecao} ops={ops}
+                menu={{
+                  aoAdicionarCena: addCena,
+                  aoAdicionarElemento: () => setAba("elementos"),
+                  aoTranscrever: transcrever,
+                  aoImportar: importar,
+                  temTranscricao: !!projeto.etapas?.transcricao,
+                  ocupado: !!ocupado,
+                }} />
+            ) : <Vazio>—</Vazio>}
+          </div>
+        </div>
+      </div>
+
+      {ocupado && ocupado !== "proxy" && tarefa && (
+        <div className="pointer-events-none fixed bottom-4 left-1/2 z-40 -translate-x-1/2
+          rounded-lg border border-zinc-700 bg-zinc-900/95 px-4 py-2 shadow-2xl">
+          <p className="text-[11px] text-zinc-300">
+            {tarefa.etapas?.[tarefa.etapa]?.nome} —{" "}
+            <span className="text-zinc-500">{tarefa.mensagem}</span>
+          </p>
+          <div className="mt-1.5 h-1 w-56 overflow-hidden rounded-full bg-zinc-800">
+            <div className="h-full bg-emerald-400 transition-all"
+              style={{ width: `${Math.round((tarefa.progresso || 0) * 100)}%` }} />
+          </div>
+        </div>
+      )}
+
+      {recado && (
+        <div className={`fixed bottom-4 right-4 z-50 max-w-sm rounded-lg border px-3 py-2
+          text-[11px] shadow-2xl
+          ${recado.tipo === "erro" ? "border-red-500/40 bg-red-950/90 text-red-200"
+            : "border-emerald-500/40 bg-emerald-950/90 text-emerald-200"}`}>
+          {recado.txt}
+        </div>
+      )}
+
+      {modal === "config" && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4"
+          onClick={(e) => e.target === e.currentTarget && setModal(null)}>
+          <PainelConfig api={api} aoFechar={() => setModal(null)}
+            aoMudar={setConfigIA} />
+        </div>
+      )}
+      {modal === "exportar" && (
+        <ModalExportar projeto={projeto} capacidades={caps}
+          aoFechar={() => setModal(null)}
+          aoExportar={(opc) => exportar(opc)} />
+      )}
+      {modal === "progresso" && (
+        <ModalProgresso tarefa={tarefa} projeto={projeto}
+          aoFechar={() => { setModal(null); setTarefa(null); }}
+          aoAbrirPasta={() => api.abrirPasta(projeto.id)}
+          aoNova={() => { setModal("exportar"); setTarefa(null); }} />
+      )}
+    </div>
+  );
+}
+
+// ----------------------------------------------------------------- peças ----
+
+/** Formato de saída: vertical, YouTube ou quadrado.
+ *
+ *  Trocar aqui reposiciona legenda, marca e elementos sozinho — tudo isso é
+ *  guardado em porcentagem, não em pixel. O que NÃO se ajusta sozinho é o
+ *  enquadramento: gravação vertical em 16:9 deixa as laterais vazias, e o
+ *  aviso abaixo diz isso antes de a pessoa gastar um render para descobrir.
+ */
+function SeletorFormato({ formatos, atual, video, aoEscolher }) {
+  const lista = formatos?.length ? formatos : [
+    { id: "9:16", nome: "Vertical", onde: "Reels, TikTok, Shorts" },
+    { id: "16:9", nome: "YouTube", onde: "YouTube, TV" },
+    { id: "1:1", nome: "Quadrado", onde: "feed" },
+  ];
+  const vertical = (video?.altura || 0) > (video?.largura || 0);
+  return (
+    <Secao titulo="Formato de saída">
+      <div className="grid grid-cols-3 gap-1.5">
+        {lista.map((f) => (
+          <button key={f.id} onClick={() => aoEscolher(f.id)} title={f.onde}
+            className={`rounded-lg border p-2 text-center transition-colors ${
+              atual === f.id
+                ? "border-emerald-600 bg-emerald-950/40"
+                : "border-zinc-800 bg-zinc-900/60 hover:border-zinc-700"}`}>
+            <span className={`mx-auto mb-1 block rounded-sm ${
+              atual === f.id ? "bg-emerald-500" : "bg-zinc-600"}`}
+              style={{
+                width: f.id === "16:9" ? 28 : f.id === "1:1" ? 18 : 12,
+                height: f.id === "16:9" ? 16 : f.id === "1:1" ? 18 : 21,
+              }} />
+            <span className="block text-[11px] font-medium text-zinc-200">{f.nome}</span>
+            <span className="block text-[9px] text-zinc-500">{f.id}</span>
+          </button>
+        ))}
+      </div>
+      {atual === "16:9" && vertical && (
+        <p className="mt-2 rounded-lg border border-amber-900/60 bg-amber-950/30
+          p-2 text-[11px] leading-relaxed text-amber-300">
+          A gravação é vertical. Em 16:9 sobram laterais vazias — ligue o fundo
+          desfocado na aba Fundo para preenchê-las.
+        </p>
+      )}
+    </Secao>
+  );
+}
+
+function funde(dst, src) {
+  const out = { ...dst };
+  for (const [k, v] of Object.entries(src)) {
+    const objeto = v && typeof v === "object" && !Array.isArray(v);
+    // Mesma convencao do backend: dicionario VAZIO significa "limpe isto".
+    // Sem ela trocar de estilo arrastava os ajustes do estilo anterior, e o
+    // card da galeria deixava de corresponder ao que saia no video.
+    const fundir = objeto && Object.keys(v).length > 0
+      && dst[k] && typeof dst[k] === "object" && !Array.isArray(dst[k]);
+    out[k] = fundir ? funde(dst[k], v) : v;
+  }
+  return out;
+}
+
+function Cabecalho({ saude, projeto, sujo, salvando, navegavel, andarHistorico,
+  configIA, aoSalvar, aoExportar, aoConfigurar }) {
+  return (
+    <header className="flex h-12 shrink-0 items-center gap-3 border-b border-zinc-800
+      bg-zinc-900/80 px-3">
+      <span className="text-[13px] font-bold tracking-wide">
+        VOX <span className="text-emerald-400">VIDEOS</span>
+      </span>
+      <span className="hidden text-[10px] text-zinc-600 sm:inline">
+        {saude?.ok ? saude.encoder : "backend fora do ar"}
+      </span>
+      <div className="h-5 w-px bg-zinc-800" />
+      <span className="min-w-0 truncate text-[11px] text-zinc-400">
+        {projeto ? projeto.nome : "nenhum projeto"}
+      </span>
+      <div className="flex-1" />
+      <IconeBotao icone={Ic.Engrenagem}
+        dica={configIA?.tem_chave
+          ? `IA configurada (${configIA.chave_disfarcada})`
+          : "Configurar a chave de IA"}
+        onClick={aoConfigurar} />
+      {configIA && !configIA.tem_chave && (
+        <span className="-ml-2 h-1.5 w-1.5 rounded-full bg-amber-400"
+          title="sem chave de IA" />
+      )}
+      <IconeBotao icone={Ic.Desfazer} dica="Desfazer (Ctrl+Z)"
+        onClick={() => andarHistorico(-1)} disabled={!navegavel.atras} />
+      <IconeBotao icone={Ic.Refazer} dica="Refazer (Ctrl+Shift+Z)"
+        onClick={() => andarHistorico(1)} disabled={!navegavel.frente} />
+      <span className={`text-[10px] ${sujo ? "text-amber-400" : "text-emerald-500"}`}>
+        {salvando ? "salvando…" : sujo ? "alterações pendentes" : "✓ tudo salvo"}
+      </span>
+      <Botao variante="normal" icone={Ic.Salvar} onClick={aoSalvar}
+        disabled={!projeto} dica="Ctrl+S">Salvar</Botao>
+      <Botao variante="forte" icone={Ic.Exportar} onClick={aoExportar}
+        disabled={!projeto}>EXPORTAR</Botao>
+    </header>
+  );
+}
+
+function Biblioteca({ lista, projeto, abrir, importar, ocupado, setLista }) {
+  const entrada = useRef(null);
+  const [sobre, setSobre] = useState(false);
+  return (
+    <aside className="flex w-[232px] shrink-0 flex-col border-r border-zinc-800 bg-zinc-900/40">
+      <div className="border-b border-zinc-800 p-3">
+        <div onDragOver={(e) => { e.preventDefault(); setSobre(true); }}
+          onDragLeave={() => setSobre(false)}
+          onDrop={(e) => {
+            e.preventDefault(); setSobre(false);
+            importar(e.dataTransfer.files?.[0]);
+          }}
+          onClick={() => entrada.current?.click()}
+          className={`grid cursor-pointer place-items-center rounded-lg border
+            border-dashed p-5 text-center transition
+            ${sobre ? "border-emerald-400 bg-emerald-500/10"
+              : "border-zinc-700 hover:border-zinc-500"}`}>
+          <Ic.Upload t={20} className="mb-1.5 text-zinc-500" />
+          <p className="text-[11px] text-zinc-300">
+            {ocupado === "importar" ? "importando…" : "Arraste um vídeo"}
+          </p>
+          <p className="text-[9px] text-zinc-600">ou clique para escolher</p>
+        </div>
+        <input ref={entrada} type="file" accept="video/*" className="hidden"
+          onChange={(e) => importar(e.target.files?.[0])} />
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        <h3 className="mb-1.5 px-1 text-[10px] font-semibold uppercase
+          tracking-[.14em] text-zinc-500">Projetos</h3>
+        {lista.length === 0 && (
+          <p className="px-1 text-[10px] text-zinc-600">nenhum ainda</p>
+        )}
+        {lista.map((p) => (
+          <div key={p.id} className="group relative">
+            <button onClick={() => abrir(p.id)}
+              className={`mb-1 w-full rounded-md border px-2 py-1.5 text-left transition
+                ${projeto?.id === p.id
+                  ? "border-emerald-500/60 bg-emerald-500/10"
+                  : "border-transparent hover:bg-zinc-800"}`}>
+              <p className="truncate text-[11px] text-zinc-200">{p.nome}</p>
+              <p className="font-mono text-[9px] text-zinc-600">
+                {p.video?.duracao?.toFixed(1)}s · {p.video?.largura}×{p.video?.altura}
+              </p>
+              <div className="mt-1 flex gap-1">
+                {[["proxy", "P"], ["transcricao", "T"], ["galeria", "G"], ["render", "R"]]
+                  .map(([k, s]) => (
+                    <span key={k} title={k}
+                      className={`grid h-3 w-3 place-items-center rounded-sm text-[7px]
+                        ${p.etapas?.[k] ? "bg-emerald-500/80 text-zinc-950"
+                          : "bg-zinc-800 text-zinc-600"}`}>{s}</span>
+                  ))}
+              </div>
+            </button>
+            <button title="remover projeto"
+              onClick={async (e) => {
+                e.stopPropagation();
+                if (!confirm(`Remover o projeto "${p.nome}"? O vídeo original vai junto.`)) return;
+                await api.apagar(p.id);
+                setLista(await api.projetos());
+              }}
+              className="absolute right-1 top-1 hidden rounded p-1 text-zinc-500
+                hover:bg-red-500/20 hover:text-red-300 group-hover:block">
+              <Ic.Lixeira t={11} />
+            </button>
+          </div>
+        ))}
+      </div>
+    </aside>
+  );
+}
+

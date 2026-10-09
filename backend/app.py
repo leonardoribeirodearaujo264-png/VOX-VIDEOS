@@ -1,0 +1,1581 @@
+"""VOX Videos — API local.
+
+Expoe o pipeline do motor, em motor/ (transcricao
+palavra a palavra, presets de legenda, rastreio de rosto, marca d'agua, QC)
+em vez de reimplementar. Tudo roda nesta maquina; nenhuma chamada sai daqui.
+
+Regra nao negociavel: o video de origem nunca e alterado. Toda edicao vive no
+project.json e so se materializa em renders/.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import unicodedata
+import uuid
+from datetime import datetime
+from pathlib import Path
+
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "motor"))
+import caminhos  # noqa: E402
+import cofre  # noqa: E402
+import chat as chat_ia  # noqa: E402
+import composicao  # noqa: E402
+import elementos  # noqa: E402
+import ferramentas  # noqa: E402
+import grafo  # noqa: E402
+import ia  # noqa: E402
+import ia_edicao  # noqa: E402
+import layout  # noqa: E402
+import licenca as lic  # noqa: E402
+import matte  # noqa: E402
+import motor  # noqa: E402
+import prompt as interpretador  # noqa: E402
+import tarefas  # noqa: E402
+import tempo  # noqa: E402
+import versoes  # noqa: E402
+
+# Formatos de saida. O vertical e o padrao (Reels, TikTok, Shorts); o 16:9
+# e o YouTube normal. Tudo que posiciona legenda, marca e elemento calcula em
+# PORCENTAGEM destes numeros, entao trocar o formato reposiciona a edicao
+# inteira sem mexer em preset nenhum.
+FORMATOS = {
+    "9:16": {"larg": 1080, "alt": 1920, "nome": "Vertical",
+             "onde": "Reels, TikTok, Shorts"},
+    "16:9": {"larg": 1920, "alt": 1080, "nome": "YouTube",
+             "onde": "YouTube, apresentacao, TV"},
+    "1:1": {"larg": 1080, "alt": 1080, "nome": "Quadrado",
+            "onde": "feed do Instagram, LinkedIn"},
+}
+
+
+def dimensoes(formato: str | None) -> tuple[int, int]:
+    f = FORMATOS.get(formato or "9:16", FORMATOS["9:16"])
+    return f["larg"], f["alt"]
+
+
+RAIZ = caminhos.RAIZ
+PROJETOS = caminhos.PROJETOS
+PRESETS_APP = caminhos.PRESETS_APP
+PRESETS_LEG = motor.PRESETS_LEG
+ENV = motor.ENV
+
+caminhos.garantir_pastas()
+
+# Fontes servidas ao navegador: o preview ao vivo precisa desenhar com a MESMA
+# familia que o libass usa no render, senao o usuario escolhe uma coisa e
+# recebe outra.
+FONTES_DIR = caminhos.FONTES
+
+# Familias oferecidas no editor. A chave e o nome da FAMILIA como o libass
+# resolve (Fontname no ASS) e como o CSS pede no preview -- precisam bater
+# nos dois, senao o usuario escolhe uma fonte e recebe outra.
+#
+# As de _fontes/ viajam com o produto. As do sistema sao um bonus: entram
+# quando existem e somem quando nao -- e por isso que nenhum preset padrao
+# depende delas.
+_PROPRIAS = {
+    "Anton": "Anton.ttf", "Bangers": "Bangers.ttf",
+    "Bebas Neue": "BebasNeue.ttf", "Inter": "Inter.ttf",
+    "Inter Tight": "InterTight.ttf", "JetBrains Mono": "JetBrainsMono.ttf",
+    "Luckiest Guy": "LuckiestGuy.ttf", "Oswald": "Oswald.ttf",
+    "Poppins": "Poppins-Bold.ttf", "Poppins Black": "Poppins-Black.ttf",
+    "Poppins ExtraBold": "Poppins-ExtraBold.ttf",
+    "Instrument Serif": "InstrumentSerif.ttf",
+    "Montserrat ExtraBold": "Montserrat-ExtraBold.ttf",
+}
+_DO_SISTEMA = {
+    "Impact": "impact.ttf", "Segoe UI Black": "seguibl.ttf",
+    "Segoe UI Semibold": "seguisb.ttf", "Segoe UI": "segoeui.ttf",
+    "Segoe UI Emoji": "seguiemj.ttf", "Segoe Script": "segoesc.ttf",
+    "Segoe Print": "segoepr.ttf", "Ink Free": "Inkfree.ttf",
+    "Arial": "arialbd.ttf", "Bahnschrift": "bahnschrift.ttf",
+}
+FONTES = {n: FONTES_DIR / a for n, a in _PROPRIAS.items()}
+for _n, _a in _DO_SISTEMA.items():
+    _achada = caminhos.fonte_do_sistema(_a)
+    if _achada:
+        FONTES[_n] = _achada
+
+app = FastAPI(title="VOX Videos")
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
+                   allow_headers=["*"])
+
+
+# ----------------------------------------------------------------- infra ----
+def ff(args: list[str], timeout: int = 1800) -> subprocess.CompletedProcess:
+    return motor.ff(args, timeout)
+
+
+def ffprobe_json(path: Path) -> dict:
+    r = motor.rodar(["ffprobe", "-v", "error", "-show_format", "-show_streams",
+                     "-of", "json", str(path)])
+    return json.loads(r.stdout or "{}")
+
+
+def proj_dir(pid: str) -> Path:
+    d = PROJETOS / pid
+    if not d.exists():
+        raise HTTPException(404, "projeto nao encontrado: %s" % pid)
+    return d
+
+
+def ler(pid: str) -> dict:
+    return json.loads((proj_dir(pid) / "project.json").read_text(encoding="utf-8"))
+
+
+def alinhar_cortes(p: dict) -> dict:
+    """Prende os cortes na grade de quadros do projeto, uma vez so.
+
+    FONTE UNICA. Toda rota que mexe em corte -- o PATCH do editor, a remocao
+    de silencios, a edicao automatica, o chat -- termina aqui, em gravar().
+    Alinhar neste ponto significa que o valor alinhado e o unico que existe:
+    o que esta em disco, o que o ffmpeg le e o que o navegador desenha sao o
+    mesmo numero. O frontend nao recalcula nada.
+
+    Alem do instante, guardamos o INDICE DO QUADRO. Um inteiro nao tem erro
+    de representacao: 14.1 em float e 14.099999999999999, e somar isso em
+    varios lugares acumula. `quadro_inicio: 423` nao tem para onde deslizar,
+    e deixa obvio, lendo o project.json, que o corte esta na grade.
+    """
+    fps = float(((p.get("video") or {}).get("fps")) or 0)
+    cortes = p.get("cortes")
+    if not cortes or fps <= 0:
+        return p
+    fora = []
+    for c in cortes:
+        if not isinstance(c, dict):
+            c = {"inicio": float(c[0]), "fim": float(c[1])}
+        d = dict(c)
+        d["inicio"] = tempo.quantizar(d.get("inicio", 0), fps)
+        d["fim"] = tempo.quantizar(d.get("fim", 0), fps)
+        d["quadro_inicio"] = int(round(d["inicio"] * fps))
+        d["quadro_fim"] = int(round(d["fim"] * fps))
+        fora.append(d)
+    p["cortes"] = fora
+    return p
+
+
+def encaixe_padrao(p: dict) -> dict:
+    """Garante o campo `encaixe` em cada midia, sem mudar projeto antigo.
+
+    Item que JA EXISTE e nao tem o campo recebe "cover" -- era o que o
+    preview fazia com object-cover fixo, e abrir um projeto de ontem nao pode
+    reposicionar nada. Item NOVO (imagem) recebe "contain", porque manchete
+    cortada nao serve para nada.
+
+    A diferenca entre os dois casos e o campo `_novo`, que a rota de upload
+    marca e esta funcao consome.
+    """
+    def ajustar(item, tipo):
+        if not isinstance(item, dict):
+            return item
+        if item.pop("_novo", False) and "encaixe" not in item:
+            item["encaixe"] = layout.PADRAO_NOVO.get(tipo, "contain")
+        elif "encaixe" not in item:
+            item["encaixe"] = layout.PADRAO_ANTIGO
+        elif item["encaixe"] not in layout.MODOS:
+            item["encaixe"] = layout.PADRAO_ANTIGO
+        return item
+
+    fundo = p.get("fundo")
+    if isinstance(fundo, dict) and fundo.get("arquivo"):
+        ajustar(fundo, "imagem" if fundo.get("modo") == "imagem" else "video")
+    p["cenas"] = [ajustar(c, "cena") for c in (p.get("cenas") or [])]
+    return p
+
+
+def gravar(pid: str, p: dict) -> dict:
+    alinhar_cortes(p)
+    encaixe_padrao(p)
+    p["atualizado_em"] = datetime.now().isoformat(timespec="seconds")
+    (proj_dir(pid) / "project.json").write_text(
+        json.dumps(p, indent=2, ensure_ascii=False), encoding="utf-8")
+    return p
+
+
+def dados_video(path: Path) -> dict:
+    d = ffprobe_json(path)
+    fmt = d.get("format") or {}
+    st = d.get("streams") or []
+    v = next((s for s in st if s.get("codec_type") == "video"), {})
+    a = next((s for s in st if s.get("codec_type") == "audio"), None)
+    rot = 0
+    for sd in v.get("side_data_list") or []:
+        if sd.get("rotation") is not None:
+            rot = int(sd["rotation"])
+    w, h = int(v.get("width", 0)), int(v.get("height", 0))
+    if rot in (90, -90, 270, -270):
+        w, h = h, w
+    fr = (v.get("r_frame_rate") or "0/1").split("/")
+    fps = round(float(fr[0]) / float(fr[1]), 3) if len(fr) == 2 and float(fr[1]) else 0
+    return {"duracao": round(float(fmt.get("duration", 0) or 0), 3),
+            "largura": w, "altura": h, "fps": fps, "rotacao": rot,
+            "codec": v.get("codec_name"), "tem_audio": bool(a),
+            # Atraso da trilha de audio em relacao ao video, como o arquivo
+            # declara. Gravacao de celular costuma ter 100-200ms: o microfone
+            # comeca depois da camera. Sem repor isso no corte, a fala sai
+            # adiantada em relacao a imagem no arquivo final.
+            "audio_inicio": round(float((a or {}).get("start_time") or 0), 6),
+            "hdr": v.get("color_transfer") in ("arib-std-b67", "smpte2084"),
+            "tamanho_mb": round(int(fmt.get("size", 0) or 0) / 1048576, 1)}
+
+
+PROJETO_BASE = {
+    "formato": "9:16",
+    "etapas": {"proxy": False, "transcricao": False, "galeria": False,
+               "render": False},
+    "legenda": {"estilo": None, "ajustes": {}, "ativa": True},
+    "marca": {"ativa": False, "arroba": "", "pos": "sup-esq",
+              "tamanho": 34, "opacidade": 0.78, "estilo": "pilula",
+              "cor": "FFFFFF", "cor_fundo": "000000",
+              "fonte": "Montserrat ExtraBold", "sublinha": "", "logo": None,
+              "x": None, "y": None},
+    # remover_silencios nasce LIGADO: o produto se vende como edicao
+    # automatica, e "Fazer tudo" num projeto novo com ele desligado termina
+    # sem cortar nada -- o cliente ve a barra completar e o video intacto, e
+    # conclui que o app nao funciona. Medido em 08/10/2026 num projeto novo:
+    # 0 silencios, 0 cortes, 1 bloco de 35,36s. Projeto ja existente mantem o
+    # que tiver gravado; isto so vale para os criados daqui em diante.
+    "auto": {"remover_silencios": True, "silencio_limiar": -32,
+             "silencio_minimo": 0.8, "silencio_margem": 0.15,
+             "normalizar": True, "reduzir_ruido": False,
+             "melhorar_voz": False, "zoom_dinamico": False,
+             "zoom_intensidade": 1.06, "cortar_pontas": False},
+    "cortes": [],
+    "preview": {"qualidade": "equilibrada"},
+    "fundo": dict(composicao.FUNDO_PADRAO),
+    "cenas": [],
+    "elementos": [],
+    "render": {"qualidade": "alta", "fps": None, "hardware": "auto"},
+}
+
+
+def exigir_livre(pid: str) -> None:
+    """Uma tarefa pesada por projeto.
+
+    Duas exportacoes do mesmo projeto escrevem no MESMO renders/final.mp4 ao
+    mesmo tempo: a segunda corrompe o arquivo que a primeira esta fechando, e
+    quem clicou recebe um MP4 sem moov atom. Mesmo motivo vale para
+    transcricao e edicao automatica, que disputam captions/.
+    """
+    ativas = tarefas.do_projeto(pid)
+    if ativas:
+        raise HTTPException(
+            409, "ja existe uma tarefa deste projeto em andamento: %s"
+                 % ativas[0]["tipo"])
+
+
+def com_padroes(p: dict) -> dict:
+    """Projetos criados antes de um campo existir continuam abrindo."""
+    for k, v in PROJETO_BASE.items():
+        if k not in p:
+            p[k] = json.loads(json.dumps(v))
+        elif isinstance(v, dict) and isinstance(p[k], dict):
+            for k2, v2 in v.items():
+                p[k].setdefault(k2, v2)
+    return p
+
+
+def conferir_etapas(p: dict) -> dict:
+    """O disco manda, nao o flag.
+
+    `etapas` e so um resumo para a interface. Se ele divergir do que existe em
+    disco — arquivo gerado por fora, pasta limpa na mao, render apagado — quem
+    vale e o arquivo. Sem isto a galeria dizia "gere o frame" com os PNGs ja
+    prontos ao lado.
+    """
+    d = PROJETOS / p["id"]
+    p["etapas"] = {
+        **p.get("etapas", {}),
+        "proxy": (d / "proxy" / "preview.mp4").exists(),
+        "transcricao": (d / "captions" / "transcript.json").exists(),
+        "galeria": (d / "thumbnails" / "frame_base.png").exists(),
+        "render": (d / "renders" / "final.mp4").exists(),
+    }
+    return p
+
+
+# ------------------------------------------------------------- endpoints ----
+@app.get("/api/saude")
+def saude():
+    r = motor.rodar(["ffmpeg", "-version"])
+    caps = motor.capacidades()
+    return {"ok": True,
+            "ffmpeg": (r.stdout or "").splitlines()[0] if r.returncode == 0 else None,
+            "python": sys.version.split()[0],
+            "projetos": PROJETOS.exists(),
+            "encoder": caps["nome"], "aviso": caps["aviso"]}
+
+
+@app.get("/api/capacidades")
+def capacidades():
+    # Os formatos vao junto para a interface nao manter uma segunda lista
+    # que envelhece em separado da daqui.
+    return {**motor.capacidades(),
+            "formatos": [{"id": k, **v} for k, v in FORMATOS.items()]}
+
+
+@app.get("/api/fontes.css")
+def fontes_css():
+    regras = []
+    for nome, caminho in FONTES.items():
+        if caminho.exists():
+            regras.append(
+                "@font-face{font-family:'%s';src:url('/api/fonte/%s') "
+                "format('truetype');font-display:swap;}"
+                % (nome, nome.replace(" ", "%20")))
+    return Response("\n".join(regras), media_type="text/css")
+
+
+@app.get("/api/fonte/{nome}")
+def fonte(nome: str):
+    f = FONTES.get(nome)
+    if not f or not f.exists():
+        raise HTTPException(404, "fonte indisponivel: %s" % nome)
+    return FileResponse(f, media_type="font/ttf")
+
+
+@app.get("/api/estilos")
+def estilos():
+    out = []
+    for f in sorted(PRESETS_LEG.glob("*.json")):
+        p = json.loads(f.read_text(encoding="utf-8"))
+        # o padrao salvo herda o id do preset de origem; sem isto ele
+        # aparecia duplicado na galeria
+        padrao = f.stem == "_meu_padrao"
+        out.append({"id": "_meu_padrao" if padrao else p.get("id", f.stem),
+                    "nome": ("MEU PADRAO (%s)" % p.get("nome", "")) if padrao
+                            else p.get("nome", f.stem),
+                    "descricao": ("Sua configuracao salva, derivada de %s."
+                                  % p.get("derivado_de", "?")) if padrao
+                                 else p.get("descricao", ""),
+                    "arquivo": f.name, "padrao": padrao, "params": p})
+    return out
+
+
+@app.get("/api/projetos")
+def listar():
+    out = []
+    for d in sorted(PROJETOS.iterdir(), reverse=True):
+        f = d / "project.json"
+        if d.is_dir() and f.exists():
+            p = conferir_etapas(com_padroes(json.loads(f.read_text(encoding="utf-8"))))
+            out.append({k: p.get(k) for k in
+                        ("id", "nome", "criado_em", "atualizado_em", "video",
+                         "etapas")})
+    return out
+
+
+@app.post("/api/projetos")
+async def criar(file: UploadFile = File(...)):
+    pid = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
+    d = PROJETOS / pid
+    for sub in ("source", "proxy", "captions", "thumbnails", "renders",
+                "midia"):
+        (d / sub).mkdir(parents=True, exist_ok=True)
+
+    # O iPhone manda o nome em NFC decomposto ("i" + acento combinante) e as
+    # vezes com espaco antes da extensao. Normalizar aqui evita um caminho que
+    # casa na listagem mas nao abre no ffmpeg.
+    nome = unicodedata.normalize("NFC", Path(file.filename or "video.mp4").name)
+    raiz, ext = os.path.splitext(nome)
+    nome = (raiz.strip().rstrip(".") or "video") + ext
+    dst = d / "source" / nome
+    with dst.open("wb") as f:
+        while chunk := await file.read(1 << 20):
+            f.write(chunk)
+
+    info = dados_video(dst)
+    if not info["largura"]:
+        shutil.rmtree(d, ignore_errors=True)
+        raise HTTPException(400, "arquivo sem stream de video")
+
+    p = {"id": pid, "nome": Path(nome).stem,
+         "criado_em": datetime.now().isoformat(timespec="seconds"),
+         "video": {"arquivo": nome, **info},
+         **json.loads(json.dumps(PROJETO_BASE))}
+    (d / "project.json").write_text(json.dumps(p, indent=2, ensure_ascii=False),
+                                    encoding="utf-8")
+    return p
+
+
+@app.get("/api/projetos/{pid}")
+def obter(pid: str):
+    return conferir_etapas(com_padroes(ler(pid)))
+
+
+@app.patch("/api/projetos/{pid}")
+async def atualizar(pid: str, patch: dict):
+    p = com_padroes(ler(pid))
+
+    def funde(dst: dict, src: dict):
+        for k, v in src.items():
+            # Convencao: dicionario VAZIO no patch significa "limpe isto".
+            # Sem ela nao havia como zerar legenda.ajustes: a fusao recursiva
+            # mantinha os ajustes do estilo anterior, e trocar de estilo
+            # arrastava tamanho e cor do estilo antigo para o novo. Mandar {}
+            # nao tinha outro significado possivel (era um no-op), entao nada
+            # se perde.
+            if isinstance(v, dict) and isinstance(dst.get(k), dict) and v:
+                funde(dst[k], v)
+            else:
+                dst[k] = v
+    funde(p, patch)
+    return conferir_etapas(gravar(pid, p))
+
+
+@app.delete("/api/projetos/{pid}")
+def remover(pid: str):
+    shutil.rmtree(proj_dir(pid), ignore_errors=True)
+    return {"ok": True}
+
+
+@app.post("/api/projetos/{pid}/proxy")
+def gerar_proxy(pid: str, refazer: bool = False):
+    """Copia leve do video para o navegador reproduzir.
+
+    Existe por dois motivos reais: o navegador nao decodifica HEVC (o que o
+    iPhone grava) e arquivos 4K travam nesta CPU. NAO existe para economizar
+    qualidade -- o original fica intacto em source/ e e dele que o render le.
+
+    O proxy antigo era fixo em 540x960 com CRF 30: 373 kbps, um dezoito avos
+    do bitrate da origem. Dava para editar, mas parecia que o app tinha
+    estragado o video. Agora acompanha a resolucao da origem ate 1080 de
+    largura; so acima disso reduz, que e o caso para o qual o proxy serve.
+    """
+    p = com_padroes(ler(pid))
+    d = proj_dir(pid)
+    src = d / "source" / p["video"]["arquivo"]
+    dst = d / "proxy" / "preview.mp4"
+    if dst.exists() and not refazer:
+        p["etapas"]["proxy"] = True
+        return gravar(pid, p)
+
+    # Tres niveis, medidos neste video (SSIM contra o original, 1080x1920):
+    #   480 CRF26 -> 0,956 | 1,4 MB  | decodificacao 1,0x
+    #   720 CRF22 -> 0,968 | 6,9 MB  | decodificacao 2,3x   <- padrao
+    #  1080 CRF20 -> 0,984 | 35,5 MB | decodificacao 5,1x
+    # O preview aparece em ~400px na tela: de 720 para 1080 o custo de
+    # decodificar DOBRA para ganhar 0,016 de SSIM que ninguem ve nesse
+    # tamanho. Numa CPU de 2012 isso era o bastante para engasgar.
+    NIVEIS = {"rapida": (480, "26"), "equilibrada": (720, "22"),
+              "alta": (1080, "20")}
+    q = (p.get("preview") or {}).get("qualidade") or "equilibrada"
+    lado, crf = NIVEIS.get(q, NIVEIS["equilibrada"])
+    v = p["video"]
+    larg, alt = int(v.get("largura") or 0), int(v.get("altura") or 0)
+    if larg and alt and max(larg, alt) <= (lado if larg < alt else lado * 16 // 9):
+        escala = "scale=trunc(iw/2)*2:trunc(ih/2)*2"   # ja cabe: so transcodifica
+    elif larg >= alt:
+        escala = "scale=%d:-2" % (lado * 16 // 9)
+    else:
+        escala = "scale=%d:-2" % lado
+
+    vf = escala
+    if v["hdr"]:
+        vf = motor.TONEMAP + "," + motor.SETPARAMS + "," + escala
+    t0 = time.time()
+    r = ff(["-y", "-i", str(src), "-vf", vf, "-c:v", "libx264", "-preset",
+            "veryfast", "-crf", crf, "-pix_fmt", "yuv420p",
+            "-colorspace", "bt709", "-color_primaries", "bt709",
+            "-color_trc", "bt709", "-color_range", "tv",
+            "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(dst)],
+           timeout=3600)
+    if r.returncode != 0 or not dst.exists():
+        raise HTTPException(500, "proxy falhou: " + r.stderr[-600:])
+    info = dados_video(dst)
+    p["etapas"]["proxy"] = True
+    p["proxy"] = {"arquivo": "preview.mp4", "segundos": round(time.time() - t0, 1),
+                  "largura": info["largura"], "altura": info["altura"],
+                  "tamanho_mb": info["tamanho_mb"]}
+    return gravar(pid, p)
+
+
+@app.get("/api/projetos/{pid}/midia/{tipo}")
+def midia(pid: str, tipo: str):
+    p = ler(pid)
+    d = proj_dir(pid)
+    if tipo == "proxy":
+        f = d / "proxy" / "preview.mp4"
+    elif tipo == "original":
+        f = d / "source" / p["video"]["arquivo"]
+    elif tipo == "render":
+        f = d / "renders" / "final.mp4"
+    else:
+        raise HTTPException(404, "tipo invalido")
+    if not f.exists():
+        raise HTTPException(404, "midia ausente: %s" % tipo)
+    return FileResponse(f, media_type="video/mp4")
+
+
+@app.get("/api/projetos/{pid}/cartao")
+def cartao(pid: str):
+    """Versao pequena do frame base, para os cards da galeria.
+
+    Os cards mostravam o PNG original de 1080x1920: 14 copias na tela davam
+    ~111 MB de bitmap decodificado e a interface inteira engasgava. Um JPEG de
+    220px resolve em ~15 KB, e o card nunca precisou de mais que isso.
+    """
+    d = proj_dir(pid)
+    pequeno = d / "thumbnails" / "frame_card.jpg"
+    if not pequeno.exists():
+        base = d / "thumbnails" / "frame_base.png"
+        if base.exists():
+            # ja houve a escolha caprichada de frame (rosto + luz)
+            r = ff(["-y", "-i", str(base), "-vf", "scale=220:-2",
+                    "-q:v", "4", str(pequeno)], timeout=120)
+        else:
+            # Sem o frame caprichado, tira um do proxy na hora. Antes os cards
+            # apareciam como retangulos cinza com texto de exemplo e pareciam
+            # quebrados; com um quadro real do proprio video eles ja servem
+            # para escolher, e o passo "Gerar" vira opcional.
+            p = com_padroes(ler(pid))
+            fonte = d / "proxy" / "preview.mp4"
+            if not fonte.exists():
+                fonte = d / "source" / p["video"]["arquivo"]
+            if not fonte.exists():
+                raise HTTPException(404, "sem video para gerar o cartao")
+            t = max(0.5, float(p["video"].get("duracao") or 2) * 0.3)
+            r = ff(["-y", "-ss", "%.2f" % t, "-i", str(fonte), "-frames:v", "1",
+                    "-vf", "scale=220:-2", "-q:v", "4", str(pequeno)], timeout=180)
+        if r.returncode != 0 or not pequeno.exists():
+            raise HTTPException(500, "nao consegui gerar o cartao")
+    return FileResponse(pequeno, media_type="image/jpeg")
+
+
+@app.get("/api/projetos/{pid}/arquivo/{sub}/{nome}")
+def arquivo(pid: str, sub: str, nome: str):
+    if sub not in ("thumbnails", "renders", "captions", "midia"):
+        raise HTTPException(404, "pasta invalida")
+    f = proj_dir(pid) / sub / nome
+    if not f.exists():
+        raise HTTPException(404, nome)
+    return FileResponse(f)
+
+
+# ------------------------------------------------------------ transcricao ----
+@app.post("/api/projetos/{pid}/transcrever")
+def transcrever(pid: str, opcoes: dict | None = None):
+    exigir_livre(pid)
+    opcoes = opcoes or {}
+    p = com_padroes(ler(pid))
+    d = proj_dir(pid)
+    src = d / "source" / p["video"]["arquivo"]
+    destino = d / "captions" / "transcript.json"
+
+    def trabalho(t):
+        t.etapa(0, "extraindo audio e reconhecendo a fala")
+        dados = motor.transcrever(src, destino,
+                                  opcoes.get("idioma", "pt"),
+                                  opcoes.get("modelo", "small"))
+        t.etapa(1, "gravando no projeto")
+        q = com_padroes(ler(pid))
+        q["etapas"]["transcricao"] = True
+        q["transcricao"] = {"palavras": len(dados["words"]),
+                            "idioma": dados["idioma"], "modelo": dados["modelo"]}
+        gravar(pid, q)
+        return {"palavras": len(dados["words"])}
+
+    return tarefas.iniciar("transcrever",
+                           ["Reconhecendo a fala", "Gravando no projeto"],
+                           trabalho, pid)
+
+
+@app.get("/api/projetos/{pid}/transcricao")
+def ver_transcricao(pid: str):
+    f = proj_dir(pid) / "captions" / "transcript.json"
+    if not f.exists():
+        return {"words": []}
+    return json.loads(f.read_text(encoding="utf-8"))
+
+
+@app.put("/api/projetos/{pid}/transcricao")
+def editar_transcricao(pid: str, corpo: dict):
+    """O usuario corrige o texto; os tempos continuam sendo os do Whisper.
+    Palavra apagada some da legenda, mas o audio nao e alterado."""
+    f = proj_dir(pid) / "captions" / "transcript.json"
+    atual = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    palavras = []
+    for w in corpo.get("words") or []:
+        texto = (w.get("text") or "").strip()
+        if not texto:
+            continue
+        palavras.append({"type": "word", "text": texto,
+                         "start": float(w["start"]), "end": float(w["end"])})
+    atual["words"] = palavras
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(atual, indent=2, ensure_ascii=False), encoding="utf-8")
+    return {"ok": True, "palavras": len(palavras)}
+
+
+# ---------------------------------------------------------------- galeria ----
+@app.post("/api/projetos/{pid}/galeria")
+def galeria(pid: str):
+    """Cards de estilo queimados pelo mesmo libass do render, sobre um frame
+    real deste video. O card nao e aproximacao: e o motor final num frame."""
+    exigir_livre(pid)
+    p = com_padroes(ler(pid))
+    d = proj_dir(pid)
+    src = d / "source" / p["video"]["arquivo"]
+    tr = d / "captions" / "transcript.json"
+
+    def trabalho(t):
+        t.etapa(0, "escolhendo o melhor frame do seu video")
+        args = [str(src), "--out-dir", str(d / "thumbnails")]
+        if tr.exists():
+            args += ["--transcript", str(tr)]
+        r = motor.ferramenta("caption_preview", *args)
+        if r.returncode != 0:
+            raise RuntimeError("galeria falhou: " + (r.stderr or "")[-700:])
+        t.etapa(1, "queimando os estilos no frame")
+        # o cartao pode ter sido tirado do proxy antes deste frame existir
+        (d / "thumbnails" / "frame_card.jpg").unlink(missing_ok=True)
+        q = com_padroes(ler(pid))
+        q["etapas"]["galeria"] = True
+        gravar(pid, q)
+        return {"cards": sorted(x.name for x in
+                                (d / "thumbnails").glob("preview_*.png"))}
+
+    return tarefas.iniciar("galeria",
+                           ["Escolhendo o frame", "Queimando os estilos"],
+                           trabalho, pid)
+
+
+# --------------------------------------------------------------- silencio ----
+@app.post("/api/projetos/{pid}/silencios")
+def analisar_silencios(pid: str):
+    p = com_padroes(ler(pid))
+    d = proj_dir(pid)
+    src = d / "source" / p["video"]["arquivo"]
+    a = p["auto"]
+    trechos = motor.silencios(src, float(a["silencio_limiar"]),
+                              float(a["silencio_minimo"]))
+    dur = float(p["video"]["duracao"])
+    fica = motor.manter(dur, trechos, float(a["silencio_margem"]))
+    nova = sum(b - x for x, b in fica)
+    return {"silencios": trechos, "blocos": fica,
+            "duracao_atual": round(dur, 2), "duracao_nova": round(nova, 2),
+            "economia": round(dur - nova, 2)}
+
+
+# ------------------------------------------------------- edicao automatica ----
+@app.post("/api/projetos/{pid}/auto")
+def edicao_automatica(pid: str):
+    """Faz tudo que da para fazer ANTES de renderizar, para o usuario revisar.
+    Nenhum pixel e escrito aqui: so analise e configuracao do projeto."""
+    exigir_livre(pid)
+    d = proj_dir(pid)
+    p = com_padroes(ler(pid))
+    src = d / "source" / p["video"]["arquivo"]
+    tr = d / "captions" / "transcript.json"
+
+    etapas = ["Analisando o audio", "Transcrevendo", "Montando os blocos",
+              "Aplicando o estilo", "Preparando os cards"]
+
+    def trabalho(t):
+        q = com_padroes(ler(pid))
+        t.etapa(0, "medindo silencios e nivel do audio")
+        a = q["auto"]
+        trechos = motor.silencios(src, float(a["silencio_limiar"]),
+                                  float(a["silencio_minimo"]))
+        dur = float(q["video"]["duracao"])
+        q["analise"] = {"silencios": trechos,
+                        "blocos": motor.manter(dur, trechos,
+                                               float(a["silencio_margem"]))}
+
+        t.etapa(1, "reconhecendo a fala")
+        if not tr.exists():
+            dados = motor.transcrever(src, tr)
+            q["etapas"]["transcricao"] = True
+            q["transcricao"] = {"palavras": len(dados["words"]),
+                                "idioma": dados["idioma"],
+                                "modelo": dados["modelo"]}
+
+        t.etapa(2, "agrupando as palavras em blocos de legenda")
+        if not q["legenda"].get("estilo"):
+            q["legenda"]["estilo"] = "01-reels-impacto"
+
+        t.etapa(3, "gerando a legenda no estilo escolhido")
+        motor.ass_do_projeto(q, tr, d / "captions" / "legenda.ass",
+                             *dimensoes(q.get("formato")))
+
+        t.etapa(4, "preparando os cards de estilo")
+        if not (d / "thumbnails" / "frame_base.png").exists():
+            motor.ferramenta("caption_preview", str(src), "--out-dir",
+                             str(d / "thumbnails"), "--transcript", str(tr))
+            q["etapas"]["galeria"] = True
+        gravar(pid, q)
+        return {"estilo": q["legenda"]["estilo"],
+                "silencios": len(q["analise"]["silencios"])}
+
+    return tarefas.iniciar("auto", etapas, trabalho, pid)
+
+
+# ----------------------------------------------------------------- export ----
+@app.post("/api/projetos/{pid}/exportar")
+def exportar(pid: str, opcoes: dict | None = None):
+    if not lic.ativa():
+        raise HTTPException(
+            402, "Para exportar é preciso ativar a licença. Abra a "
+                 "engrenagem e cole a chave que você recebeu na compra.")
+    exigir_livre(pid)
+    opcoes = opcoes or {}
+    d = proj_dir(pid)
+    p = com_padroes(ler(pid))
+    src = d / "source" / p["video"]["arquivo"]
+    tr = d / "captions" / "transcript.json"
+    saida = d / "renders" / "final.mp4"
+    saida.parent.mkdir(parents=True, exist_ok=True)
+
+    etapas = ["Salvando o projeto", "Conferindo as configuracoes",
+              "Transcrevendo", "Sincronizando a legenda",
+              "Recortando e montando as camadas",
+              "Renderizando", "Conferindo o arquivo"]
+
+    def trabalho(t):
+        q = com_padroes(ler(pid))
+        t.etapa(0, "gravando o estado do projeto")
+        q["render"].update({k: v for k, v in opcoes.items()
+                            if k in ("qualidade", "fps", "hardware")})
+        gravar(pid, q)
+
+        t.etapa(1, "conferindo encoder e destino")
+        caps = motor.capacidades()
+        alvo = q["render"].get("hardware", "auto")
+        escolhido = caps["escolhido"] if alvo == "auto" else alvo
+        larg, alt = dimensoes(q.get("formato"))
+
+        t.etapa(2, "garantindo a transcricao")
+        quer_legenda = q["legenda"].get("ativa", True) and q["legenda"].get("estilo")
+        if quer_legenda and not tr.exists():
+            dados = motor.transcrever(src, tr)
+            q["etapas"]["transcricao"] = True
+            q["transcricao"] = {"palavras": len(dados["words"]),
+                                "idioma": dados["idioma"],
+                                "modelo": dados["modelo"]}
+            gravar(pid, q)
+
+        t.etapa(3, "escrevendo a legenda palavra a palavra")
+        ass = motor.ass_do_projeto(q, tr, d / "captions" / "legenda.ass",
+                                   larg, alt) if quer_legenda else None
+
+        t.etapa(4, "montando marca d'agua e tratamento de audio")
+        marca_png = None
+        m = q.get("marca") or {}
+        tem_logo = m.get("estilo") == "logo" and m.get("logo")             and (d / "midia" / m["logo"]).exists()
+        if m.get("ativa") and ((m.get("arroba") or "").strip() or tem_logo):
+            marca_png = d / "captions" / "marca.png"
+            args_m = ["--out", str(marca_png),
+                      "--arroba", m.get("arroba") or "",
+                      "--estilo", m.get("estilo") or "pilula",
+                      "--pos", m["pos"],
+                      "--tamanho", str(int(m["tamanho"])),
+                      "--opacidade", str(float(m["opacidade"])),
+                      "--cor", m.get("cor") or "FFFFFF",
+                      "--cor-fundo", m.get("cor_fundo") or "000000",
+                      "--fonte", m.get("fonte") or "Montserrat ExtraBold",
+                      "--largura", str(larg), "--altura", str(alt)]
+            if m.get("sublinha"):
+                args_m += ["--sublinha", m["sublinha"]]
+            if m.get("x") is not None and m.get("y") is not None:
+                args_m += ["--x", str(float(m["x"])), "--y", str(float(m["y"]))]
+            if tem_logo:
+                args_m += ["--logo", str(d / "midia" / m["logo"])]
+            r = motor.ferramenta("watermark", *args_m)
+            if r.returncode != 0 or not marca_png.exists():
+                raise RuntimeError("marca falhou: " + (r.stderr or "")[-500:])
+
+        blocos = None
+        if q["auto"].get("remover_silencios"):
+            a = q["auto"]
+            trechos = motor.silencios(src, float(a["silencio_limiar"]),
+                                      float(a["silencio_minimo"]))
+            blocos = motor.manter(float(q["video"]["duracao"]), trechos,
+                                  float(a["silencio_margem"]))
+        ativos = [[float(c["inicio"]), float(c["fim"])]
+                  for c in (q.get("cortes") or []) if c.get("ativo", True)]
+        if ativos:
+            blocos = sorted(ativos)
+
+        # ---- recorte da pessoa, so quando ha fundo ou cena ----
+        fundo = {**composicao.FUNDO_PADRAO, **(q.get("fundo") or {})}
+        cenas_ok = {c["id"]: d / "midia" / c["arquivo"]
+                    for c in (q.get("cenas") or [])
+                    if c.get("arquivo") and (d / "midia" / c["arquivo"]).exists()}
+        # B-roll cobre a tela: nao precisa recortar ninguem. So a cena que
+        # fica ATRAS da pessoa exige o alfa -- e o recorte leva minutos.
+        cenas_atras = [c for c in (q.get("cenas") or [])
+                       if c.get("modo", "atras") != "cobrir"
+                       and c.get("id") in cenas_ok]
+        precisa_recorte = fundo["modo"] != "nenhum" or bool(cenas_atras)
+
+        caminho_matte = None
+        ganho_cm = None
+        if precisa_recorte:
+            if not matte.disponivel():
+                raise RuntimeError(
+                    "modelo de recorte ausente em _modelos/. Sem ele nao da "
+                    "para trocar o fundo nem pôr cena atras da pessoa.")
+            t.etapa(4, "recortando a pessoa (sem GPU, leva alguns minutos)")
+            caminho_matte = d / "midia" / "_alfa.mp4"
+            matte.gerar(src, caminho_matte, ENV,
+                        float(q["video"]["duracao"]),
+                        float(q["video"].get("fps") or 30),
+                        float(fundo["contencao"]), float(fundo["borda"]),
+                        passo=int((q.get("fundo") or {}).get("passo_recorte", 3)),
+                        progresso=lambda f: t.progresso_na_etapa(
+                            f, "recorte %d%%" % round(f * 100)))
+
+            if float(fundo["color_match"]) > 0 and fundo["modo"] != "nenhum":
+                # amostra poucos quadros: a media de cor de uma cena nao muda
+                # o bastante para justificar ler o video inteiro
+                dur = float(q["video"]["duracao"])
+                inst = [dur * k for k in (0.15, 0.35, 0.55, 0.75)]
+                media_pessoa = matte.medias_de_cor(src, ENV, inst)
+                if fundo["modo"] == "cor":
+                    media_fundo = composicao.hex_para_rgb(fundo["cor"])
+                elif fundo["modo"] == "desfoque":
+                    media_fundo = media_pessoa
+                else:
+                    cam = d / "midia" / (fundo.get("arquivo") or "")
+                    media_fundo = (matte.medias_de_cor(cam, ENV, [0.0])
+                                   if cam.exists() else media_pessoa)
+                ganho_cm = composicao.ganho_color_match(
+                    media_pessoa, media_fundo, float(fundo["color_match"]))
+
+        caminho_fundo = None
+        if fundo["modo"] in ("imagem", "video") and fundo.get("arquivo"):
+            cand = d / "midia" / fundo["arquivo"]
+            if cand.exists():
+                caminho_fundo = cand
+
+        # cada elemento vira um PNG recolorido, com cache compartilhado
+        #
+        # O "id" vem da interface, mas um elemento pode chegar sem ele: de um
+        # project.json antigo, de um preset ou do interpretador de prompt.
+        # Antes isso estourava KeyError aos 57% do render -- depois do recorte
+        # e da transcricao, o trabalho caro ja feito e jogado fora por uma
+        # chave que da para preencher. Agora a posicao na lista serve de id, e
+        # e a MESMA chave que grafo.py procura.
+        pngs_el = {}
+        for i_el, el in enumerate(q.get("elementos") or []):
+            if not el.get("id"):
+                el["id"] = "el%d" % i_el
+            if el.get("icone") not in elementos.disponiveis():
+                continue
+            cache = RAIZ / "_elementos" / "cache"
+            cache.mkdir(parents=True, exist_ok=True)
+            nome = "%s_%s_%d_%.1f_%.2f.png" % (
+                el["icone"], str(el.get("cor", "FFFFFF")).lstrip("#").upper(),
+                int(el.get("tamanho", 180)), float(el.get("espessura", 2.2)),
+                float(el.get("sombra", 0.45)))
+            f = cache / nome
+            if not f.exists():
+                r = motor.ferramenta(
+                    "elemento", "--icone", el["icone"], "--out", str(f),
+                    "--tamanho", str(int(el.get("tamanho", 180))),
+                    "--cor", str(el.get("cor", "FFFFFF")),
+                    "--espessura", str(float(el.get("espessura", 2.2))),
+                    "--sombra", str(float(el.get("sombra", 0.45))))
+                if r.returncode != 0 or not f.exists():
+                    raise RuntimeError("elemento %s falhou: %s"
+                                       % (el["icone"], (r.stderr or "")[-300:]))
+            pngs_el[el["id"]] = f
+
+        entradas, vf, _compondo = grafo.montar(
+            q, ass, marca_png, blocos, larg, alt, caminho_matte,
+            caminho_fundo, cenas_ok, ganho_cm,
+            fontsdir=os.path.relpath(FONTES_DIR, d / "captions"),
+            pngs_elementos=pngs_el)
+        # Projeto importado antes de o campo existir nao tem audio_inicio.
+        # Descobrir agora e guardar: sem ele o corte ignora o atraso da
+        # trilha e a fala sai adiantada em relacao a imagem.
+        if q["video"].get("audio_inicio") is None:
+            try:
+                q["video"]["audio_inicio"] = dados_video(src).get(
+                    "audio_inicio", 0.0)
+                gravar(pid, q)
+            except Exception:
+                q["video"]["audio_inicio"] = 0.0
+        af = motor.filtro_audio(
+            q, blocos, float((q["video"] or {}).get("fps") or 0))
+
+        t.etapa(5, "renderizando")
+        # as entradas extras (alfa, cenario, cenas, marca) vem do grafo, na
+        # ordem exata em que ele numerou os filtros
+        args = ["-y", "-i", str(src)]
+        for e in entradas:
+            args += e
+        filtros = vf + (";" + af if q["video"].get("tem_audio") else "")
+        args += ["-filter_complex", filtros, "-map", "[v]"]
+        if q["video"].get("tem_audio"):
+            args += ["-map", "[a]", "-c:a", "aac", "-b:a", "192k"]
+        else:
+            args += ["-an"]
+        args += motor.params_encoder(q["render"].get("qualidade", "alta"),
+                                     escolhido)
+        if q["render"].get("fps"):
+            args += ["-r", str(q["render"]["fps"])]
+        # -shortest: com cenario em video e -stream_loop -1 a entrada e
+        # infinita, e sem isto o render nunca terminaria
+        args += ["-shortest",
+                 "-colorspace", "bt709", "-color_primaries", "bt709",
+                 "-color_trc", "bt709", "-color_range", "tv",
+                 "-movflags", "+faststart", "-progress", "pipe:1", "-nostats",
+                 str(saida)]
+
+        total = sum(b - a for a, b in blocos) if blocos \
+            else float(q["video"]["duracao"])
+        # cwd na pasta das legendas: o filtro `ass=` recebe so o nome do
+        # arquivo, sem caminho para escapar no filtergraph
+        # stderr vai para ARQUIVO, nunca para um pipe: lendo so o stdout
+        # atras do progresso, o buffer do stderr enchia com os avisos do
+        # libass (um por dialogo) e o ffmpeg travava no fim do render, sem
+        # erro nenhum, esperando alguem esvaziar o cano.
+        log = d / "renders" / "ffmpeg.log"
+        with log.open("w", encoding="utf-8", errors="replace") as ferr:
+            proc = subprocess.Popen(["ffmpeg", "-hide_banner", *args],
+                                    stdout=subprocess.PIPE, stderr=ferr,
+                                    text=True, env=ENV, cwd=str(d / "captions"))
+            for linha in proc.stdout:
+                m2 = re.match(r"out_time_us=(\d+)", linha.strip())
+                if m2 and total > 0:
+                    seg = int(m2.group(1)) / 1e6
+                    t.progresso_na_etapa(seg / total,
+                                         "%.1fs de %.1fs" % (seg, total))
+            proc.wait()
+        if proc.returncode != 0:
+            cauda = log.read_text(encoding="utf-8", errors="replace")
+            raise RuntimeError(
+                "render falhou:\n"
+                + "\n".join(cauda.strip().splitlines()[-12:]))
+
+        t.etapa(6, "conferindo o arquivo gerado")
+        info = dados_video(saida)
+        if not info["largura"] or info["duracao"] < 0.3:
+            raise RuntimeError("arquivo final invalido")
+        q = com_padroes(ler(pid))
+        q["etapas"]["render"] = True
+        q["ultimo_render"] = {"arquivo": "final.mp4", **info,
+                              "encoder": escolhido,
+                              "em": datetime.now().isoformat(timespec="seconds")}
+        gravar(pid, q)
+        return {"arquivo": "final.mp4", **info, "encoder": escolhido,
+                "pasta": str(saida.parent)}
+
+    return tarefas.iniciar("exportar", etapas, trabalho, pid)
+
+
+def aplicar_rotacao_exif(caminho: Path) -> bool:
+    """Gira a imagem de acordo com o EXIF e apaga a marca.
+
+    Foto de celular vem quase sempre na horizontal, com uma etiqueta EXIF
+    dizendo "gire isto". O navegador obedece a etiqueta ao exibir; o ffmpeg
+    NAO obedece ao compor. O resultado era uma foto certa no preview e
+    deitada no MP4 -- sem nada no projeto que explicasse a diferenca.
+
+    Girar de verdade no momento da importacao resolve dos dois lados: o
+    arquivo em disco passa a estar na orientacao em que sera usado, e nao
+    sobra etiqueta para alguem interpretar de um jeito diferente.
+    """
+    try:
+        from PIL import Image, ImageOps
+    except ImportError:
+        return False
+    try:
+        with Image.open(caminho) as im:
+            exif = im.getexif()
+            orient = exif.get(274) if exif else None
+            if not orient or orient == 1:
+                return False
+            corrigida = ImageOps.exif_transpose(im)
+            dados = corrigida.info
+            dados.pop("exif", None)
+            corrigida.save(caminho, **{k: v for k, v in dados.items()
+                                       if k in ("quality", "icc_profile")})
+        return True
+    except Exception as e:              # imagem quebrada nao derruba o upload
+        print("rotacao EXIF ignorada em %s: %s" % (caminho.name, e),
+              file=sys.stderr, flush=True)
+        return False
+
+
+@app.post("/api/projetos/{pid}/midia")
+async def enviar_midia(pid: str, alvo: str = "fundo", file: UploadFile = File(...)):
+    """Cenario de fundo ou cena de um trecho.
+
+    Fica em midia/ do projeto, ao lado do original -- nunca sobrescreve o
+    source. `alvo` e "fundo" ou "cena:<id>"; o que muda e so onde o caminho
+    vai parar no project.json.
+    """
+    d = proj_dir(pid)
+    nome = Path(file.filename or "midia.bin").name
+    seguro = re.sub(r"[^A-Za-z0-9._-]+", "_", nome)[:80] or "midia.bin"
+    dst = d / "midia" / seguro
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    with dst.open("wb") as f:
+        while chunk := await file.read(1 << 20):
+            f.write(chunk)
+
+    ext = dst.suffix.lower()
+    tipo = "video" if ext in (".mp4", ".mov", ".webm", ".mkv", ".m4v") else "imagem"
+    if tipo == "imagem":
+        aplicar_rotacao_exif(dst)
+    p = com_padroes(ler(pid))
+    if alvo == "fundo":
+        p["fundo"]["arquivo"] = seguro
+        p["fundo"]["_novo"] = True       # gravar() troca por `encaixe`
+        p["fundo"].pop("encaixe", None)
+        if p["fundo"].get("modo") not in ("imagem", "video"):
+            p["fundo"]["modo"] = tipo
+    elif alvo == "logo":
+        p["marca"]["logo"] = seguro
+        p["marca"]["estilo"] = "logo"
+    elif alvo.startswith("cena:"):
+        cid = alvo[5:]
+        for c in p.get("cenas") or []:
+            if c.get("id") == cid:
+                c["arquivo"] = seguro
+                c["tipo"] = tipo
+    return conferir_etapas(gravar(pid, p))
+
+
+@app.get("/api/projetos/{pid}/versoes")
+def listar_versoes(pid: str):
+    """Tres edicoes diferentes do mesmo material, para comparar e escolher."""
+    return versoes.montar(com_padroes(ler(pid)))
+
+
+@app.post("/api/projetos/{pid}/versoes/{vid}")
+def aplicar_versao(pid: str, vid: str):
+    p = com_padroes(ler(pid))
+    alvo = next((v for v in versoes.montar(p) if v["id"] == vid), None)
+    if alvo is None:
+        raise HTTPException(404, "versao desconhecida: %s" % vid)
+    return conferir_etapas(gravar(pid, versoes.aplicar(p, alvo)))
+
+
+@app.post("/api/projetos/{pid}/previas")
+def previas_versoes(pid: str):
+    """Renderiza um trecho curto de CADA uma das tres edicoes.
+
+    Tres descricoes de texto nao fazem ninguem decidir; tres videos fazem.
+    Sao ~6 s em 540x960 -- resolucao de comparacao, nao de entrega -- com a
+    legenda queimada e o ritmo de cada versao. Cada um sai em segundos em vez
+    dos minutos de um render inteiro.
+    """
+    exigir_livre(pid)
+    d = proj_dir(pid)
+    p = com_padroes(ler(pid))
+    src = d / "source" / p["video"]["arquivo"]
+    tr = d / "captions" / "transcript.json"
+    saidas = d / "thumbnails"
+
+    etapas = ["Garantindo a transcricao"] +              ["Montando: %s" % v["nome"] for v in versoes.montar(p)]
+
+    def trabalho(t):
+        q = com_padroes(ler(pid))
+
+        t.etapa(0, "sem transcricao a legenda nao tem o que escrever")
+        if not tr.exists():
+            dados = motor.transcrever(src, tr)
+            q["etapas"]["transcricao"] = True
+            q["transcricao"] = {"palavras": len(dados["words"]),
+                                "idioma": dados["idioma"],
+                                "modelo": dados["modelo"]}
+            gravar(pid, q)
+
+        # comeca num ponto com fala, nao no silencio da abertura
+        inicio = 0.0
+        try:
+            ws = json.loads(tr.read_text(encoding="utf-8")).get("words") or []
+            if ws:
+                inicio = max(0.0, float(ws[min(6, len(ws) - 1)]["start"]) - 0.3)
+        except Exception:
+            inicio = float(q["video"]["duracao"]) * 0.2
+        dur = min(6.0, max(2.0, float(q["video"]["duracao"]) - inicio))
+
+        feitos = []
+        for i, v in enumerate(versoes.montar(q)):
+            t.etapa(1 + i, v["nome"])
+            qv = versoes.aplicar(json.loads(json.dumps(q)), v)
+            lv, av = dimensoes(qv.get("formato"))
+            ass = motor.ass_do_projeto(
+                qv, tr, d / "captions" / ("_previa_%s.ass" % v["id"]), lv, av)
+
+            marca_png = None
+            m = qv.get("marca") or {}
+            if m.get("ativa") and (m.get("arroba") or "").strip():
+                marca_png = d / "captions" / ("_previa_marca_%s.png" % v["id"])
+                motor.ferramenta("watermark", "--out", str(marca_png),
+                                 "--arroba", m["arroba"],
+                                 "--estilo", m.get("estilo") or "pilula",
+                                 "--pos", m["pos"],
+                                 "--tamanho", str(int(m["tamanho"])),
+                                 "--opacidade", str(float(m["opacidade"])),
+                                 "--largura", str(lv), "--altura", str(av))
+                if not marca_png.exists():
+                    marca_png = None
+
+            # fundo e cena ficam de fora: sao material, nao edicao, e o
+            # recorte custaria minutos que a comparacao nao precisa
+            qv["fundo"] = dict(composicao.FUNDO_PADRAO)
+            qv["cenas"] = []
+            entradas, vf, _ = grafo.montar(
+                qv, ass, marca_png, None, 540, 960, None, None, {}, None,
+                fontsdir=os.path.relpath(FONTES_DIR, d / "captions"))
+
+            dst = saidas / ("previa_%s.mp4" % v["id"])
+            args = ["-y", "-ss", "%.2f" % inicio, "-t", "%.2f" % dur,
+                    "-i", str(src)]
+            for e in entradas:
+                args += e
+            af = motor.filtro_audio(qv, None)
+            filtros = vf + (";" + af if q["video"].get("tem_audio") else "")
+            args += ["-filter_complex", filtros, "-map", "[v]"]
+            if q["video"].get("tem_audio"):
+                args += ["-map", "[a]", "-c:a", "aac", "-b:a", "128k"]
+            else:
+                args += ["-an"]
+            args += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+                     "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+                     "-shortest", str(dst)]
+            r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error",
+                                *args], capture_output=True, text=True,
+                               env=ENV, cwd=str(d / "captions"), timeout=1800)
+            if r.returncode != 0:
+                raise RuntimeError("previa %s falhou: %s"
+                                   % (v["nome"], (r.stderr or "")[-400:]))
+            feitos.append({"id": v["id"], "arquivo": dst.name})
+
+        q = com_padroes(ler(pid))
+        q["previas"] = {"em": datetime.now().isoformat(timespec="seconds"),
+                        "inicio": round(inicio, 2), "duracao": round(dur, 2),
+                        "itens": feitos}
+        gravar(pid, q)
+        return {"previas": feitos}
+
+    return tarefas.iniciar("previas", etapas, trabalho, pid)
+
+
+@app.get("/api/elementos")
+def listar_elementos():
+    """Catalogo em categorias, so com o que existe em disco."""
+    return {"categorias": elementos.catalogo(),
+            "padrao": elementos.ELEMENTO_PADRAO}
+
+
+@app.get("/api/elemento.png")
+def elemento_png(icone: str, cor: str = "FFFFFF", tamanho: int = 180,
+                 espessura: float = 2.2, sombra: float = 0.45):
+    """Rasteriza um icone recolorido, com cache em disco.
+
+    O preview pede o mesmo PNG que o render usa -- um so desenho, duas pontas,
+    como ja e feito com legenda e marca.
+    """
+    # O nome do icone vira parte de um caminho de arquivo: so passa o que
+    # existe no catalogo. Sem isto, "../../algo" sairia da pasta.
+    if icone not in elementos.disponiveis():
+        raise HTTPException(404, "icone desconhecido: %s" % icone)
+    cor = cor.lstrip("#").upper()
+    if not re.fullmatch(r"[0-9A-F]{6}", cor):
+        raise HTTPException(422, "cor invalida: use RRGGBB em hexadecimal")
+    tamanho = max(16, min(1024, int(tamanho)))
+    espessura = max(0.5, min(8.0, float(espessura)))
+    sombra = max(0.0, min(1.0, float(sombra)))
+
+    cache = RAIZ / "_elementos" / "cache"
+    cache.mkdir(parents=True, exist_ok=True)
+    chave = "%s_%s_%d_%.1f_%.2f.png" % (icone, cor, tamanho, espessura, sombra)
+    f = cache / chave
+    if not f.exists():
+        r = motor.ferramenta("elemento", "--icone", icone, "--out", str(f),
+                             "--tamanho", str(tamanho), "--cor", cor,
+                             "--espessura", str(espessura),
+                             "--sombra", str(sombra))
+        if r.returncode != 0 or not f.exists():
+            # O stack trace do Python NAO vai para a interface: ele apareceu
+            # na tela do usuario como "RenderPMError: cannot import desired
+            # renderPM backend rlPyCairo", que nao diz a ninguem o que fazer.
+            # Aqui fica o diagnostico; o detalhe tecnico vai para o log.
+            bruto = (r.stderr or "")
+            print("elemento.png falhou (%s): %s" % (icone, bruto[-1500:]),
+                  file=sys.stderr, flush=True)
+            if "rlPyCairo" in bruto or "renderPM" in bruto:
+                raise HTTPException(
+                    503, "O componente que desenha os ícones não está "
+                         "instalado. Feche o editor e rode INSTALAR.bat uma "
+                         "vez para completar a instalação.")
+            raise HTTPException(500, "Não consegui desenhar o ícone '%s'. "
+                                     "O detalhe técnico está no log do "
+                                     "servidor." % icone)
+    return FileResponse(f, media_type="image/png")
+
+
+# ===========================================================================
+# Configuracao da IA.
+#
+# A chave do cliente NUNCA passa por aqui de volta: o GET devolve apenas se
+# existe uma chave e o disfarce ("sk-ant-...4Xy2"). Chave inteira voltando
+# para o navegador acaba em log, captura de tela ou historico do DevTools.
+# ===========================================================================
+# ===========================================================================
+# Licenca.
+#
+# Conferida offline (ver licenca.py). O ponto de controle e a EXPORTACAO, nao
+# a abertura: assim a pessoa consegue abrir, importar e ver o editor
+# funcionando antes de ativar -- e quem nao tem licenca nao produz arquivo.
+# Bloquear a abertura so geraria "nao abre" como primeiro contato.
+# ===========================================================================
+@app.get("/api/licenca")
+def ver_licenca():
+    return lic.estado()
+
+
+@app.post("/api/licenca")
+def ativar_licenca(corpo: dict):
+    try:
+        return {"ok": True, **lic.ativar(corpo.get("chave") or "")}
+    except lic.LicencaInvalida as e:
+        raise HTTPException(400, "%s %s" % (e, e.acao))
+    except cofre.CofreIndisponivel as e:
+        raise HTTPException(500, str(e))
+
+
+@app.get("/api/config")
+def config():
+    e = cofre.estado()
+    return {**e, "modelo": ia.MODELO_PADRAO, "provedor": ia.Anthropic.nome,
+            "consumo": ia.consumo(), "licenca": lic.estado()}
+
+
+@app.post("/api/config/chave")
+def salvar_chave(corpo: dict):
+    """Testa a chave contra a API de verdade e so entao guarda.
+
+    Testar antes e o que evita o pior caso: a pessoa cola a chave errada,
+    a tela diz "salvo", e o erro so aparece dez minutos depois, no meio de
+    uma edicao. O teste gasta poucos tokens (max_tokens=1).
+    """
+    valor = (corpo.get("chave") or "").strip()
+    if not valor:
+        raise HTTPException(400, "Cole a chave no campo antes de salvar.")
+    try:
+        r = ia.testar(valor)
+        cofre.guardar_chave(valor)
+    except ia.ErroIA as e:
+        raise HTTPException(400, "%s %s" % (e, e.acao))
+    except cofre.CofreIndisponivel as e:
+        raise HTTPException(500, str(e))
+    return {"ok": True, "testado_com": r["modelo"],
+            "segundos": r["segundos"], **cofre.estado()}
+
+
+@app.delete("/api/config/chave")
+def apagar_chave():
+    cofre.remover_chave()
+    return cofre.estado()
+
+
+@app.post("/api/config/testar")
+def testar_chave():
+    """Testa a chave JA guardada -- o botao 'testar conexao' da tela."""
+    try:
+        return {"ok": True, **ia.testar()}
+    except ia.ErroIA as e:
+        raise HTTPException(400, "%s %s" % (e, e.acao))
+
+
+# ===========================================================================
+# Edicao automatica por IA.
+#
+# Duas chamadas de proposito: a primeira PROPOE, a segunda aplica. O plano
+# mexe em corte, estilo e elementos de uma vez -- aplicar direto seria tirar
+# da pessoa a decisao sobre o proprio video.
+# ===========================================================================
+@app.post("/api/projetos/{pid}/ia/editar")
+def ia_editar(pid: str, corpo: dict | None = None):
+    corpo = corpo or {}
+    p = com_padroes(ler(pid))
+    d = proj_dir(pid)
+
+    tr = d / "captions" / "transcript.json"
+    palavras = []
+    if tr.exists():
+        try:
+            palavras = (json.loads(tr.read_text(encoding="utf-8"))
+                        .get("words") or [])
+        except (ValueError, OSError):
+            palavras = []
+
+    try:
+        r = ia_edicao.planejar(p, palavras)
+    except ia.ErroIA as e:
+        raise HTTPException(400, "%s %s" % (e, e.acao))
+
+    if not corpo.get("aplicar"):
+        return {**r, "aplicado": False}
+
+    patch = ia_edicao.plano_para_projeto(r["plano"], p)
+    for k, v in patch.items():
+        if isinstance(v, dict) and isinstance(p.get(k), dict):
+            p[k].update(v)
+        else:
+            p[k] = v
+    return {**r, "aplicado": True,
+            "projeto": conferir_etapas(gravar(pid, p))}
+
+
+# ===========================================================================
+# Chat de edicao.
+#
+# O laco de ferramentas vive em chat.py. Aqui montamos o `ctx`: as funcoes
+# que o editor JA usa para ler e gravar. Nenhuma logica nova -- as
+# ferramentas escrevem pelo mesmo caminho que os botoes.
+# ===========================================================================
+def _ctx_chat(pid: str):
+    d = proj_dir(pid)
+    estado = {"projeto": com_padroes(ler(pid))}
+
+    def projeto():
+        return estado["projeto"]
+
+    def palavras():
+        tr = d / "captions" / "transcript.json"
+        if not tr.exists():
+            return []
+        try:
+            return json.loads(tr.read_text(encoding="utf-8")).get("words") or []
+        except (ValueError, OSError):
+            return []
+
+    def aplicar(patch):
+        p = estado["projeto"]
+        for k, v in patch.items():
+            if isinstance(v, dict) and isinstance(p.get(k), dict):
+                p[k].update(v)
+            else:
+                p[k] = v
+        estado["projeto"] = conferir_etapas(gravar(pid, p))
+        return estado["projeto"]
+
+    def gravar_palavra(i, texto):
+        tr = d / "captions" / "transcript.json"
+        dados = json.loads(tr.read_text(encoding="utf-8"))
+        dados["words"][i]["text"] = texto
+        tr.write_text(json.dumps(dados, ensure_ascii=False), encoding="utf-8")
+
+    def tarefa(nome, args):
+        """Tarefas longas nao travam o chat: comecam e a barra mostra."""
+        if nome == "exportar":
+            r = exportar(pid, {k: v for k, v in (args or {}).items()
+                               if v is not None})
+            return "exportacao iniciada (tarefa %s)" % r.get("id")
+        if nome == "gerar_tres_versoes":
+            r = previas_versoes(pid)
+            return "gerando as tres previas (tarefa %s)" % r.get("id")
+        if nome == "escolher_versao":
+            aplicar_versao(pid, args.get("id"))
+            estado["projeto"] = com_padroes(ler(pid))
+            return "versao %s aplicada" % args.get("id")
+        raise ferramentas.ErroFerramenta("tarefa desconhecida: %s" % nome)
+
+    return d, {"projeto": projeto, "palavras": palavras, "aplicar": aplicar,
+               "gravar_palavra": gravar_palavra, "tarefa": tarefa}
+
+
+@app.post("/api/projetos/{pid}/chat")
+def chat(pid: str, corpo: dict):
+    """Stream de eventos do chat (SSE).
+
+    `texto` comeca um pedido; `resultados` retoma um laco que parou
+    esperando o navegador executar uma ferramenta dele.
+    """
+    from fastapi.responses import StreamingResponse
+    d, ctx = _ctx_chat(pid)
+    gerador = chat_ia.conversar(
+        pasta=d, projeto_fn=ctx["projeto"], palavras_fn=ctx["palavras"],
+        tempo=float(corpo.get("tempo") or 0),
+        texto=(corpo.get("texto") or "").strip() or None,
+        resultados=corpo.get("resultados"), ctx=ctx)
+    return StreamingResponse(gerador, media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache",
+                                      "X-Accel-Buffering": "no"})
+
+
+@app.get("/api/projetos/{pid}/chat")
+def chat_historico(pid: str):
+    return {"mensagens": chat_ia.historico(proj_dir(pid)),
+            "ferramentas": [{"nome": f["nome"], "onde": f["onde"]}
+                            for f in ferramentas.catalogo()]}
+
+
+@app.delete("/api/projetos/{pid}/chat")
+def chat_limpar(pid: str):
+    chat_ia.limpar(proj_dir(pid))
+    return {"ok": True}
+
+
+@app.post("/api/projetos/{pid}/prompt")
+def aplicar_prompt(pid: str, corpo: dict):
+    """Le um pedido em portugues e devolve as mudancas que entendeu.
+
+    Nao grava direto: devolve o patch e a lista do que entendeu, para a
+    interface mostrar antes. `aplicar: true` confirma.
+    """
+    p = com_padroes(ler(pid))
+    texto = (corpo.get("texto") or "").strip()
+    if not texto:
+        raise HTTPException(400, "sem texto")
+
+    # Com chave configurada, quem le o pedido e o modelo. Sem chave, o
+    # interpretador por regras -- o editor nunca fica sem a caixa de pedido,
+    # so fica menos esperto. A interface recebe `motor` para poder dizer
+    # QUAL dos dois respondeu: as regras acertam menos, e a pessoa tem de
+    # saber que esta vendo o resultado delas, nao de uma IA que falhou.
+    por = "regras"
+    uso = None
+    if ia.disponivel():
+        try:
+            r = ia_edicao.interpretar_pedido(texto, p)
+            patch = ia_edicao.plano_para_projeto(r["plano"], p)
+            diz, uso, por = r["entendido"], r["uso"], "ia"
+        except ia.ErroIA as e:
+            raise HTTPException(400, "%s %s" % (e, e.acao))
+    else:
+        patch, diz = interpretador.interpretar(texto, p)
+
+    if not diz:
+        return {"entendido": [], "patch": {}, "aplicado": False,
+                "motor": por, "uso": uso}
+    if corpo.get("aplicar"):
+        def funde(dst, src):
+            for k, v in src.items():
+                if isinstance(v, dict) and isinstance(dst.get(k), dict) and v:
+                    funde(dst[k], v)
+                else:
+                    dst[k] = v
+        funde(p, patch)
+        return {"entendido": diz, "patch": patch, "aplicado": True,
+                "motor": por, "uso": uso,
+                "projeto": conferir_etapas(gravar(pid, p))}
+    return {"entendido": diz, "patch": patch, "aplicado": False,
+            "motor": por, "uso": uso}
+
+
+@app.post("/api/projetos/{pid}/abrir-pasta")
+def abrir_pasta(pid: str):
+    d = proj_dir(pid) / "renders"
+    d.mkdir(exist_ok=True)
+    subprocess.Popen(["explorer", str(d)])
+    return {"ok": True, "pasta": str(d)}
+
+
+# ---------------------------------------------------------------- tarefas ----
+@app.get("/api/tarefas/{tid}")
+def ver_tarefa(tid: str):
+    t = tarefas.ver(tid)
+    if not t:
+        raise HTTPException(404, "tarefa nao encontrada")
+    return t
+
+
+# ---------------------------------------------------------------- presets ----
+@app.get("/api/presets")
+def listar_presets():
+    out = []
+    for f in sorted(PRESETS_APP.glob("*.json")):
+        try:
+            out.append(json.loads(f.read_text(encoding="utf-8")))
+        except Exception:
+            continue
+    return out
+
+
+@app.post("/api/presets")
+def salvar_preset(corpo: dict):
+    nome = (corpo.get("nome") or "").strip()
+    if not nome:
+        raise HTTPException(400, "preset sem nome")
+    slug = re.sub(r"[^a-z0-9]+", "-", nome.lower()).strip("-") or "preset"
+    d = {"id": slug, "nome": nome,
+         "criado_em": datetime.now().isoformat(timespec="seconds"),
+         "config": {k: corpo.get(k) for k in
+                    ("formato", "legenda", "marca", "auto", "render")}}
+    (PRESETS_APP / ("%s.json" % slug)).write_text(
+        json.dumps(d, indent=2, ensure_ascii=False), encoding="utf-8")
+    return d
+
+
+@app.delete("/api/presets/{slug}")
+def apagar_preset(slug: str):
+    f = PRESETS_APP / ("%s.json" % slug)
+    if f.exists():
+        f.unlink()
+    return {"ok": True}
+
+
+@app.post("/api/projetos/{pid}/aplicar-preset/{slug}")
+def aplicar_preset(pid: str, slug: str):
+    f = PRESETS_APP / ("%s.json" % slug)
+    if not f.exists():
+        raise HTTPException(404, "preset nao encontrado")
+    cfg = json.loads(f.read_text(encoding="utf-8")).get("config") or {}
+    p = com_padroes(ler(pid))
+    for k, v in cfg.items():
+        if v is None:
+            continue
+        if isinstance(v, dict) and isinstance(p.get(k), dict):
+            p[k].update(v)
+        else:
+            p[k] = v
+    return gravar(pid, p)
+
+
+# o build do frontend e servido pela mesma porta quando existir
+DIST = RAIZ / "frontend" / "dist"
+if DIST.exists():
+    app.mount("/", StaticFiles(directory=str(DIST), html=True), name="app")
+else:
+    # Sem o build, o backend subia normalmente e o navegador recebia um 404
+    # cru do FastAPI: para quem instalou, o app simplesmente "nao abre", sem
+    # nenhuma pista do motivo. A pagina abaixo diz o que falta e o que fazer.
+    @app.get("/")
+    def _sem_interface():
+        return Response(
+            """<!doctype html><html lang="pt-BR"><meta charset="utf-8">
+<title>VOX Videos</title>
+<style>
+ body{background:#0d0d12;color:#e8e8ef;font:16px/1.6 system-ui,sans-serif;
+      display:grid;place-items:center;min-height:100vh;margin:0;padding:24px}
+ div{max-width:520px}
+ h1{font-size:22px;margin:0 0 4px}
+ p{color:#a0a0b0}
+ code{background:#1b1b24;padding:2px 7px;border-radius:5px;color:#ffe600}
+</style>
+<div>
+ <h1>Falta construir a interface</h1>
+ <p>O motor do VOX Videos esta funcionando &mdash; so a tela do editor nao
+    foi gerada nesta instalacao.</p>
+ <p>Feche esta janela e rode <code>INSTALAR.bat</code> uma vez.
+    Ele prepara o que falta e abre o editor sozinho.</p>
+</div></html>""",
+            media_type="text/html; charset=utf-8", status_code=503)
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="127.0.0.1", port=8000, log_level="warning")

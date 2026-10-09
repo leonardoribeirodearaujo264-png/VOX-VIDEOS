@@ -1,0 +1,82 @@
+/* As fontes do render sao carregadas pelo index.html, direto do backend
+   (/api/fontes.css). Nao entram aqui por @import porque o PostCSS tentaria
+   resolve-las em build-time, e elas so existem com o servidor no ar. */
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root { color-scheme: dark; }
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  background: #0b0b0d;
+  color: #e7e7ea;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  overscroll-behavior: none;
+}
+
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #2a2a30; border-radius: 5px; }
+::-webkit-scrollbar-thumb:hover { background: #3a3a44; }
+
+/* slider: o Chrome nao aceita cor de trilha pelo CSS normal, entao o polegar
+   e desenhado a mao */
+.vox-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px; height: 13px;
+  border-radius: 50%;
+  background: #34d399;
+  border: 2px solid #0b0b0d;
+  cursor: pointer;
+}
+.vox-slider::-moz-range-thumb {
+  width: 11px; height: 11px;
+  border-radius: 50%;
+  background: #34d399;
+  border: 2px solid #0b0b0d;
+  cursor: pointer;
+}
+
+/* Animacoes da palavra ativa, equivalentes ao \t() do ASS:
+   pop encolhe do alvo ate 100%, bounce passa do alvo e assenta. */
+@keyframes vox-pop {
+  from { transform: scale(var(--vox-de, 1.14)); }
+  to   { transform: scale(1); }
+}
+@keyframes vox-bounce {
+  0%   { transform: scale(1); }
+  50%  { transform: scale(var(--vox-ate, 1.3)); }
+  100% { transform: scale(1); }
+}
+@keyframes vox-fade-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+.vox-fade { animation: vox-fade-in 140ms ease-out; }
+
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button { opacity: .35; }
+
+/* 0.8 -> alvo -> 1: o overshoot do Hormozi */
+@keyframes vox-mola {
+  0%   { transform: scale(.8); }
+  55%  { transform: scale(var(--vox-ate, 1.1)); }
+  100% { transform: scale(1); }
+}
+@keyframes vox-gigante {
+  from { transform: scale(1.3); }
+  to   { transform: scale(1); }
+}
+@keyframes vox-blur {
+  from { filter: blur(6px); opacity: .4; }
+  to   { filter: blur(0); opacity: 1; }
+}
+@keyframes vox-glow {
+  0%, 100% { filter: brightness(1); }
+  50%      { filter: brightness(1.35); }
+}

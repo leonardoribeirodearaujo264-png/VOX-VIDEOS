@@ -1,0 +1,409 @@
+{
+  "_comentario": [
+    "Casos compartilhados entre motor/layout.py e frontend/src/layout.js.",
+    "Divergiu, o teste quebra -- e e o unico jeito de garantir que a imagem",
+    "no preview e a imagem no MP4 ficam no mesmo lugar e do mesmo tamanho.",
+    "",
+    "Canvas de referencia: 1080x1920 (vertical) e 1920x1080 (YouTube).",
+    "Tolerancia nos testes: 0.001 px.",
+    "'quadro_principal' e o enquadramento do VIDEO de origem no quadro de saida -- regra diferente da de uma imagem solta, por isso tem casos proprios."
+  ],
+  "casos": [
+    {
+      "nome": "manchete 16:9 num quadro vertical, contain",
+      "midia": [
+        1920,
+        1080
+      ],
+      "canvas": [
+        1080,
+        1920
+      ],
+      "encaixe": "contain",
+      "esperado": {
+        "x": 0,
+        "y": 656.25,
+        "w": 1080,
+        "h": 607.5
+      },
+      "nota": "cabe pela largura; sobram faixas em cima e embaixo"
+    },
+    {
+      "nome": "a mesma manchete em cover: perde as laterais do texto",
+      "midia": [
+        1920,
+        1080
+      ],
+      "canvas": [
+        1080,
+        1920
+      ],
+      "encaixe": "cover",
+      "esperado": {
+        "x": -1166.666667,
+        "y": 0,
+        "w": 3413.333333,
+        "h": 1920
+      },
+      "nota": "x negativo de proposito: o excedente fica fora da tela"
+    },
+    {
+      "nome": "print quadrado num quadro vertical, contain",
+      "midia": [
+        1000,
+        1000
+      ],
+      "canvas": [
+        1080,
+        1920
+      ],
+      "encaixe": "contain",
+      "esperado": {
+        "x": 0,
+        "y": 420,
+        "w": 1080,
+        "h": 1080
+      }
+    },
+    {
+      "nome": "print quadrado em cover",
+      "midia": [
+        1000,
+        1000
+      ],
+      "canvas": [
+        1080,
+        1920
+      ],
+      "encaixe": "cover",
+      "esperado": {
+        "x": -420,
+        "y": 0,
+        "w": 1920,
+        "h": 1920
+      }
+    },
+    {
+      "nome": "video vertical no quadro vertical: contain e cover coincidem",
+      "midia": [
+        1080,
+        1920
+      ],
+      "canvas": [
+        1080,
+        1920
+      ],
+      "encaixe": "contain",
+      "esperado": {
+        "x": 0,
+        "y": 0,
+        "w": 1080,
+        "h": 1920
+      }
+    },
+    {
+      "nome": "video vertical no quadro vertical, cover",
+      "midia": [
+        1080,
+        1920
+      ],
+      "canvas": [
+        1080,
+        1920
+      ],
+      "encaixe": "cover",
+      "esperado": {
+        "x": 0,
+        "y": 0,
+        "w": 1080,
+        "h": 1920
+      }
+    },
+    {
+      "nome": "gravacao vertical indo para o YouTube, contain",
+      "midia": [
+        1080,
+        1920
+      ],
+      "canvas": [
+        1920,
+        1080
+      ],
+      "encaixe": "contain",
+      "esperado": {
+        "x": 656.25,
+        "y": 0,
+        "w": 607.5,
+        "h": 1080
+      },
+      "nota": "a pessoa aparece inteira; as laterais ficam para o fundo"
+    },
+    {
+      "nome": "livre nao ajusta nada: 1 pixel da midia vira 1 pixel do canvas",
+      "midia": [
+        800,
+        600
+      ],
+      "canvas": [
+        1080,
+        1920
+      ],
+      "encaixe": "livre",
+      "esperado": {
+        "x": 140,
+        "y": 660,
+        "w": 800,
+        "h": 600
+      }
+    },
+    {
+      "nome": "livre com escala 2",
+      "midia": [
+        800,
+        600
+      ],
+      "canvas": [
+        1080,
+        1920
+      ],
+      "encaixe": "livre",
+      "escala": 2.0,
+      "esperado": {
+        "x": -260,
+        "y": 360,
+        "w": 1600,
+        "h": 1200
+      }
+    },
+    {
+      "nome": "contain com escala 0.5: metade do tamanho que caberia",
+      "midia": [
+        1920,
+        1080
+      ],
+      "canvas": [
+        1080,
+        1920
+      ],
+      "encaixe": "contain",
+      "escala": 0.5,
+      "esperado": {
+        "x": 270,
+        "y": 808.125,
+        "w": 540,
+        "h": 303.75
+      }
+    },
+    {
+      "nome": "contain deslocado um decimo para a direita e para baixo",
+      "midia": [
+        1000,
+        1000
+      ],
+      "canvas": [
+        1080,
+        1920
+      ],
+      "encaixe": "contain",
+      "pos_x": 0.1,
+      "pos_y": 0.1,
+      "esperado": {
+        "x": 108,
+        "y": 612,
+        "w": 1080,
+        "h": 1080
+      }
+    },
+    {
+      "nome": "midia sem dimensao conhecida ocupa o canvas",
+      "midia": [
+        0,
+        0
+      ],
+      "canvas": [
+        1080,
+        1920
+      ],
+      "encaixe": "contain",
+      "esperado": {
+        "x": 0,
+        "y": 0,
+        "w": 1080,
+        "h": 1920
+      }
+    },
+    {
+      "nome": "encaixe desconhecido cai no comportamento antigo (cover)",
+      "midia": [
+        1920,
+        1080
+      ],
+      "canvas": [
+        1080,
+        1920
+      ],
+      "encaixe": "nao-existe",
+      "esperado": {
+        "x": -1166.666667,
+        "y": 0,
+        "w": 3413.333333,
+        "h": 1920
+      }
+    },
+    {
+      "nome": "panorama muito largo, contain: vira uma faixa fina",
+      "midia": [
+        4000,
+        500
+      ],
+      "canvas": [
+        1080,
+        1920
+      ],
+      "encaixe": "contain",
+      "esperado": {
+        "x": 0,
+        "y": 892.5,
+        "w": 1080,
+        "h": 135
+      }
+    }
+  ],
+  "ffmpeg": [
+    {
+      "encaixe": "contain",
+      "canvas": [
+        1080,
+        1920
+      ],
+      "contem": [
+        "force_original_aspect_ratio=decrease",
+        "pad=1080:1920"
+      ],
+      "nao_contem": [
+        "crop="
+      ]
+    },
+    {
+      "encaixe": "cover",
+      "canvas": [
+        1080,
+        1920
+      ],
+      "contem": [
+        "force_original_aspect_ratio=increase",
+        "crop=1080:1920"
+      ],
+      "nao_contem": [
+        "pad="
+      ]
+    },
+    {
+      "encaixe": "livre",
+      "canvas": [
+        1080,
+        1920
+      ],
+      "contem": [
+        "force_original_aspect_ratio=decrease"
+      ],
+      "nao_contem": [
+        "crop=",
+        "pad="
+      ]
+    }
+  ],
+  "quadro_principal": [
+    {
+      "nome": "vertical em quadro vertical, com fundo",
+      "midia": [
+        1080,
+        1920
+      ],
+      "canvas": [
+        1080,
+        1920
+      ],
+      "compondo": true,
+      "esperado": "cover"
+    },
+    {
+      "nome": "vertical indo para o YouTube, com fundo",
+      "midia": [
+        1080,
+        1920
+      ],
+      "canvas": [
+        1920,
+        1080
+      ],
+      "compondo": true,
+      "esperado": "contain"
+    },
+    {
+      "nome": "vertical indo para o YouTube, SEM fundo",
+      "midia": [
+        1080,
+        1920
+      ],
+      "canvas": [
+        1920,
+        1080
+      ],
+      "compondo": false,
+      "esperado": "cover"
+    },
+    {
+      "nome": "vertical em quadrado, com fundo",
+      "midia": [
+        1080,
+        1920
+      ],
+      "canvas": [
+        1080,
+        1080
+      ],
+      "compondo": true,
+      "esperado": "contain"
+    },
+    {
+      "nome": "diferenca de 2% nao troca de modo",
+      "midia": [
+        1080,
+        1920
+      ],
+      "canvas": [
+        1100,
+        1920
+      ],
+      "compondo": true,
+      "esperado": "cover"
+    },
+    {
+      "nome": "horizontal em quadro horizontal",
+      "midia": [
+        1920,
+        1080
+      ],
+      "canvas": [
+        1920,
+        1080
+      ],
+      "compondo": true,
+      "esperado": "cover"
+    },
+    {
+      "nome": "sem dimensao conhecida cai em cover",
+      "midia": [
+        0,
+        0
+      ],
+      "canvas": [
+        1920,
+        1080
+      ],
+      "compondo": true,
+      "esperado": "cover"
+    }
+  ]
+}
