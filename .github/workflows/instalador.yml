@@ -237,6 +237,9 @@ jobs:
         shell: pwsh
         env:
           VOX_SEGREDO_LICENCA: ${{ secrets.VOX_SEGREDO_LICENCA }}
+          # programa no D:, projetos no C:: discos DIFERENTES de proposito.
+          # Foi assim que a execucao #7 achou o export quebrando entre discos.
+          VOX_DIR_BASE: C:/VOXTeste-base
         run: |
           # PATH sem nada: prova que o app usa o SEU Python e o SEU FFmpeg,
           # e nao os do runner. Se alguma chamada ainda dependesse do PATH,
@@ -249,6 +252,8 @@ jobs:
 
       - name: Desinstalar e conferir que os projetos ficam
         shell: pwsh
+        env:
+          VOX_DIR_BASE: C:/VOXTeste-base
         run: |
           # A pasta de projetos e quem o app instalado diz que e (locais.py):
           # ela mora na base da pessoa, fora da pasta do programa. O caminho

@@ -292,8 +292,17 @@ def main() -> int:
         locais_app = importlib.util.module_from_spec(esp)
         esp.loader.exec_module(locais_app)
         raiz_proj = Path(locais_app.PROJETOS)
-        diz("pasta de projetos: %s" % raiz_proj,
-            not str(raiz_proj).upper().startswith("C:"))
+        # O que se garante: projetos FORA da pasta do programa (o
+        # desinstalador nao pode leva-los) e exatamente onde o app foi
+        # mandado guardar (VOX_DIR_BASE, quando definido). "Nunca no C:" era
+        # a escolha de uma instalacao especifica, nao uma regra do produto:
+        # numa maquina limpa, sem pasta escolhida, a base cai na pasta do
+        # usuario, que e no C:, e isso e correto.
+        fora_do_programa = Path(app).resolve() not in raiz_proj.resolve().parents
+        base_pedida = os.environ.get("VOX_DIR_BASE")
+        onde_mandaram = (not base_pedida
+                         or raiz_proj.resolve().parent == Path(base_pedida).resolve())
+        diz("pasta de projetos: %s" % raiz_proj, fora_do_programa and onde_mandaram)
         render = raiz_proj / pid / "renders" / "final.mp4"
         if not render.exists():
             diz("o arquivo exportado nao existe: %s" % render, False)

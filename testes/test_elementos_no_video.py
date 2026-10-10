@@ -239,3 +239,13 @@ def test_cena_sem_id_ganha_um_em_vez_de_estourar_keyerror():
     c.pop("id")
     montar(projeto(cenas=[c]), BLOCOS, pngs={}, cenas_ok={})
     assert c["id"] == "cena0"
+
+
+
+def test_fontsdir_absoluto_de_outro_disco_entra_escapado():
+    """Programa no D:, projetos no C:: os.path.relpath nao existe entre
+    discos e o export estourava ValueError (CI da v1.0.5, execucao #7).
+    O caminho agora vai absoluto, com o dois-pontos escapado."""
+    import grafo
+    assert grafo.escapar_caminho(r"D:\VOX Videos\_fontes") == "'D\:/VOX Videos/_fontes'"
+    assert grafo.escapar_caminho("C:/x/_fontes") == "'C\:/x/_fontes'"

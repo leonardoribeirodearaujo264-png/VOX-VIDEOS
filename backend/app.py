@@ -1346,7 +1346,7 @@ def exportar(pid: str, opcoes: dict | None = None):
         entradas, vf, _compondo = grafo.montar(
             q, ass, marca_png, blocos, larg, alt, caminho_matte,
             caminho_fundo, cenas_ok, ganho_cm,
-            fontsdir=os.path.relpath(FONTES_DIR, d / "captions"),
+            fontsdir=FONTES_DIR,
             pngs_elementos=pngs_el)
         # Projeto importado antes de o campo existir nao tem audio_inicio.
         # Descobrir agora e guardar: sem ele o corte ignora o atraso da
@@ -1607,7 +1607,7 @@ def previas_versoes(pid: str):
             qv["elementos"] = []
             entradas, vf, _ = grafo.montar(
                 qv, ass, marca_png, None, 540, 960, None, None, {}, None,
-                fontsdir=os.path.relpath(FONTES_DIR, d / "captions"))
+                fontsdir=FONTES_DIR)
 
             dst = saidas / ("previa_%s.mp4" % v["id"])
             args = ["-y", "-ss", "%.2f" % inicio, "-t", "%.2f" % dur,

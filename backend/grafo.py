@@ -146,6 +146,21 @@ def _quem(item: dict, n: int, rotulo: str) -> str:
                or "%s %d" % (rotulo, n + 1))
 
 
+def escapar_caminho(p) -> str:
+    """Caminho como uma opcao de filtro do ffmpeg aceita no Windows.
+
+    A barra invertida escapa dentro do filtergraph ("C:" seguido de barra
+    invertida e "x" chegaria como "C:x") e o
+    dois-pontos separa opcoes -- entao barra normal e UMA barra invertida
+    antes do dois-pontos do drive. Com duas, o ffmpeg le a barra escapada e
+    o dois-pontos volta a separar. Espelha motor.ass_para_ffmpeg.
+    """
+    # Entre aspas simples: medido com o ffmpeg 8.0 -- sem aspas, o valor
+    # absoluto da erro "No option name near" mesmo com o dois-pontos
+    # escapado; com aspas, renderiza.
+    return "'" + str(p).replace("\\", "/").replace(":", r"\:") + "'"
+
+
 def montar(q: dict, ass: Path | None, marca: Path | None,
            blocos: list | None, larg: int, alt: int,
            matte: Path | None, caminho_fundo: Path | None,
@@ -429,14 +444,17 @@ def montar(q: dict, ass: Path | None, marca: Path | None,
     # no Windows. Sem apontar o diretorio, o libass cai numa fonte qualquer e
     # o video sai com tipografia diferente da escolhida.
     #
-    # O caminho chega RELATIVO (o ffmpeg roda com cwd na pasta das legendas):
-    # um caminho absoluto traria o "D:" e o dois-pontos separa opcoes de
-    # filtro -- a mesma armadilha que ja partiu o caminho do .ass ao meio.
+    # O caminho chega ABSOLUTO e e escapado aqui: barra normal e "\:" no
+    # dois-pontos do drive, exatamente como motor.ass_para_ffmpeg faz com o
+    # .ass. Antes chegava RELATIVO a pasta das legendas para fugir do
+    # dois-pontos -- e os.path.relpath nao existe entre discos diferentes:
+    # programa no D: e projetos no C: estouravam ValueError no export
+    # (execucao #7 do CI da v1.0.5, numa maquina limpa).
     cadeia = ""
     if ass is not None:
         cadeia = "ass=%s" % ass.name
         if fontsdir:
-            cadeia += ":fontsdir=%s" % str(fontsdir).replace("\\", "/")
+            cadeia += ":fontsdir=%s" % escapar_caminho(fontsdir)
     if marca is not None:
         entradas.append(["-i", str(marca)])
         i_m = idx; idx += 1
