@@ -174,7 +174,12 @@ def ambiente() -> dict:
 
 
 def garantir_pastas() -> None:
-    for p in (PROJETOS, PRESETS_APP, FONTES, ICONES, CACHE_ELEMENTOS, MODELOS):
+    """Pastas do PROGRAMA. A de projetos NAO entra: ela mora na base da
+    pessoa (locais.PROJETOS). Criar `projects/` aqui era o resto do tempo em
+    que os projetos viviam junto do codigo -- e derrubou o CI da v1.0.5: o
+    empacotar sobe o servidor de dentro do pacote para provar que ele roda,
+    a pasta nascia ali, e a conferencia "nada proibido no pacote" barrava."""
+    for p in (PRESETS_APP, FONTES, ICONES, CACHE_ELEMENTOS, MODELOS):
         p.mkdir(parents=True, exist_ok=True)
 
 

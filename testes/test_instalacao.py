@@ -305,3 +305,17 @@ def test_transcricao_limita_as_threads():
     fonte = (RAIZ / "motor" / "transcribe_local.py").read_text(encoding="utf-8")
     assert "min(4, (os.cpu_count() or 4) // 2)" in fonte, (
         "a transcricao voltou a usar todos os nucleos")
+
+
+def test_subir_o_servidor_nao_cria_projects_na_pasta_do_programa(tmp_path, monkeypatch):
+    """CI da v1.0.5 (execucao #2): "entrou: projects". garantir_pastas()
+    criava a pasta legada dentro do pacote quando o empacotar subia o
+    servidor para prova-lo."""
+    import caminhos
+    raiz = tmp_path / "programa"
+    for nome in ("PRESETS_APP", "FONTES", "ICONES", "CACHE_ELEMENTOS", "MODELOS"):
+        monkeypatch.setattr(caminhos, nome, raiz / nome.lower())
+    monkeypatch.setattr(caminhos, "PROJETOS", raiz / "projects")
+    caminhos.garantir_pastas()
+    assert not (raiz / "projects").exists(), "a pasta legada voltou a nascer"
+    assert (raiz / "presets_app").exists()
