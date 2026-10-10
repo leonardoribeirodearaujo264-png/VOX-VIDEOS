@@ -334,3 +334,22 @@ def test_nenhum_caminho_do_app_se_chama_rembg():
         s = arq.read_text(encoding="utf-8")
         assert not re.search(r"""['"]rembg['"]\s*\)?\s*/|/\s*['"]rembg['"]|_modelos[\/]rembg|'_modelos','rembg'""", s), (
             "%s ainda aponta para uma pasta chamada rembg" % arq.name)
+
+
+def test_nada_do_app_escreve_na_pasta_do_programa():
+    """CI da v1.0.5 (#8): depois de desinstalar, a pasta do programa ficava
+    para tras com _uso/ e _elementos/cache gerados pelo app. A pasta do
+    programa e so leitura; o que o app gera vai para a base (locais)."""
+    import re
+    for arq in list((RAIZ / "backend").glob("*.py")) + list((RAIZ / "motor").glob("*.py")):
+        if arq.name.startswith("_"):
+            continue
+        s = arq.read_text(encoding="utf-8")
+        assert not re.search(r'RAIZ\s*/\s*"_uso"', s), "%s grava uso na pasta do programa" % arq.name
+        assert not re.search(r'RAIZ\s*/\s*"_elementos"\s*/\s*"cache"', s), (
+            "%s usa cache dentro da pasta do programa" % arq.name)
+    import ia, locais
+    assert Path(ia.REGISTRO).parent == Path(locais.DADOS)
+    iss = (RAIZ / "instalador" / "vox.iss").read_text(encoding="utf-8")
+    for nome in ("{app}\_python", "{app}\_uso", "{app}\models"):
+        assert nome in iss, "o desinstalador nao apaga " + nome

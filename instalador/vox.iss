@@ -107,12 +107,20 @@ Filename: "{app}\_python\pythonw.exe"; Parameters: """{app}\vox.pyw"""; \
   Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
-; Bytecode gerado depois da instalacao: o desinstalador nao o conhece e
-; deixaria a pasta para tras.
-Type: filesandordirs; Name: "{app}\_python\Lib\site-packages\__pycache__"
+; O que o app GERA dentro da propria pasta depois da instalacao: o
+; desinstalador nao o conhece e deixaria a pasta para tras (medido no CI da
+; v1.0.5, execucao #8).
+; _python inteiro: e o interpretador que NOS entregamos, e o bytecode nasce
+; em __pycache__ dentro de CADA pacote, nao so no topo de site-packages.
+; models/ ganha arquivos de trava do huggingface ao carregar o modelo.
+; Nada aqui e do cliente: projetos e configuracao moram na base dele.
+Type: filesandordirs; Name: "{app}\_python"
+Type: filesandordirs; Name: "{app}\models"
 Type: filesandordirs; Name: "{app}\backend\__pycache__"
 Type: filesandordirs; Name: "{app}\motor\__pycache__"
 Type: filesandordirs; Name: "{app}\_elementos\cache"
+Type: filesandordirs; Name: "{app}\_uso"
+Type: files; Name: "{app}\base.txt"
 
 [Code]
 const
