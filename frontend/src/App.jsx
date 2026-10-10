@@ -417,6 +417,28 @@ export default function App() {
       avisar("edição automática aplicada — revise antes de exportar");
     }).catch(() => { }), [projeto, rodarTarefa, avisar, sincronizarHistorico, aplicarProjeto]);
 
+  /** Tarefa que o CHAT disparou (Fazer tudo num video sem transcricao,
+   *  export): acompanhar na barra exatamente como se a pessoa tivesse
+   *  clicado no botao, e recarregar o projeto no fim. */
+  const seguirTarefaDoChat = useCallback((tid, ferramenta) => {
+    if (ferramenta === "exportar") {
+      setModal("progresso");
+      return acompanhar(tid, setTarefa, 400).then(async (t) => {
+        setTarefa(t);
+        if (t.estado === "ok") aplicarProjeto(await api.projeto(projeto.id));
+      }).catch((e) => setTarefa({ estado: "erro", erro: e.message, etapas: [] }));
+    }
+    return rodarTarefa("auto", () => Promise.resolve({ id: tid }), async () => {
+      const t = await api.transcricao(projeto.id);
+      setPalavras(t.words || []);
+      const p = await api.projeto(projeto.id);
+      aplicarProjeto(p);
+      historico.current = { pilha: [JSON.stringify(p)], pos: 0 };
+      sincronizarHistorico();
+      avisar("edição automática aplicada — revise antes de exportar");
+    }).catch(() => { });
+  }, [projeto, rodarTarefa, avisar, sincronizarHistorico, aplicarProjeto]);
+
   const medirSilencios = useCallback(async () => {
     setOcupado("silencios");
     try {
@@ -733,7 +755,8 @@ export default function App() {
                       <PainelChat projeto={projeto} api={api}
                         tempoAtual={tempoAtual} avisar={avisar}
                         aoDesfazer={() => andarHistorico(-1)}
-                        aoAplicarProjeto={aplicarDoChat} />
+                        aoAplicarProjeto={aplicarDoChat}
+                        aoTarefa={seguirTarefaDoChat} />
                     )}
                     {aba === "estilos" && (
                       <>

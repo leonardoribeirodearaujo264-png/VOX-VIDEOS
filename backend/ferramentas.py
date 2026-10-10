@@ -345,7 +345,12 @@ def _catalogo() -> list[dict]:
             "nome": "editar_automaticamente", "onde": "backend",
             "desc": "Faz a edicao completa sozinha: le a transcricao e decide "
                     "cortes, estilo de legenda, elementos e audio de uma vez. "
-                    "Use quando pedirem 'edita tudo' ou 'edita no automatico'.",
+                    "Use quando pedirem 'edita tudo' ou 'edita no automatico'. "
+                    "Se o video ainda nao tem transcricao, ela mesma dispara a "
+                    "transcricao + edicao como tarefa (a barra mostra) e "
+                    "devolve isso -- diga a pessoa que esta rodando e para "
+                    "pedir ajustes quando terminar; NAO peca para ela "
+                    "transcrever.",
             "args": {"type": "object", "properties": {}},
         },
         {
@@ -1061,6 +1066,12 @@ def _executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
     # ---------------------------------------------------------- tarefas ---
     if nome == "editar_automaticamente":
         pal = ctx["palavras"]()
+        if not pal:
+            # Sem transcricao a IA nao tem o que ler. Antes isto virava
+            # "rode a transcricao antes" na tela -- contra a definicao do
+            # produto: a pessoa solta o video bruto e a IA assiste. Visto na
+            # instalacao da cliente em 10/10/2026.
+            return (ctx["tarefa"]("fazer_tudo", {}), {})
         r = ia_edicao.planejar(p, pal)
         patch = ia_edicao.plano_para_projeto(r["plano"], p)
         ctx["aplicar"](patch)

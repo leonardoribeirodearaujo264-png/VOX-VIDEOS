@@ -1967,14 +1967,26 @@ def _ctx_chat(pid: str):
             aplicar_versao(pid, args.get("id"))
             estado["projeto"] = com_padroes(ler(pid))
             return "versao %s aplicada" % args.get("id")
+        if nome == "fazer_tudo":
+            # "Edita no automatico" num video SEM transcricao: a IA nao pede
+            # para a pessoa transcrever -- ela mesma dispara o Fazer tudo
+            # (transcricao + cortes + legenda), como tarefa, para o chat nao
+            # ficar travado minutos e a barra mostrar o andamento.
+            r = edicao_automatica(pid)
+            ctx["tarefa_iniciada"] = r.get("id")
+            return ("edicao automatica completa iniciada (tarefa %s): "
+                    "transcrevendo, cortando silencios e aplicando a legenda. "
+                    "A barra na tela mostra o andamento; quando terminar, a "
+                    "pessoa pode pedir ajustes." % r.get("id"))
         raise ferramentas.ErroFerramenta("tarefa desconhecida: %s" % nome)
 
-    return d, {"projeto": projeto, "palavras": palavras, "aplicar": aplicar,
-               "gravar_palavra": gravar_palavra,
-               "marcar_palavra": marcar_palavra, "tarefa": tarefa,
-               # a pasta do projeto: as ferramentas precisam dela para medir
-               # o audio da fonte e para guardar a pilha de desfazer
-               "pasta": d}
+    ctx = {"projeto": projeto, "palavras": palavras, "aplicar": aplicar,
+           "gravar_palavra": gravar_palavra,
+           "marcar_palavra": marcar_palavra, "tarefa": tarefa,
+           # a pasta do projeto: as ferramentas precisam dela para medir
+           # o audio da fonte e para guardar a pilha de desfazer
+           "pasta": d}
+    return d, ctx
 
 
 @app.post("/api/projetos/{pid}/chat")

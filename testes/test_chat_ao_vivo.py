@@ -538,3 +538,19 @@ def test_sanear_continua_valendo_na_montagem_do_pedido(falso, ctx):
             for b in m["content"]:
                 if b.get("type") == "text":
                     assert b["text"].strip(), "bloco de texto vazio foi enviado"
+
+
+def test_acao_leva_a_tarefa_que_a_ferramenta_disparou(falso, ctx):
+    """A tela so consegue acompanhar na barra se o evento disser qual tarefa
+    comecou (Fazer tudo num video sem transcricao, export)."""
+    def tarefa(nome, args):
+        ctx["ctx"]["tarefa_iniciada"] = "t-123"
+        return "tarefa %s comecou" % nome
+    ctx["ctx"]["tarefa"] = tarefa
+    ctx["ctx"]["palavras"] = lambda: []
+    falso(_quadros(*_pede("editar_automaticamente", {})),
+          _quadros(*_texto("rodando")))
+    acoes = [e for e in _rodar(ctx) if e["tipo"] == "acao"]
+    assert len(acoes) == 1
+    assert acoes[0]["tarefa"] == "t-123"
+    assert "tarefa_iniciada" not in ctx["ctx"], "a marca tem de ser consumida"

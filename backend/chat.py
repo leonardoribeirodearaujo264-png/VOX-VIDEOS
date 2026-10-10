@@ -615,6 +615,10 @@ def conversar(*, pasta: Path, projeto_fn, palavras_fn, tempo: float,
                 yield _sse("acao", ferramenta=nome, args=args,
                            resumo=resumo if nome in ferramentas.MUTAM else "",
                            rotulo=rotulo_de(nome, args),
+                           # tarefa longa que a ferramenta disparou: a tela
+                           # passa a acompanha-la na barra, como se a pessoa
+                           # tivesse clicado no botao
+                           tarefa=ctx.pop("tarefa_iniciada", None),
                            patch=patch or {}, areas=areas_do_patch(patch),
                            projeto=projeto_fn())
             except ferramentas.ErroFerramenta as e:

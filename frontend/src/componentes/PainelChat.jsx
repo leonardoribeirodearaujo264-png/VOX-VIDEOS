@@ -48,7 +48,7 @@ const SUGESTOES = [
 const PACIENCIA_CANCELAR_MS = 20000;
 
 export default function PainelChat({
-  projeto, api, tempoAtual, aoAplicarProjeto, aoDesfazer,
+  projeto, api, tempoAtual, aoAplicarProjeto, aoDesfazer, aoTarefa,
 }) {
   const [msgs, setMsgs] = useState([]);
   const [texto, setTexto] = useState("");
@@ -278,6 +278,9 @@ export default function PainelChat({
           } else if (ev.projeto) {
             aplicarAoVivo(comOLocalPorCima(ev.projeto), { completo: true });
           }
+          // Tarefa longa disparada pela ferramenta (Fazer tudo num video sem
+          // transcricao, export): a tela acompanha na barra, como no botao.
+          if (ev.tarefa) aoTarefa?.(ev.tarefa, ev.ferramenta);
         } else if (ev.tipo === "aguardando_navegador") {
           pendente = ev;
         } else if (ev.tipo === "aviso") {

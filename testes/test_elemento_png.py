@@ -73,6 +73,11 @@ def _sem_cache(monkeypatch, tmp_path):
     dizia "HTTP 200" sem nunca ter desenhado nada.
     """
     monkeypatch.setattr(backend, "RAIZ", tmp_path)
+    # o cache dos icones mora na base da pessoa (locais), nao na pasta do
+    # programa -- sem isolar aqui, o PNG real da base responde 200 e o
+    # rasterizador quebrado passa despercebido
+    import locais
+    monkeypatch.setattr(locais, "CACHE_ELEMENTOS", tmp_path / "elementos")
 
 
 def test_sem_rasterizador_devolve_503_com_acao(cliente, monkeypatch, tmp_path,

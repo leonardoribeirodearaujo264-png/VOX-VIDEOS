@@ -617,3 +617,13 @@ def test_desfazer_sobrevive_a_regravacao_da_tela(ctx):
     assert not ctx.p["auto"].get("zoom_trechos"), resumo
     assert not ctx.p["elementos"], resumo
     assert ctx.p["formato"] == "1:1", "edicao do mouse em campo nao tocado sumiu"
+
+
+def test_editar_automaticamente_sem_transcricao_dispara_o_fazer_tudo(ctx):
+    """Na instalacao da cliente (10/10/2026): "Ainda nao ha transcricao deste
+    video. Rode a transcricao antes" -- contra a definicao do produto. Agora a
+    propria ferramenta dispara a transcricao + edicao como tarefa."""
+    ctx.palavras = []
+    resumo, patch = rodar("editar_automaticamente", {}, ctx)
+    assert ctx.tarefas == [("fazer_tudo", {})]
+    assert "fazer_tudo" in resumo and patch == {}
