@@ -1324,7 +1324,7 @@ def exportar(pid: str, opcoes: dict | None = None):
                        "pede o desenho \"%s\", que nao existe no catalogo"
                        % el["icone"] if el.get("icone")
                        else "nao diz qual desenho usar"))
-            cache = RAIZ / "_elementos" / "cache"
+            cache = locais.CACHE_ELEMENTOS   # na base da pessoa, nao na pasta do programa
             cache.mkdir(parents=True, exist_ok=True)
             nome = "%s_%s_%d_%.1f_%.2f.png" % (
                 el["icone"], str(el.get("cor", "FFFFFF")).lstrip("#").upper(),
@@ -1669,7 +1669,7 @@ def elemento_png(icone: str, cor: str = "FFFFFF", tamanho: int = 180,
     espessura = max(0.5, min(8.0, float(espessura)))
     sombra = max(0.0, min(1.0, float(sombra)))
 
-    cache = RAIZ / "_elementos" / "cache"
+    cache = locais.CACHE_ELEMENTOS   # na base da pessoa, nao na pasta do programa
     cache.mkdir(parents=True, exist_ok=True)
     chave = "%s_%s_%d_%.1f_%.2f.png" % (icone, cor, tamanho, espessura, sombra)
     f = cache / chave

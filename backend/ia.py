@@ -29,6 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "motor"))
 import caminhos  # noqa: E402
+import locais  # noqa: E402
 
 import cofre  # noqa: E402
 
@@ -50,7 +51,10 @@ PRECOS: dict[str, tuple[float, float] | None] = {
     "claude-haiku-5-5": None,
 }
 
-REGISTRO = caminhos.RAIZ / "_uso" / "uso.jsonl"
+# Na base da pessoa, nunca na pasta do programa: o desinstalador deixava
+# _uso/ para tras (CI da v1.0.5, execucao #8) e a pasta do programa e
+# so leitura por principio.
+REGISTRO = locais.DADOS / "uso.jsonl"
 
 
 class ErroIA(RuntimeError):
