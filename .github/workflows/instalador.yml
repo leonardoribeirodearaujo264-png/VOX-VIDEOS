@@ -293,6 +293,40 @@ jobs:
             _pacote/VOX-Videos-Setup-*.exe.sha256
           retention-days: 14
 
+      # ------------------------------------------- diagnostico do token ---
+      # Mostra o que o token ENXERGA e o que o endpoint EXIGE, sem nunca
+      # imprimir o token: as permissoes que a API devolve para o repositorio
+      # de releases, o login dono do token, e os cabecalhos x-oauth-scopes e
+      # x-accepted-github-permissions. Um 403 na publicacao fica explicado
+      # aqui, em vez de virar adivinhacao de configuracao.
+      - name: Diagnostico do token de publicacao
+        if: ${{ github.event_name == 'push' || github.event.inputs.publicar == 'true' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.TOKEN_RELEASES_2 || secrets.TOKEN_RELEASES }}
+        run: |
+          if (-not $env:GH_TOKEN) { throw "falta o secret TOKEN_RELEASES" }
+          $h = @{ Authorization = "Bearer $env:GH_TOKEN"
+                  Accept = "application/vnd.github+json"
+                  "X-GitHub-Api-Version" = "2022-11-28" }
+          $repo = "${{ github.repository_owner }}/vox-videos-releases"
+          foreach ($alvo in @("https://api.github.com/user",
+                              "https://api.github.com/repos/$repo",
+                              "https://api.github.com/repos/$repo/releases")) {
+            $r = Invoke-WebRequest -Uri $alvo -Headers $h -SkipHttpErrorCheck -UseBasicParsing
+            Write-Host "== $alvo -> HTTP $($r.StatusCode)"
+            foreach ($k in @("x-oauth-scopes", "x-accepted-github-permissions",
+                             "x-accepted-oauth-scopes", "x-github-permissions")) {
+              if ($r.Headers[$k]) { Write-Host "   $k = $($r.Headers[$k])" }
+            }
+            try {
+              $j = $r.Content | ConvertFrom-Json
+              if ($j.login) { Write-Host "   login = $($j.login)" }
+              if ($j.permissions) { Write-Host "   permissions = $($j.permissions | ConvertTo-Json -Compress)" }
+              if ($j.message) { Write-Host "   message = $($j.message)" }
+            } catch { }
+          }
+
       # ---------------------------------------------------- publicar ---
       # So chega aqui se TUDO acima passou.
       - name: Publicar no repositorio de releases
