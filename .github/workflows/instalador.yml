@@ -230,6 +230,7 @@ jobs:
           import licenca
           print(licenca.emitir('ci', maquinas=1))
           "@
+          Write-Host "::add-mask::$c"
           "CHAVE_TESTE=$c" >> $env:GITHUB_ENV
 
       - name: Usar o app de verdade (PATH limpo)
@@ -249,8 +250,17 @@ jobs:
       - name: Desinstalar e conferir que os projetos ficam
         shell: pwsh
         run: |
-          $proj = (Get-Content "$env:APPDATA\VOX Videos\config.json" -Raw |
-                   ConvertFrom-Json).projetos
+          # A pasta de projetos e quem o app instalado diz que e (locais.py):
+          # ela mora na base da pessoa, fora da pasta do programa. O caminho
+          # antigo (%APPDATA%\VOX Videos\config.json) nao existe mais.
+          $proj = (& "$env:DIR_APP\_python\python.exe" -c @"
+          import sys
+          sys.path.insert(0, r'$env:DIR_APP\motor')
+          import locais
+          print(locais.PROJETOS)
+          "@).Trim()
+          if (-not $proj) { throw "o app nao disse onde ficam os projetos" }
+          Write-Host "projetos em: $proj"
           New-Item -ItemType Directory -Force "$proj\marcador" | Out-Null
           Set-Content "$proj\marcador\project.json" '{"id":"marcador"}'
           $u = Join-Path $env:DIR_APP "unins000.exe"

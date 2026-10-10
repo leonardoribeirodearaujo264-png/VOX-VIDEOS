@@ -14,6 +14,7 @@ continua de pe.
 from __future__ import annotations
 
 import argparse
+import os
 import json
 import socket
 import subprocess
@@ -123,7 +124,13 @@ def gerar_fala(destino: Path) -> bool:
         "$s.Dispose()" % (str(destino).replace("'", "''"),
                           FALA.replace("'", "''"))
     )
-    r = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+    # Caminho absoluto: o CI roda o smoke com o PATH quase vazio (so
+    # system32), de proposito, e o powershell.exe mora em
+    # System32\WindowsPowerShell1.0 -- "powershell" pelo nome dava
+    # FileNotFoundError na execucao #6 da v1.0.5.
+    raiz = Path(os.environ.get("SystemRoot") or r"C:\Windows")
+    powershell = raiz / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    r = subprocess.run([str(powershell), "-NoProfile", "-Command", ps],
                        capture_output=True, text=True)
     return r.returncode == 0 and destino.exists() and destino.stat().st_size > 1000
 
