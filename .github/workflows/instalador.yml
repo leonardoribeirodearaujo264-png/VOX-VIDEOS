@@ -299,7 +299,7 @@ jobs:
         if: ${{ github.event_name == 'push' || github.event.inputs.publicar == 'true' }}
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.TOKEN_RELEASES }}
+          GH_TOKEN: ${{ secrets.TOKEN_RELEASES_2 || secrets.TOKEN_RELEASES }}
         run: |
           if (-not $env:GH_TOKEN) { throw "falta o secret TOKEN_RELEASES" }
           $v = "${{ steps.v.outputs.versao }}"
