@@ -80,7 +80,15 @@ jobs:
           Invoke-WebRequest $env:PIP_URL -OutFile get-pip.py
           .\_python\python.exe get-pip.py --no-warn-script-location
           .\_python\python.exe -m pip install --no-warn-script-location -r requirements.txt
-          .\_python\python.exe -m pip install --no-warn-script-location pywebview==6.2.1
+          # proxy_tools (dependencia do pywebview) so existe como codigo-fonte.
+          # Compilar exige setuptools, e o Python embutido ignora o PYTHONPATH
+          # (e o ._pth), entao o ambiente isolado que o pip monta para a
+          # compilacao fica invisivel: "Cannot import 'setuptools.build_meta'".
+          # Medido na execucao #1 da tag v1.0.5. Saida: setuptools dentro do
+          # proprio _python e compilar sem isolamento. O empacotar.py tira
+          # pip, setuptools e wheel do pacote final.
+          .\_python\python.exe -m pip install --no-warn-script-location setuptools wheel
+          .\_python\python.exe -m pip install --no-warn-script-location --no-build-isolation pywebview==6.2.1
           Remove-Item py.zip, get-pip.py
 
       - name: FFmpeg empacotado
