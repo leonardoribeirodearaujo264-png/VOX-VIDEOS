@@ -157,7 +157,7 @@ def ambiente() -> dict:
     d = ffmpeg_dir()
     if d:
         env["PATH"] = str(d) + os.pathsep + env.get("PATH", "")
-    env.setdefault("U2NET_HOME", str(MODELOS / "rembg"))
+    env.setdefault("U2NET_HOME", str(MODELOS / "recorte"))
     # TEMP no cache do usuario, nao no do sistema. O FFmpeg escreve
     # arquivos intermediarios grandes ali: num C: apertado isso enche o
     # disco do sistema e derruba o render -- e o cache ja esta no disco que
@@ -195,7 +195,7 @@ def diagnostico() -> dict:
         "icones": len(list(ICONES.glob("*.svg"))) if ICONES.exists() else 0,
         "presets_legenda": len(list(PRESETS_LEGENDA.glob("*.json")))
         if PRESETS_LEGENDA.exists() else 0,
-        "modelo_recorte": (MODELOS / "rembg" / "models" / "u2netp" /
+        "modelo_recorte": (MODELOS / "recorte" / "models" / "u2netp" /
                            "u2netp.onnx").exists(),
         "modelo_segmentacao": (MODELOS / "selfie_segmenter.tflite").exists(),
     }

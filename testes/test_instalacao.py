@@ -323,3 +323,14 @@ def test_subir_o_servidor_nao_cria_projects_na_pasta_do_programa(tmp_path, monke
     assert not list(raiz.rglob("cache")), "cache dentro da pasta do programa"
     assert not hasattr(caminhos, "CACHE_ELEMENTOS"), (
         "o cache dos icones e locais.CACHE_ELEMENTOS; caminhos nao deve ter um")
+
+
+def test_nenhum_caminho_do_app_se_chama_rembg():
+    """Execucao #4 do CI da v1.0.5: "entrou: rembg". Era a pasta dos PESOS
+    do recorte, _modelos/rembg -- o nome do baixador, nao do que ela guarda.
+    A barreira do pacote barra qualquer item chamado rembg, e esta certa."""
+    import re
+    for arq in list((RAIZ / "backend").glob("*.py")) + list((RAIZ / "motor").glob("*.py"))             + [RAIZ / ".github" / "workflows" / "instalador.yml", RAIZ / "empacotar.py"]:
+        s = arq.read_text(encoding="utf-8")
+        assert not re.search(r"""['"]rembg['"]\s*\)?\s*/|/\s*['"]rembg['"]|_modelos[\/]rembg|'_modelos','rembg'""", s), (
+            "%s ainda aponta para uma pasta chamada rembg" % arq.name)

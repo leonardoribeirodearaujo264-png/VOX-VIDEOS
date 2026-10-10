@@ -97,7 +97,7 @@ def _modelos_carregam() -> tuple[bool, str]:
     except Exception as e:
         return False, "onnxruntime: %s" % e
 
-    modelo = (caminhos.MODELOS / "rembg" / "models" / "u2netp"
+    modelo = (caminhos.MODELOS / "recorte" / "models" / "u2netp"
               / "u2netp.onnx")
     if not modelo.exists():
         return False, "faltam os pesos do recorte (%s)" % modelo.name

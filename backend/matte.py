@@ -42,7 +42,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "motor"))
 import caminhos  # noqa: E402
 
 RAIZ = caminhos.RAIZ
-MODELOS = caminhos.MODELOS / "rembg"
+# "recorte", nao "rembg": a pasta guarda os PESOS do u2netp, e o CI barra
+# qualquer item chamado rembg no pacote (execucao #4 da v1.0.5).
+MODELOS = caminhos.MODELOS / "recorte"
 MODELO_ARQ = MODELOS / "models" / "u2netp" / "u2netp.onnx"
 
 LADO = 320            # entrada fixa do U2NETP

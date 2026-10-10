@@ -123,7 +123,7 @@ jobs:
           .\_python\python.exe -m pip install --no-warn-script-location rembg==2.0.85
           .\_python\python.exe -c @"
           import os
-          os.environ['U2NET_HOME'] = os.path.abspath(os.path.join('_modelos','rembg'))
+          os.environ['U2NET_HOME'] = os.path.abspath(os.path.join('_modelos','recorte'))
           from rembg import new_session
           new_session('u2netp')
           print('pesos do recorte baixados')
