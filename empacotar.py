@@ -90,7 +90,12 @@ SEM_USO = {
 }
 
 # Ruido que so pesa.
-LIXO = {"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"}
+# _examples: numpy traz numpy/random/_examples/numba -- exemplos de codigo,
+# nao o pacote numba. A varredura do CI e por NOME e barrou o pacote por
+# causa dele (execucao #5 da v1.0.5). Exemplo nao tem o que fazer no
+# cliente.
+LIXO = {"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache",
+        "_examples"}
 
 # Presets feitos por QUEM EDITA nesta instalacao, nao pelo produto.
 # Um deles guardava o @ de uma cliente real: se viajasse no pacote, viraria a
@@ -322,10 +327,19 @@ def injetar_segredo(destino: Path, permitir_exemplo: bool) -> None:
         raise SystemExit(
             "licenca.py mudou de forma e nao reconheci onde injetar o "
             "segredo -- corrija o empacotador antes de gerar o pacote")
-    alvo.write_text(
-        texto.replace(velho,
-                      'os.environ.get("VOX_SEGREDO_LICENCA", %r)' % segredo),
-        encoding="utf-8")
+    # A definicao de _EXEMPLO tambem sai: o texto "troque-este-segredo" nao
+    # pode existir em lugar nenhum do pacote (a varredura do CI barra, e com
+    # razao). O placeholder nunca e igual ao segredo real, entao a conferencia
+    # "e o segredo de exemplo?" continua respondendo nao.
+    definicao = '_EXEMPLO = "troque-este-segredo-antes-de-vender-vox-videos-2026"'
+    if definicao not in texto:
+        raise SystemExit(
+            "licenca.py mudou a definicao de _EXEMPLO e nao reconheci onde "
+            "apagar o texto de exemplo -- corrija o empacotador")
+    texto = texto.replace(velho,
+                          'os.environ.get("VOX_SEGREDO_LICENCA", %r)' % segredo)
+    texto = texto.replace(definicao, '_EXEMPLO = "(exemplo removido no pacote)"')
+    alvo.write_text(texto, encoding="utf-8")
     print("      ok (%d caracteres)" % len(segredo))
 
 

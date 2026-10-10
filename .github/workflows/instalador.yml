@@ -170,8 +170,9 @@ jobs:
             $t = Get-Content $f.FullName -Raw -EA SilentlyContinue
             if ($t -match '(?<![A-Za-z0-9])sk-ant-[A-Za-z0-9_\-]{20,}') { $erros += "chave de API em $($f.Name)" }
             if ($t -match '(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{50,}') { $erros += "token do GitHub em $($f.Name)" }
+            # dentro do laco: fora dele, $t era so o ULTIMO arquivo lido
+            if ($t -match 'troque-este-segredo') { $erros += "segredo de licenca de exemplo em $($f.Name)" }
           }
-          if ($t -match 'troque-este-segredo') { $erros += "segredo de licenca de exemplo" }
           if ($erros) { $erros | ForEach-Object { Write-Error $_ }; exit 1 }
           Write-Host "nada proibido no pacote"
 

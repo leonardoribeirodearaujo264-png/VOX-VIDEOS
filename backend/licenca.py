@@ -221,7 +221,10 @@ if __name__ == "__main__":
     ap.add_argument("--validade", default=None,
                     help="AAAA-MM-DD; sem isto a licenca nao vence")
     a = ap.parse_args()
-    if SEGREDO.startswith(b"troque-este-segredo"):
+    # comparar com a constante, nao repetir o texto: o empacotar troca a
+    # constante pelo segredo real, e a varredura do pacote barra o texto
+    # de exemplo onde quer que ele apareca
+    if SEGREDO == _EXEMPLO.encode("utf-8"):
         print("AVISO: usando o segredo de exemplo. Defina VOX_SEGREDO_LICENCA "
               "antes de emitir chave de verdade.\n", file=sys.stderr)
     print(emitir(a.cliente, a.maquinas, a.validade))
