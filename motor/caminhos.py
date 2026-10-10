@@ -25,7 +25,6 @@ PRESETS_LEGENDA = RAIZ / "presets" / "legendas"
 PRESETS_APP = RAIZ / "presets"
 FONTES = RAIZ / "_fontes"
 ICONES = RAIZ / "_elementos" / "icones"
-CACHE_ELEMENTOS = RAIZ / "_elementos" / "cache"
 MODELOS = RAIZ / "_modelos"
 
 # Fontes do sistema: variam por SO. O editor nao depende delas (as proprias
@@ -179,7 +178,9 @@ def garantir_pastas() -> None:
     que os projetos viviam junto do codigo -- e derrubou o CI da v1.0.5: o
     empacotar sobe o servidor de dentro do pacote para provar que ele roda,
     a pasta nascia ali, e a conferencia "nada proibido no pacote" barrava."""
-    for p in (PRESETS_APP, FONTES, ICONES, CACHE_ELEMENTOS, MODELOS):
+    # _elementos/cache tambem NAO: o cache dos icones e locais.CACHE_ELEMENTOS,
+    # na base da pessoa. Mesma historia (execucao #3: "entrou: cache").
+    for p in (PRESETS_APP, FONTES, ICONES, MODELOS):
         p.mkdir(parents=True, exist_ok=True)
 
 

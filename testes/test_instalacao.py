@@ -313,9 +313,13 @@ def test_subir_o_servidor_nao_cria_projects_na_pasta_do_programa(tmp_path, monke
     servidor para prova-lo."""
     import caminhos
     raiz = tmp_path / "programa"
-    for nome in ("PRESETS_APP", "FONTES", "ICONES", "CACHE_ELEMENTOS", "MODELOS"):
+    for nome in ("PRESETS_APP", "FONTES", "ICONES", "MODELOS"):
         monkeypatch.setattr(caminhos, nome, raiz / nome.lower())
     monkeypatch.setattr(caminhos, "PROJETOS", raiz / "projects")
     caminhos.garantir_pastas()
     assert not (raiz / "projects").exists(), "a pasta legada voltou a nascer"
     assert (raiz / "presets_app").exists()
+    # e nenhuma pasta chamada "cache" (execucao #3 do CI: "entrou: cache")
+    assert not list(raiz.rglob("cache")), "cache dentro da pasta do programa"
+    assert not hasattr(caminhos, "CACHE_ELEMENTOS"), (
+        "o cache dos icones e locais.CACHE_ELEMENTOS; caminhos nao deve ter um")
