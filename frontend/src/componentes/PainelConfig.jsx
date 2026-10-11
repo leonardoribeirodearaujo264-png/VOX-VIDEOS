@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Botao, Secao } from "../ui.jsx";
 import { acompanhar } from "../api.js";
+import { ProgressoInstalacao } from "./PrimeiraAbertura.jsx";
 import * as Ic from "../icones.jsx";
 
 /**
@@ -571,43 +572,31 @@ function SecaoRemotion({ api, r, aoMudar }) {
   }
 
   const instalando = tarefa?.estado === "rodando";
-  const etapa = tarefa?.etapas?.[tarefa.etapa];
 
   return (
     <Secao titulo="Motion graphics (Remotion)">
       <p className="mb-2 text-[12px] leading-relaxed text-zinc-400">
         Títulos animados, lower thirds, contadores e cards são renderizados pelo
         Remotion, um software de terceiros que <strong className="text-zinc-300">não vem
-        com o VOX</strong>: você ativa aqui e ele é baixado e instalado no seu
-        computador. Sem ativar, o editor funciona normalmente, só sem esses efeitos.
+        com o VOX</strong>: você aceita os termos aqui e ele é baixado e instalado no seu
+        computador. A <strong className="text-zinc-300">edição automática e os modelos
+        precisam dele</strong>; o restante do editor funciona sem.
       </p>
 
       <p className={`mb-3 rounded-lg border px-3 py-2 text-[12px]
         ${r.pronto ? "border-emerald-900/60 bg-emerald-950/30 text-emerald-200"
-          : "border-zinc-800 bg-zinc-950 text-zinc-400"}`}>
+          : "border-amber-900/60 bg-amber-950/30 text-amber-200"}`}>
         {r.pronto
-          ? `Ativado e instalado em ${r.pasta} (${r.tamanho_mb} MB).`
+          ? `Instalado em ${r.pasta} (${r.tamanho_mb} MB).`
           : r.aceito
-            ? (r.motivo || "Ativado, instalação incompleta.")
-            : "Não ativado."}
+            ? (r.bloqueio || r.motivo || "Instalação incompleta.")
+            : "Não instalado: a edição automática e os modelos ficam bloqueados até instalar."}
       </p>
 
       {instalando && (
-        <div className="mb-3 rounded-lg border border-zinc-800 bg-zinc-950 p-3">
-          <p className="text-[12px] text-zinc-200">
-            {etapa?.nome || "instalando"}{tarefa.mensagem ? ` — ${tarefa.mensagem}` : ""}
-          </p>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
-            <div className="h-full bg-emerald-400 transition-all"
-              style={{ width: `${Math.round((tarefa.progresso || 0) * 100)}%` }} />
-          </div>
-          <div className="mt-2 flex items-center gap-2">
-            <span className="text-[11px] text-zinc-500">
-              etapa {tarefa.etapa + 1} de {tarefa.etapas?.length} · download total ≈ {r.download_estimado_mb} MB
-            </span>
-            <span className="flex-1" />
-            <Botao variante="perigo" onClick={cancelar}>Cancelar</Botao>
-          </div>
+        <div className="mb-3">
+          <ProgressoInstalacao tarefa={tarefa} downloadMb={r.download_estimado_mb}
+            aoCancelar={cancelar} />
         </div>
       )}
 

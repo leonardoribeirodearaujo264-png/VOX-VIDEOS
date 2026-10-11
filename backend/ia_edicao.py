@@ -1,14 +1,23 @@
 """A IA editando o video sozinha.
 
 Ela recebe a TRANSCRICAO com tempo palavra a palavra e devolve um plano de
-edicao: o que cortar, qual estilo de legenda, onde entra cada icone, se liga
-zoom, se tira silencio. Depois o plano passa por validacao e so entao vai
-para a tela, para a pessoa aprovar.
+edicao: o que cortar, qual estilo de legenda, se liga zoom, se tira
+silencio. Depois o plano passa por validacao e so entao vai para a tela,
+para a pessoa aprovar.
+
+=== ICONES FICAM FORA (decisao da cliente, 2026-10-11) ===
+
+A edicao automatica NAO planeja nem insere os icones chapados do catalogo
+(`elementos.py`). Eles existem so para insercao manual, na aba "Icones
+simples". O planejador nao recebe o catalogo, `validar_plano` descarta
+qualquer `elementos` que o modelo devolva por conta propria e
+`plano_para_projeto` nunca grava essa chave. Graficos animados sao do
+Remotion (ferramentas de motion), nao daqui.
 
 Por que a transcricao e nao o video: o que decide uma edicao de corte falado
-e o TEXTO e o TEMPO -- onde a frase forte comeca, onde a pessoa se enrolou,
-quando ela fala de prazo (e cabe um relogio na tela). Mandar quadros exigiria
-visao, custaria muito mais e nao responderia melhor essas perguntas.
+e o TEXTO e o TEMPO -- onde a frase forte comeca, onde a pessoa se enrolou.
+Mandar quadros exigiria visao, custaria muito mais e nao responderia melhor
+essas perguntas.
 
 === NADA AQUI E APLICADO AS CEGAS ===
 
@@ -24,7 +33,7 @@ recorte. As travas que importam:
   * se o plano mantiver menos de 25% do video, os cortes sao RECUSADOS
     inteiros -- modelo confuso costuma devolver um unico trecho minusculo, e
     isso apagaria a gravacao da pessoa;
-  * icone que nao existe em disco e descartado;
+  * `elementos` (icones) e ignorado por inteiro, venha de onde vier;
   * numero fora de faixa e preso na faixa, nao rejeitado -- o pedido tinha
     sentido, so a escala estava errada.
 
@@ -43,11 +52,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "motor"))
 import caminhos  # noqa: E402
 
-import elementos  # noqa: E402
 import ia  # noqa: E402
 
-MAX_ELEMENTOS = 8          # mais que isso polui a tela, nao ajuda
 MIN_FRACAO_MANTIDA = 0.25  # o plano nao pode engolir o video
+
+# Chaves que o modelo pode devolver e que a edicao automatica NAO aceita.
+# `elementos` sao os icones chapados: so insercao manual.
+CHAVES_IGNORADAS = ("elementos",)
 
 # Quanto de fala vai em CADA chamada ao modelo, em segundos de video.
 #
@@ -78,7 +89,8 @@ MIN_FRACAO_MANTIDA = 0.25  # o plano nao pode engolir o video
 # chamada so, com o mesmo prompt de antes.
 SEGMENTO_S = 420.0
 
-VERSAO_PROMPT = 2          # muda junto com os prompts: invalida o cache
+VERSAO_PROMPT = 3          # muda junto com os prompts: invalida o cache
+                           # (3: icones sairam do planejador)
 
 
 # ------------------------------------------------------------- catalogo ----
@@ -89,16 +101,6 @@ def estilos_validos() -> set[str]:
                 if not p.stem.startswith("_")}
     except OSError:
         return set()
-
-
-def _catalogo_icones() -> str:
-    """Icone: termos-de-busca -- para o modelo escolher pelo significado."""
-    linhas = []
-    for cat in elementos.catalogo():
-        itens = ", ".join("%s (%s)" % (i["id"], i["busca"])
-                          for i in cat["itens"])
-        linhas.append("%s: %s" % (cat["nome"], itens))
-    return "\n".join(linhas)
 
 
 def frases_com_tempo(palavras: list[dict]) -> list[tuple[float, float, str]]:
@@ -180,8 +182,6 @@ Formato:
   "estilo": "<id da lista de estilos>",
   "ajustes": {"cor_destaque": "RRGGBB", "y_pct": 0..100},
   "manter": [[inicio, fim], ...],
-  "elementos": [{"icone": "<id>", "t0": seg, "t1": seg,
-                 "x": 0.0..1.0, "y": 0.0..1.0, "motivo": "curto"}],
   "auto": {"remover_silencios": bool, "normalizar": bool,
            "reduzir_ruido": bool, "melhorar_voz": bool,
            "zoom_dinamico": bool, "zoom_intensidade": 1.0..1.3},
@@ -193,21 +193,14 @@ Regras:
   Corte enrolação, repetição e começo arrastado. Nunca corte no meio de uma
   palavra: use os tempos da transcrição. Mantenha pelo menos metade do
   vídeo, a não ser que haja muita enrolação clara.
-- Um elemento só entra quando a fala PEDE: relógio quando fala de prazo,
-  balança quando fala de direito, fogo quando a frase é de impacto.
-  No máximo {MAX} no vídeo inteiro. Menos é melhor.
-- x e y são o centro do ícone, em fração da tela; y=0 é o topo.
-  Não ponha ícone sobre o rosto (costuma ficar no meio) nem sobre a legenda
-  (parte de baixo). Os cantos de cima são seguros.
+- Não proponha ícones, figuras nem elementos gráficos: isso não faz parte
+  deste plano.
 - Escolha o estilo pelo assunto: jurídico e sério pedem estilo sóbrio;
   venda e impacto pedem estilo forte.
 - y_pct conta do TOPO: 62 é mais alto, 82 é mais baixo.
 
 Estilos disponíveis:
-{ESTILOS}
-
-Ícones disponíveis (id e para que servem):
-{ICONES}"""
+{ESTILOS}"""
 
 
 _SISTEMA_TRECHO = """Você é editor de vídeo e está cortando UM TRECHO de um vídeo mais longo.
@@ -217,8 +210,6 @@ Responda SOMENTE o JSON, sem explicação fora dele e sem cercas de código.
 Formato:
 {
   "manter": [[inicio, fim], ...],
-  "elementos": [{"icone": "<id>", "t0": seg, "t1": seg,
-                 "x": 0.0..1.0, "y": 0.0..1.0, "motivo": "curto"}],
   "nota": "uma frase dizendo do que este trecho fala"
 }
 
@@ -230,13 +221,8 @@ Regras:
   use os tempos da transcrição.
 - Mantenha pelo menos metade deste trecho, a não ser que haja muita
   enrolação clara.
-- Ícone só quando a fala PEDE, e no máximo 2 neste trecho. x e y são o
-  centro, em fração da tela; y=0 é o topo. Não ponha ícone no meio (rosto)
-  nem embaixo (legenda); os cantos de cima são seguros.
-- "nota" é para quem vai juntar os trechos depois. Uma frase.
-
-Ícones disponíveis (id e para que servem):
-{ICONES}"""
+- Não proponha ícones nem elementos gráficos.
+- "nota" é para quem vai juntar os trechos depois. Uma frase."""
 
 
 _SISTEMA_GLOBAL = """Você está fechando a edição de um vídeo cujos cortes já foram decididos trecho por trecho.
@@ -254,7 +240,8 @@ Formato:
   "resumo": "duas frases dizendo o que foi feito e por quê"
 }
 
-Não devolva "manter" nem "elementos": isso já está decidido.
+Não devolva "manter": isso já está decidido. Não proponha ícones nem
+elementos gráficos.
 
 Regras:
 - Escolha o estilo pelo assunto: jurídico e sério pedem estilo sóbrio;
@@ -343,32 +330,11 @@ def validar_plano(bruto: dict, duracao: float) -> tuple[dict, list[str]]:
         diz.append("ignorei os cortes propostos: sobrariam só %.0f%% do vídeo"
                    % (100 * total / max(duracao, 0.001)))
 
-    # ---- elementos ----
-    tem = elementos.disponiveis()
-    lista: list[dict] = []
-    for el in (bruto.get("elementos") or []):
-        if len(lista) >= MAX_ELEMENTOS or not isinstance(el, dict):
-            continue
-        icone = el.get("icone")
-        if not isinstance(icone, str) or icone not in tem:
-            continue
-        t0 = _num(el.get("t0"), 0.0, duracao)
-        t1 = _num(el.get("t1"), 0.0, duracao)
-        if t0 is None or t1 is None or t1 - t0 < 0.3:
-            continue
-        x = _num(el.get("x"), 0.05, 0.95)
-        y = _num(el.get("y"), 0.05, 0.95)
-        novo = {**elementos.ELEMENTO_PADRAO, "id": "ia%d" % len(lista),
-                "icone": icone, "t0": round(t0, 2), "t1": round(t1, 2),
-                "x": round(x if x is not None else 0.78, 3),
-                "y": round(y if y is not None else 0.22, 3)}
-        lista.append(novo)
-        motivo = el.get("motivo")
-        diz.append("ícone %s de %.1fs a %.1fs%s"
-                   % (icone, novo["t0"], novo["t1"],
-                      (" — %s" % str(motivo)[:60]) if motivo else ""))
-    if lista:
-        plano["elementos"] = lista
+    # ---- elementos (icones): NUNCA. Se o modelo insistir, a pessoa fica
+    # sabendo que foi ignorado, em vez de um icone aparecer do nada.
+    if bruto.get("elementos"):
+        diz.append("ícones propostos pela IA foram ignorados: ícones só entram "
+                   "por inserção manual, na aba Ícones simples")
 
     # ---- ajustes automaticos ----
     au = bruto.get("auto")
@@ -430,14 +396,13 @@ def _soma_uso(usos: list[dict]) -> dict:
 
 
 def _chave_trecho(trecho: dict, formato: str) -> str:
-    cru = "%d|%s|%s|%s" % (VERSAO_PROMPT, formato, trecho["texto"],
-                           MAX_ELEMENTOS)
+    cru = "%d|%s|%s" % (VERSAO_PROMPT, formato, trecho["texto"])
     return hashlib.sha256(cru.encode("utf-8")).hexdigest()[:16]
 
 
 def planejar_trecho(trecho: dict, formato: str, duracao: float,
                     total: int, cache: Path | None = None) -> tuple[dict, dict | None]:
-    """Cortes e icones de UM trecho. Devolve (bruto, uso) -- uso None se veio do cache.
+    """Cortes de UM trecho. Devolve (bruto, uso) -- uso None se veio do cache.
 
     O cache e por trecho, e nao por video, de proposito: se a pessoa fechar
     o app na terceira de cinco chamadas, a volta paga duas, nao cinco. Num
@@ -452,7 +417,7 @@ def planejar_trecho(trecho: dict, formato: str, duracao: float,
         except (OSError, ValueError):
             arq.unlink(missing_ok=True)
 
-    sistema = _SISTEMA_TRECHO.replace("{ICONES}", _catalogo_icones())
+    sistema = _SISTEMA_TRECHO
     pedido = ("Vídeo de %.1f segundos no total, formato %s.\n"
               "Este é o trecho %d de %d, de %.1fs a %.1fs.\n\n"
               "Transcrição do trecho:\n%s"
@@ -541,7 +506,6 @@ def planejar(projeto: dict, palavras: list[dict], cache: Path | None = None,
 
     usos: list[dict] = []
     manter: list[list[float]] = []
-    elementos: list[dict] = []
     notas: list[str] = []
     vazios: list[int] = []      # trechos sem corte proposto
     falhos: list[int] = []      # trechos em que a chamada falhou
@@ -576,9 +540,6 @@ def planejar(projeto: dict, palavras: list[dict], cache: Path | None = None,
             if trecho["i"] + 1 not in falhos:
                 vazios.append(trecho["i"] + 1)
         manter.extend(pares)
-        for el in (bruto.get("elementos") or [])[:2]:
-            if isinstance(el, dict):
-                elementos.append(el)
         nota = bruto.get("nota")
         if isinstance(nota, str) and nota.strip():
             notas.append("%.0fs-%.0fs: %s" % (trecho["inicio"], trecho["fim"],
@@ -600,9 +561,8 @@ def planejar(projeto: dict, palavras: list[dict], cache: Path | None = None,
     usos.append(rg.resumo())
 
     # Tudo passa pela MESMA validacao de sempre: e la que esta a trava dos
-    # 25%, a fusao dos trechos que se sobrepoem e o teto de elementos.
-    bruto = {**global_bruto, "manter": _colar_quase_juntos(manter),
-             "elementos": elementos}
+    # 25% e a fusao dos trechos que se sobrepoem.
+    bruto = {**global_bruto, "manter": _colar_quase_juntos(manter)}
     plano, diz = validar_plano(bruto, duracao)
     diz.insert(0, "analisei o vídeo em %d trechos de até %.0f min"
                   % (len(trechos), SEGMENTO_S / 60.0))
@@ -625,10 +585,7 @@ def planejar(projeto: dict, palavras: list[dict], cache: Path | None = None,
 def _planejar_de_uma_vez(projeto: dict, palavras: list[dict], duracao: float,
                          formato: str) -> dict:
     """O caminho de video curto: um pedido, um plano. Mais barato."""
-    sistema = (_SISTEMA
-               .replace("{MAX}", str(MAX_ELEMENTOS))
-               .replace("{ESTILOS}", ", ".join(sorted(estilos_validos())))
-               .replace("{ICONES}", _catalogo_icones()))
+    sistema = _SISTEMA.replace("{ESTILOS}", ", ".join(sorted(estilos_validos())))
     pedido = ("Vídeo de %.1f segundos, formato %s.\n\nTranscrição:\n%s"
               % (duracao, formato, transcricao_compacta(palavras)))
     r = ia.responder(pedido, sistema=sistema, max_tokens=3000)
@@ -657,10 +614,12 @@ def plano_para_projeto(plano: dict, projeto: dict) -> dict:
         patch["cortes"] = [
             {"id": "ia%d" % i, "inicio": a, "fim": b, "ativo": True}
             for i, (a, b) in enumerate(plano["manter"])]
-    if "elementos" in plano:
-        patch["elementos"] = plano["elementos"]
     if "auto" in plano:
         patch["auto"] = plano["auto"]
+    # `elementos` (icones) nunca entra no patch, nem vindo de um plano
+    # antigo do cache: icone so por insercao manual.
+    for chave in CHAVES_IGNORADAS:
+        patch.pop(chave, None)
     return patch
 
 
@@ -672,23 +631,22 @@ Inclua apenas os campos que o pedido realmente mencionou.
 
 Mesmo formato do plano de edição:
 {"estilo":..., "ajustes":{"cor_destaque":"RRGGBB","y_pct":0..100},
- "elementos":[...], "auto":{...}, "resumo":"o que você entendeu"}
+ "auto":{...}, "resumo":"o que você entendeu"}
 
 Não invente cortes ("manter") a não ser que o pedido fale de cortar trechos.
+Ícones e elementos gráficos não fazem parte deste pedido: se a pessoa pedir
+um ícone, diga no "resumo" que ícones são colocados à mão na aba
+"Ícones simples".
 
 Estilos disponíveis:
-{ESTILOS}
-
-Ícones disponíveis:
-{ICONES}"""
+{ESTILOS}"""
 
 
 def interpretar_pedido(texto: str, projeto: dict) -> dict:
-    """A caixa de prompt, agora com modelo de verdade."""
+    """A caixa de prompt, agora com modelo de verdade (sem icones: a mesma
+    regra da edicao automatica)."""
     duracao = float((projeto.get("video") or {}).get("duracao") or 0)
-    sistema = (_SISTEMA_PEDIDO
-               .replace("{ESTILOS}", ", ".join(sorted(estilos_validos())))
-               .replace("{ICONES}", _catalogo_icones()))
+    sistema = _SISTEMA_PEDIDO.replace("{ESTILOS}", ", ".join(sorted(estilos_validos())))
     atual = {"legenda": projeto.get("legenda") or {},
              "auto": projeto.get("auto") or {}}
     pedido = ("Configuração atual (não repita o que já está assim):\n"

@@ -21,9 +21,25 @@ render, minimo US$ 100/mes), comprada em remotion.pro. A chave dele,
 opcional, fica no cofre do Windows e vai no `licenseKey` de cada render;
 sem chave vai "free-license". O VOX so conta os renders localmente.
 
-Falha. Sem ativar, sem download ou com render falhando, o VOX segue normal:
-as ferramentas de motion somem do catalogo, a exportacao avisa o que ficou
-de fora, nada trava.
+Obrigatorio (revisao de 2026-10-11). A edicao automatica e os modelos
+dependem do Remotion: a tela pede a instalacao na PRIMEIRA ABERTURA
+(`PrimeiraAbertura.jsx`), com os mesmos termos. `bloqueio()` e a frase que
+as ferramentas (`editar_automaticamente`, `aplicar_modelo`,
+`gerar_tres_versoes`) e as rotas mostram quando ele falta. O restante do
+editor (corte, legenda, zoom, icones simples, exportacao) funciona sem ele.
+
+Tamanho. O `npm ci` traz o bundler (webpack/rspack, esbuild, studio) so
+para compilar o site UMA vez na maquina do usuario; depois de compilar,
+`podar()` roda `npm prune --omit=dev` e apaga o cache do webpack
+(`node_modules/.cache`, 174 MB medidos): 816 MB viram 454 MB. Quando as
+composicoes mudam (atualizacao do VOX), `compilar_site` reinstala o que
+falta com `npm install` (NAO `npm ci`: o `ci` apaga o node_modules inteiro,
+e o Chrome Headless Shell mora em `node_modules/.remotion`), compila e poda
+de novo.
+
+Falha. Sem download ou com render falhando, o VOX segue normal: as
+ferramentas de motion somem do catalogo, a exportacao avisa o que ficou de
+fora, nada trava.
 
 Fila. O render roda em segundo plano, um por vez (`Fila`), com progresso;
 o item nasce em `fila`, passa a `renderizando` e termina em `ok` ou
@@ -113,6 +129,28 @@ def _chrome() -> Path | None:
     return None
 
 
+def _bundler() -> Path | None:
+    """O @remotion/bundler so existe antes da poda: compilar o site precisa
+    dele; renderizar, nao."""
+    p = _projeto() / "node_modules" / "@remotion" / "bundler" / "package.json"
+    return p.parent if p.exists() else None
+
+
+def _cli() -> Path | None:
+    p = _projeto() / "node_modules" / "@remotion" / "cli" / "remotion-cli.js"
+    return p if p.exists() else None
+
+
+# Pastas que `podar()` apaga depois de compilar: nada disso e lido pelo
+# render. `.cache` e o cache do webpack/rspack que o bundle deixa (174 MB
+# medidos em 11/10/2026).
+#
+# Os mapas `.map` NAO entram aqui. Medido em 11/10/2026 na instalacao
+# podada: o renderer abre `site/bundle.js.map` em todo render (para
+# traduzir erros do bundle) e, sem o arquivo, o render falha com ENOENT.
+PODA_PASTAS = ("node_modules/.cache",)
+
+
 def _site() -> Path | None:
     p = _projeto() / "site" / "index.html"
     return p.parent if p.exists() else None
@@ -173,28 +211,91 @@ def _copiar_nosso_codigo(proj: Path) -> None:
             shutil.copytree(FONTE / d, proj / d, dirs_exist_ok=True)
 
 
+def _env_node() -> dict:
+    return {"PATH": str(pasta() / "node") + os.pathsep + os.environ.get("PATH", "")}
+
+
+def _npm(args: list[str], t, cancelado, rotulo: str) -> str:
+    node = _node(); npm = _npm_cli()
+    if node is None or npm is None:
+        raise ErroRemotion("o Node do Remotion nao esta instalado", codigo="sem_node")
+    return _rodar([str(node), str(npm), *args, "--no-audit", "--no-fund", "--loglevel=error"],
+                  _projeto(), t or _SemTarefa(), cancelado or (lambda: False), rotulo,
+                  env_extra=_env_node())
+
+
+def garantir_ferramentas_de_compilacao(t=None, cancelado=None) -> bool:
+    """Depois da poda o bundler e o CLI nao existem mais. Para compilar o
+    site de novo (ou baixar o Chrome), reinstala as devDependencies com
+    `npm install` a partir do package-lock (integridade conferida; nada e
+    gravado no package.json/lock por causa do --no-save). Devolve True se
+    precisou reinstalar.
+
+    NAO e `npm ci`: o `ci` apaga o node_modules inteiro antes de instalar,
+    e o Chrome Headless Shell (280 MB) mora em node_modules/.remotion.
+    """
+    if _bundler() is not None and _cli() is not None:
+        return False
+    _npm(["install", "--include=dev", "--no-save"], t, cancelado, "npm install (bundler)")
+    if _bundler() is None or _cli() is None:
+        raise ErroRemotion("npm terminou mas o @remotion/bundler nao esta instalado; "
+                           "em Configuracao, clique em \"Baixar e instalar de novo\"", codigo="sem_bundler")
+    return True
+
+
 def compilar_site(t=None, cancelado=None) -> None:
     """Copia o nosso codigo e roda o webpack (bundle.mjs) na maquina do
-    usuario; grava a assinatura ao lado do site."""
+    usuario; grava a assinatura ao lado do site. Se o bundler foi podado,
+    reinstala antes (ver `garantir_ferramentas_de_compilacao`)."""
     proj = _projeto()
     _copiar_nosso_codigo(proj)
     node = _node()
     if node is None:
         raise ErroRemotion("o Node do Remotion nao esta instalado", codigo="sem_node")
-    raiz = pasta()
+    garantir_ferramentas_de_compilacao(t, cancelado)
     _rodar([str(node), "bundle.mjs"], proj, t or _SemTarefa(), cancelado or (lambda: False),
-           "compilacao", env_extra={"PATH": str(raiz / "node") + os.pathsep + os.environ.get("PATH", "")})
+           "compilacao", env_extra=_env_node())
     if _site() is None:
         raise ErroRemotion("a compilacao terminou mas o site nao apareceu", codigo="site")
     _arquivo_assinatura().write_text(assinatura_fonte(), encoding="utf-8")
 
 
+def podar(t=None, cancelado=None) -> dict:
+    """Depois de compilar: tira o que so serve para compilar.
+
+    1. `npm prune --omit=dev`: remove as devDependencies do package.json
+       (@remotion/bundler, @remotion/cli e tudo o que so elas puxam:
+       webpack, rspack, esbuild, babel, studio). O npm ignora as pastas que
+       comecam com ponto, entao `.remotion` (Chrome) fica.
+    2. apaga `node_modules/.cache` (cache do webpack).
+
+    Os `.map` do site ficam: o renderer precisa deles (ver PODA_PASTAS).
+    Medido em 11/10/2026: 816 MB antes, 454 MB depois (render conferido de verdade).
+
+    Devolve {antes_mb, depois_mb}. Idempotente: numa arvore ja podada o
+    prune nao tira nada e a limpeza nao acha nada.
+    """
+    proj = _projeto()
+    # node/ + projeto/: o que fica instalado (sem a pasta _download, que
+    # a instalacao apaga no fim)
+    antes = _tamanho_mb(pasta() / "node") + _tamanho_mb(proj)
+    _npm(["prune", "--omit=dev"], t, cancelado, "npm prune")
+    if _renderer() is None:
+        raise ErroRemotion("a poda tirou o @remotion/renderer; o package.json do Remotion esta "
+                           "errado (renderer tem de ser dependency, nao devDependency)", codigo="poda")
+    for rel in PODA_PASTAS:
+        shutil.rmtree(proj / rel, ignore_errors=True)
+    return {"antes_mb": antes, "depois_mb": _tamanho_mb(pasta() / "node") + _tamanho_mb(proj)}
+
+
 def garantir_site() -> bool:
-    """Antes de um render: recompila o site se as composicoes mudaram.
-    Devolve True se recompilou."""
+    """Antes de um render: recompila o site se as composicoes mudaram (e
+    poda de novo, porque a recompilacao reinstala o bundler). Devolve True
+    se recompilou."""
     if site_atualizado():
         return False
     compilar_site()
+    podar()
     return True
 
 
@@ -228,6 +329,10 @@ def estado() -> dict:
     pronto = aceito() and not faltam
     return {
         "aceito": aceito(), "instalado": not faltam, "faltam": faltam, "pronto": pronto,
+        # a edicao automatica e os modelos exigem o Remotion; a tela pede a
+        # instalacao na primeira abertura e mostra `bloqueio` onde falta
+        "obrigatorio": True,
+        "bloqueio": None if pronto else _frase_bloqueio(faltam, instalando),
         "instalando": instalando["id"] if instalando else None,
         "motivo": None if pronto else (
             "Motion graphics nao ativado. Ative em Configuracao > Motion graphics."
@@ -250,6 +355,41 @@ def disponivel() -> bool:
     """O que o catalogo de ferramentas consulta: sem isto, `adicionar_motion`
     nem aparece para o modelo."""
     return aceito() and not [k for k, v in pecas().items() if v is None]
+
+
+NOMES_PECAS = {"node": "o Node.js", "renderer": "o renderizador do Remotion",
+               "chrome": "o Chrome Headless Shell", "site": "o site compilado das composicoes",
+               "script": "o script de render"}
+
+
+def _frase_bloqueio(faltam: list[str], instalando: dict | None) -> str:
+    """O que falta e como resolver, em uma frase para a tela."""
+    if instalando:
+        etapas = instalando.get("etapas") or []
+        i = instalando.get("etapa") or 0
+        nome = etapas[i]["nome"] if i < len(etapas) else "instalando"
+        return ("Motion graphics (Remotion) ainda esta sendo instalado (%s). Espere a "
+                "instalacao terminar e tente de novo." % nome)
+    if not aceito():
+        return ("Motion graphics (Remotion) nao instalado. A edicao automatica e os modelos "
+                "precisam dele. Instale em Configuracao > Motion graphics: leia e aceite os "
+                "termos da licenca e clique em \"Instalar agora\".")
+    return ("Instalacao do Remotion incompleta: falta %s. Em Configuracao > Motion graphics, "
+            "clique em \"Baixar e instalar de novo\"."
+            % ", ".join(NOMES_PECAS.get(k, k) for k in faltam))
+
+
+def bloqueio() -> str | None:
+    """None quando o Remotion esta pronto; senao a frase que a ferramenta ou
+    a rota devolve para a tela (o que falta + como resolver). Quem chama:
+    `editar_automaticamente`, `aplicar_modelo`, `gerar_tres_versoes` e as
+    rotas correspondentes -- nenhuma delas pode seguir sem o Remotion."""
+    import tarefas
+    faltam = [k for k, v in pecas().items() if v is None]
+    if aceito() and not faltam:
+        return None
+    instalando = next((t for t in tarefas.do_projeto("__remotion__")), None)
+    return _frase_bloqueio(faltam, instalando)
 
 
 # ------------------------------------------------------------ instalacao ----
@@ -340,7 +480,7 @@ def _progresso_chrome(linha: str):
 
 ETAPAS_INSTALACAO = ["Baixando o Node.js", "Conferindo o Node.js", "Preparando o projeto",
                      "Baixando o Remotion (npm)", "Baixando o Chrome Headless Shell",
-                     "Compilando as composicoes", "Conferindo"]
+                     "Compilando as composicoes", "Reduzindo a instalacao", "Conferindo"]
 
 
 def instalar(aceite: bool) -> dict:
@@ -404,8 +544,9 @@ def instalar(aceite: bool) -> dict:
                 raise _Cancelado()
             t.etapa(4, "chrome-headless-shell, ~120 MB")
             if _chrome() is None:
-                cli = proj / "node_modules" / "@remotion" / "cli" / "remotion-cli.js"
-                _rodar([node, str(cli), "browser", "ensure"], proj, t, cancelado,
+                # numa reinstalacao depois da poda o CLI pode ter sumido
+                garantir_ferramentas_de_compilacao(t, cancelado)
+                _rodar([node, str(_cli()), "browser", "ensure"], proj, t, cancelado,
                        "download do Chrome", progresso_de=_progresso_chrome)
                 if _chrome() is None:
                     raise RuntimeError("o Remotion terminou mas o Chrome Headless Shell nao esta na pasta")
@@ -415,8 +556,13 @@ def instalar(aceite: bool) -> dict:
             t.etapa(5, "webpack das composicoes")
             if not site_atualizado():
                 compilar_site(t, cancelado)
-            # 6. conferencia
-            t.etapa(6, "versoes")
+            # 6. poda: o bundler ja fez o trabalho dele
+            if cancelado():
+                raise _Cancelado()
+            t.etapa(6, "npm prune --omit=dev e cache do webpack")
+            poda = podar(t, cancelado)
+            # 7. conferencia
+            t.etapa(7, "versoes")
             v = subprocess.run([node, "--version"], capture_output=True, text=True,
                                creationflags=caminhos.SEM_JANELA).stdout.strip()
             if not v.startswith("v"):
@@ -426,7 +572,7 @@ def instalar(aceite: bool) -> dict:
                 raise RuntimeError("instalacao incompleta: falta %s" % ", ".join(faltam))
             shutil.rmtree(dl, ignore_errors=True)
             return {"ok": True, "node": v, "remotion": REMOTION, "pasta": str(raiz),
-                    "tamanho_mb": _tamanho_mb(raiz)}
+                    "tamanho_mb": _tamanho_mb(raiz), "antes_da_poda_mb": poda["antes_mb"]}
         except _Cancelado:
             raise RuntimeError("instalacao cancelada; o que ja foi baixado fica e e "
                                "reaproveitado se voce tentar de novo")

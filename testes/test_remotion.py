@@ -13,13 +13,22 @@ substituidos por dubles. O que fica travado:
   * `arquivos_motion` separa ok / pendente / falho com aviso para cada um;
   * `remover()` apaga a pasta e tira o aceite;
   * o SHA-256 do Node e conferido: zip errado e descartado com erro claro;
-  * o empacotador NAO leva Node/Chrome/Remotion e leva o nosso codigo.
+  * o empacotador NAO leva Node/Chrome/Remotion e leva o nosso codigo;
+  * o Remotion e OBRIGATORIO para edicao automatica e modelos:
+    `estado()['obrigatorio']` e True e `bloqueio()` e None so quando pronto
+    -- senao diz o que falta e como resolver (instalar / aceitar / esperar);
+  * a instalacao termina com a poda: `npm prune --omit=dev`, cache do
+    webpack e mapas fora, renderer e Chrome ficam; bundler e CLI sao
+    devDependencies no package.json e o lock esta sincronizado;
+  * recompilar o site depois da poda reinstala o bundler com `npm install`
+    (nunca `npm ci`, que apagaria o Chrome) e poda de novo.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import sys
 import time
 import zipfile
@@ -133,7 +142,8 @@ def test_instalar_exige_aceite_e_registra(base, monkeypatch):
     # com aceite: a tarefa comeca (o trabalho em si e substituido)
     monkeypatch.setattr(tarefas, "iniciar", lambda tipo, etapas, alvo, pid=None: {"id": "t1", "tipo": tipo, "etapas": etapas, "pid": pid})
     t = remotion.instalar(True)
-    assert t["pid"] == "__remotion__" and len(t["etapas"]) == 7
+    assert t["pid"] == "__remotion__" and len(t["etapas"]) == 8
+    assert "Reduzindo a instalacao" in t["etapas"]
     assert remotion.aceito() is True
     assert locais._ler_config()["remotion_aceite"]["versao"] == remotion.REMOTION
 
@@ -173,6 +183,179 @@ def test_remover_apaga_tudo_e_tira_o_aceite(base, monkeypatch):
     assert r["ok"] and r["removido"]
     assert not (base / "Remotion").exists()
     assert remotion.aceito() is False and remotion.estado()["pronto"] is False
+
+
+# ========================================================= obrigatorio ======
+def test_obrigatorio_e_bloqueio_dizem_o_que_falta_e_como_resolver(base, monkeypatch):
+    """A edicao automatica e os modelos exigem o Remotion. `bloqueio()` e a
+    frase que a ferramenta/rota devolve; tem de dizer o que falta E o que
+    fazer, em cada situacao."""
+    e = remotion.estado()
+    assert e["obrigatorio"] is True
+    b = remotion.bloqueio()
+    assert b and "nao instalado" in b and "edicao automatica" in b and "modelos" in b
+    assert "Configuracao > Motion graphics" in b and "Instalar agora" in b
+    assert e["bloqueio"] == b
+    # aceitou, mas as pecas nao estao la: manda reinstalar e diz o que falta
+    _aceitar()
+    b = remotion.bloqueio()
+    assert "incompleta" in b and "Chrome Headless Shell" in b and "Node.js" in b
+    assert "Baixar e instalar de novo" in b
+    # instalacao em curso: pede para esperar e diz a etapa
+    original = tarefas.do_projeto
+    monkeypatch.setattr(tarefas, "do_projeto", lambda pid: [
+        {"id": "t9", "etapa": 3, "etapas": [{"nome": n} for n in remotion.ETAPAS_INSTALACAO]}]
+        if pid == "__remotion__" else [])
+    b = remotion.bloqueio()
+    assert "sendo instalado" in b and "Baixando o Remotion (npm)" in b and "Espere" in b
+    assert remotion.estado()["bloqueio"] == b
+    monkeypatch.setattr(tarefas, "do_projeto", original)
+    # pronto: nada bloqueia
+    _pecas(base)
+    assert remotion.bloqueio() is None
+    assert remotion.estado()["bloqueio"] is None and remotion.estado()["obrigatorio"] is True
+
+
+# ================================================================ poda ======
+def _instalacao_falsa(base: Path, com_bundler: bool = True) -> Path:
+    """Pecas + node/npm + o que a poda deve tirar (cache do webpack, mapas) e
+    o que ela NAO pode tirar (renderer, Chrome, site)."""
+    proj = _pecas(base)
+    npm = base / "Remotion" / "node" / "node_modules" / "npm" / "bin" / "npm-cli.js"
+    npm.parent.mkdir(parents=True, exist_ok=True); npm.write_bytes(b"x")
+    nm = proj / "node_modules"
+    if com_bundler:
+        for rel in ("@remotion/bundler/package.json", "@remotion/cli/remotion-cli.js", "webpack/package.json"):
+            f = nm / rel; f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(b"x")
+    (nm / ".cache" / "webpack").mkdir(parents=True, exist_ok=True)
+    (nm / ".cache" / "webpack" / "0.pack").write_bytes(b"c" * 300_000)
+    (proj / "site" / "bundle.js").write_bytes(b"js")
+    (proj / "site" / "bundle.js.map").write_bytes(b"m" * 200_000)
+    (nm / "@remotion" / "renderer" / "dist").mkdir(parents=True, exist_ok=True)
+    (nm / "@remotion" / "renderer" / "dist" / "index.js").write_bytes(b"js")
+    (nm / "@remotion" / "renderer" / "dist" / "index.js.map").write_bytes(b"m" * 100_000)
+    return proj
+
+
+def _podar_de_mentira(proj: Path):
+    """O que o `npm prune --omit=dev` de verdade faz: tira as devDependencies."""
+    for rel in ("@remotion/bundler", "@remotion/cli", "webpack"):
+        shutil.rmtree(proj / "node_modules" / rel, ignore_errors=True)
+
+
+def test_poda_roda_npm_prune_e_apaga_cache_e_mapas_sem_tocar_nas_pecas(base, monkeypatch):
+    _aceitar(); proj = _instalacao_falsa(base)
+    comandos = []
+
+    def rodar(cmd, cwd, t, cancelado, rotulo, **k):
+        comandos.append((rotulo, [str(c) for c in cmd], Path(cwd)))
+        if rotulo == "npm prune":
+            _podar_de_mentira(proj)
+        return ""
+    monkeypatch.setattr(remotion, "_rodar", rodar)
+    r = remotion.podar()
+    assert [c[0] for c in comandos] == ["npm prune"]
+    rotulo, cmd, cwd = comandos[0]
+    assert cmd[0].endswith("node.exe") and cmd[1].endswith("npm-cli.js") and cwd == proj
+    assert cmd[2:4] == ["prune", "--omit=dev"] and "--loglevel=error" in cmd
+    # saiu: cache do webpack e bundler
+    assert not (proj / "node_modules" / ".cache").exists()
+    assert remotion._bundler() is None and remotion._cli() is None
+    # ficou: tudo o que o render usa -- inclusive o mapa do site: o renderer
+    # abre site/bundle.js.map em todo render (medido em 11/10/2026: sem ele,
+    # ENOENT e o render falha)
+    assert (proj / "site" / "bundle.js").exists() and (proj / "site" / "index.html").exists()
+    assert (proj / "site" / "bundle.js.map").exists()
+    assert (proj / "node_modules" / "@remotion" / "renderer" / "dist" / "index.js.map").exists()
+    assert (proj / "node_modules" / "@remotion" / "renderer" / "dist" / "index.js").exists()
+    assert remotion._renderer() is not None and remotion._chrome() is not None
+    assert remotion.estado()["pronto"] is True and remotion.site_atualizado() is True
+    assert r["antes_mb"] >= r["depois_mb"] >= 0
+    # idempotente: podar de novo nao quebra nada
+    comandos.clear()
+    remotion.podar()
+    assert remotion.estado()["pronto"] is True and [c[0] for c in comandos] == ["npm prune"]
+
+
+def test_poda_que_tira_o_renderer_e_erro_claro(base, monkeypatch):
+    """Se alguem puser o renderer em devDependencies, a poda o apagaria: o
+    erro tem de dizer isso, nao 'render falhou' dez minutos depois."""
+    _aceitar(); proj = _instalacao_falsa(base)
+
+    def rodar(cmd, cwd, t, cancelado, rotulo, **k):
+        shutil.rmtree(proj / "node_modules" / "@remotion" / "renderer")
+        return ""
+    monkeypatch.setattr(remotion, "_rodar", rodar)
+    with pytest.raises(remotion.ErroRemotion) as ex:
+        remotion.podar()
+    assert ex.value.codigo == "poda" and "renderer" in str(ex.value) and "package.json" in str(ex.value)
+
+
+def test_recompilar_depois_da_poda_reinstala_o_bundler_e_poda_de_novo(base, monkeypatch):
+    """O VOX atualizou e as composicoes mudaram: a fila recompila. O bundler
+    foi podado, entao `npm install` (NUNCA `npm ci`: ele apaga o node_modules
+    e levaria o Chrome junto) o traz de volta, compila e poda de novo."""
+    _aceitar(); proj = _instalacao_falsa(base, com_bundler=False)
+    (proj / "site" / ".vox-assinatura").write_text("velha", encoding="utf-8")
+    assert remotion.site_atualizado() is False and remotion._bundler() is None
+    comandos = []
+
+    def rodar(cmd, cwd, t, cancelado, rotulo, **k):
+        cmd = [str(c) for c in cmd]
+        comandos.append(rotulo)
+        if rotulo.startswith("npm install"):
+            assert cmd[2] == "install" and "--include=dev" in cmd and "--no-save" in cmd
+            assert "ci" not in cmd
+            for rel in ("@remotion/bundler/package.json", "@remotion/cli/remotion-cli.js"):
+                f = proj / "node_modules" / rel; f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(b"x")
+        elif rotulo == "compilacao":
+            assert cmd[1] == "bundle.mjs" and remotion._bundler() is not None, "compilou sem o bundler"
+            (proj / "node_modules" / ".cache").mkdir(exist_ok=True)
+        elif rotulo == "npm prune":
+            assert "--omit=dev" in cmd
+            _podar_de_mentira(proj)
+        else:
+            pytest.fail("comando inesperado: %s" % rotulo)
+        return ""
+    monkeypatch.setattr(remotion, "_rodar", rodar)
+    assert remotion.garantir_site() is True
+    assert comandos == ["npm install (bundler)", "compilacao", "npm prune"]
+    assert remotion.site_atualizado() is True
+    assert remotion._bundler() is None and not (proj / "node_modules" / ".cache").exists()
+    assert remotion._chrome() is not None and remotion._renderer() is not None
+    # com o site em dia nao faz nada
+    comandos.clear()
+    assert remotion.garantir_site() is False and comandos == []
+    # com o bundler ainda la (instalacao nova), compilar nao reinstala
+    for rel in ("@remotion/bundler/package.json", "@remotion/cli/remotion-cli.js"):
+        f = proj / "node_modules" / rel; f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(b"x")
+    (proj / "site" / ".vox-assinatura").write_text("velha", encoding="utf-8")
+    comandos.clear()
+    remotion.compilar_site()
+    assert comandos == ["compilacao"]
+
+
+def test_package_json_do_remotion_separa_bundler_de_renderer():
+    """A poda so funciona se o package.json disser o que e de compilar e o
+    que e de renderizar -- e o package-lock tem de concordar, senao o
+    `npm ci` recusa."""
+    pj = json.loads((RAIZ / "_remotion" / "package.json").read_text(encoding="utf-8"))
+    lock = json.loads((RAIZ / "_remotion" / "package-lock.json").read_text(encoding="utf-8"))
+    assert {"@remotion/bundler", "@remotion/cli"} <= set(pj["devDependencies"])
+    for prod in ("@remotion/renderer", "remotion", "react", "react-dom"):
+        assert prod in pj["dependencies"], prod
+    assert not set(pj["devDependencies"]) & set(pj["dependencies"])
+    raiz = lock["packages"][""]
+    assert raiz["dependencies"] == pj["dependencies"]
+    assert raiz["devDependencies"] == pj["devDependencies"]
+    pk = lock["packages"]
+    assert pk["node_modules/@remotion/bundler"].get("dev") is True
+    assert pk["node_modules/webpack"].get("dev") is True
+    for prod in ("@remotion/renderer", "remotion", "react", "react-dom",
+                 *pk["node_modules/@remotion/renderer"]["dependencies"]):
+        assert not pk["node_modules/" + prod].get("dev"), "%s seria podado" % prod
+    # o bundle.mjs nao deve ser chamado sem o bundler: e o que garante_ferramentas faz
+    assert "bundle.mjs" in remotion.ARQUIVOS_NOSSOS
 
 
 # ================================================================ fila ======

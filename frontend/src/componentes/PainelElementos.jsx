@@ -9,7 +9,10 @@ const ENTRADAS = [
   ["pop", "Pop"], ["fade", "Fade"], ["subir", "Sobe"], ["nenhuma", "Nenhuma"],
 ];
 
-/** Catalogo de elementos graficos e as propriedades do selecionado.
+/** "Icones simples": catalogo de icones chapados e as propriedades do
+ *  selecionado. SO insercao manual -- a edicao automatica e os modelos nao
+ *  os usam (decisao da cliente, 2026-10-11); graficos animados sao os motion
+ *  graphics do Remotion.
  *
  *  O mesmo PNG que o preview mostra e o que o render usa: `/api/elemento.png`
  *  serve os dois, com cache em disco. Uma fonte, duas pontas -- a mesma regra
@@ -37,6 +40,13 @@ export default function PainelElementos({ catalogo, elementos, selecao,
 
   return (
     <div className="pb-4">
+      <div className="border-b border-zinc-800 px-3 pb-2 pt-3">
+        <h2 className="text-[12px] font-semibold text-zinc-200">Ícones simples</h2>
+        <p className="mt-1 text-[10px] leading-relaxed text-zinc-500">
+          Ícones chapados, só para inserção manual: a edição automática e os
+          modelos não os usam. Gráficos animados ficam com os motion graphics.
+        </p>
+      </div>
       <div className="border-b border-zinc-800 p-3">
         <div className="relative">
           <Ic.Busca t={13} className="pointer-events-none absolute left-2 top-2 text-zinc-600" />
