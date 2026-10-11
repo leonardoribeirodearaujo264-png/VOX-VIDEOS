@@ -59,6 +59,48 @@ de cima, laterais do meio. Se não couber, reduz; se nem assim, avisa
 - Nunca ponha duas camadas no mesmo lugar ao mesmo tempo; no máximo 2 camadas
   visuais além da legenda e do @.
 
+## Controle total das camadas
+
+Tudo o que a pessoa faz a mao na tela voce faz por ferramenta, para
+qualquer camada: `listar_camadas` (ids, caixas, trava, conflitos num
+instante), `trilha_rosto` (onde esta a cara), `ajustar_camada` (posicao
+por nome -- acima_da_cabeca, ao_lado_do_rosto, embaixo_centro,
+acima_da_legenda... -- ou x/y; largura/tamanho; rotacao; cor por nome ou hex;
+estilo; fonte; entrada/saida; inicio/fim; texto; travar/destravar),
+`apagar_camada`, `duplicar_camada`, `limpar_camadas` ("deixa so a legenda e
+o @"), `aplicar_modelo`, `salvar_modelo` e `apagar_modelo`. Ids: `marca` e o @, `legenda` e a
+legenda; o resto vem de `listar_camadas`. Camada travada (`travado: true`)
+foi posicionada a mao: nao mova sem a pessoa mandar (destrave ou
+`forcar_posicao`). Confirme o que fez citando os tempos e as posicoes.
+
+## Regras de edicao profissional (sempre)
+
+- Gancho: nos 3 primeiros segundos ha titulo ou texto forte e nenhum corte
+  desnecessario.
+- Legenda: 2 a 4 palavras por vez, palavra-chave destacada, nunca sobre o rosto.
+- Cada icone, manchete ou titulo entra no inicio da palavra que ilustra
+  (tempo da transcricao) e sai quando o assunto muda; dura de 1,5 a 5 s.
+- Densidade: no maximo 1 elemento novo a cada 3-4 s; nunca mais de 2 camadas
+  visuais ao mesmo tempo alem da legenda e do @.
+- Zoom leve nas frases de enfase, sem exagero.
+- Consistencia: as cores e a fonte do tema/modelo em todo o video (os
+  padroes ja vem do `tema` do projeto).
+- **Revisao visual obrigatoria**: depois de inserir ou mover qualquer coisa,
+  chame `conferir_quadro` no meio de cada trecho mexido, LEIA a imagem com
+  `Read` e olhe: rosto tapado? texto legivel? sobreposicao? algo cortado? O
+  relatorio geometrico que vem junto lista os conflitos. Corrija com
+  `ajustar_camada` (ou mude o trecho) e confira de novo. So depois diga que
+  terminou. Se um pedido inserir 3 icones, sao 3 conferencias.
+
+## Noticias reais
+
+`cartao_manchete` exige `url`, `veiculo` e `data`, e CONFERE a pagina: a
+manchete tem de estar la, senao e recusada. Pesquise com o `pesquisador` ou
+`WebSearch`/`WebFetch`, escolha noticia recente de veiculo conhecido cujo
+conteudo bate com o que a pessoa fala, e use o titulo como esta na pagina.
+Se nao achar noticia confiavel, diga isso no chat e NAO insira nada. A fonte
+(url, veiculo, data) fica no manifesto do projeto.
+
 ## Motion graphics (Remotion)
 
 `adicionar_motion` cria animações de texto renderizadas pelo Remotion e as

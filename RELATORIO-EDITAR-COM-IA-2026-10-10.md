@@ -517,7 +517,7 @@ transformação; (4) ícone do Instagram opcional no @; (5) commit.
    (até 5 min). O site do usuário guarda a assinatura das composições
    (`site/.vox-assinatura`) e a fila recompila quando mudam
    (`remotion.garantir_site`: 5,3 s medidos nesta máquina).
-3. **Versão** (`app.py`): `versao` no projeto; `gravar()` sobe só quando o
+3. **Versão** (`app.py`): `revisao` no projeto; `gravar()` sobe só quando o
    conteúdo editável muda; PATCH com versão antiga → 409 com `detail`
    (motivo, versões); a tela manda a versão mais recente que conhece, adota
    a devolvida, e em 409 avisa ("recarregando o estado atual") e recarrega;
@@ -591,3 +591,141 @@ Medido nesta máquina:
    e confira que o MP4 tem a legenda no mesmo lugar e tamanho.
 5. **@**: marque "Ícone: Instagram" no painel do @: o glifo entra à esquerda
    do texto no preview; no MP4 exportado está igual.
+
+
+---
+
+# Adendo 5 — 2026-10-11 — Etapa 2: agente com controle total, autoconferência visual, notícia com fonte, os 10 comandos
+
+## Causa
+
+- O agente e o chat Rápido só sabiam INSERIR. Mover, girar, redimensionar,
+  trocar cor/estilo/entrada/saída/tempos, travar, apagar e duplicar eram só
+  à mão: "muda a cor do @ e põe embaixo" não tinha ferramenta.
+- Nada conferia o resultado: o agente dizia "pronto" sem olhar o quadro.
+- `cartao_manchete` aceitava qualquer título e fonte: dava para inventar.
+- Não havia modelo (aplicar/salvar) nem leitura do estado por instante ou
+  da trilha de rosto por ferramenta.
+- Achados no caminho: (a) projetos reais já tinham `versao` com TEXTO (nome
+  da edição das "três versões"); o inteiro de gravação do Adendo 4 com o
+  mesmo nome quebraria o salvar neles — renomeado para `revisao`; (b) um
+  projeto copiado de outra base guardava o id de uma conversa do agente que
+  não existia no novo config e a rodada morria com "No conversation found";
+  (c) o quadro composto a 540 px saía com legenda e @ do dobro do tamanho
+  (ASS e PNG do @ são da régua de 1080), e em PNG passava de 1 MB e estourava
+  o buffer de mensagem do SDK quando o agente lia a imagem.
+
+## Alteração
+
+1. **Controle total** (`backend/camadas.py`, no catálogo de `ferramentas.py`;
+   chega ao chat Rápido e, por MCP, ao Editar com IA): `listar_camadas`
+   (ids, caixas, trava, e num instante: o que está na tela, o rosto e os
+   conflitos), `trilha_rosto`, `ajustar_camada` (posição por nome —
+   acima_da_cabeca, ao_lado_do_rosto, embaixo_centro, acima_da_legenda… —
+   ou x/y; largura/tamanho; rotação; cor por nome ou hex; estilo; fonte;
+   entrada/saída; t0/t1; trechos do @; texto do 3D e do motion; instagram;
+   ativa; travado), `apagar_camada`, `duplicar_camada`, `limpar_camadas`.
+   Mover passa pelo layout inteligente e trava; travado só se move com
+   `travado=false` ou `forcar_posicao`; a legenda não gira; motion que muda
+   escala/rotação/texto/cor é re-enfileirado (`reenfileirar_motion`, a mesma
+   função da rota da tela).
+2. **Autoconferência visual**: `app.quadro_composto(pid, t)` compõe o quadro
+   no tamanho de saída com o grafo real (legenda, @, ícones, imagens, 3D,
+   motion), reduz a 540 px em JPEG (~80 kB) em `<projeto>/_agente/quadros/`
+   (40 mais recentes). A ferramenta `conferir_quadro` devolve o caminho + o
+   relatório geométrico (cobertura do rosto, cruzamentos, fora da tela,
+   densidade). No chat Rápido a imagem vai dentro do `tool_result`; no
+   agente, ele lê com `Read`. O prompt exige conferir cada trecho mexido
+   antes de responder. Rota de apoio `GET /api/projetos/{pid}/quadro?t=`.
+3. **Notícia com fonte** (`backend/noticia.py`): `cartao_manchete` exige
+   `url` e `veiculo`, aceita `data`; a página é aberta e ≥ 50% das palavras
+   do título têm de estar nela, senão é recusada com a razão. O cartão mostra
+   título, VEÍCULO · data e o domínio; o manifesto guarda url, veículo, data
+   e `conferida_em`. Cores do cartão vêm do tema do projeto.
+4. **Modelos** (`backend/modelos.py`): `listar_modelos`, `aplicar_modelo`,
+   `salvar_modelo`, `apagar_modelo` (só os da pessoa). Um modelo leva
+   legenda (estilo + ajustes), @ (estilo e cores, nunca o arroba), tema
+   (cor, cor_destaque, fonte), fundo, zoom e animações padrão; aplicar não
+   toca em cortes, falas nem textos e recolore ícones para o tema. Do VOX:
+   `presets/modelos/` (vai no instalador), com **Notícia Urgente**; da
+   pessoa: `<base>/Config/modelos/`. Ícones e imagens novos nascem com a cor e
+   a animação do tema.
+5. **Prompts**: PROMPT.md do agente e SISTEMA_CHAT do Rápido ganharam a seção
+   de controle total, as regras de edição profissional (gancho, 2–4 palavras,
+   elemento no tempo da palavra, 1,5–5 s, máximo 2 camadas visuais, zoom
+   leve, consistência de tema) e a revisão visual obrigatória; a seção "o
+   que não faz" perdeu "tamanho da letra" (agora faz).
+6. **Correções**: `versao` → `revisao` em app/front/testes/docs; retomada de
+   sessão do agente só se a conversa existir no config da base;
+   `_referencias` na exclusão do `empacotar.py`; `.gitignore` ganha
+   `_relatorios/`.
+7. **Os 10 comandos com a API real**: `testes/comandos_reais.py` copia o
+   "Vídeo saidinha" para `_tmp/base_comandos`, roda cada comando pela mesma
+   rodada da tela e grava project.json antes/depois, quadros compostos
+   antes/depois e custo. Relatório completo com os quadros:
+   `RELATORIO-COMANDOS-REAIS-2026-10-11.md` (imagens em
+   `_relatorios/comandos-reais-2026-10-11/`, fora do git).
+
+## Validação
+
+| Suíte | Resultado |
+|---|---|
+| Python | **619** passaram (novos: `test_controle_total.py` 15 — inclui quadro composto real com ícone no lugar; `test_agente_mcp.py` +1 manchete recusada; `test_agente_sessao.py` retomada sem conversa) |
+| Vitest | **214** |
+| Playwright | **16** |
+| lint / build | 0 erros / ok |
+
+**Os 10 comandos, API real, projeto "Vídeo saidinha" (cópia isolada), 10/10 sem erro, US$ 0,98 no total, 4,3 min:**
+
+| # | Comando | O que o agente fez (conferido no project.json e nos quadros) |
+|---|---|---|
+| 1 | @ dourado, embaixo no centro | `ajustar_camada` marca cor FFD700, posicao embaixo_centro → (0,50; 0,78); conferiu em 17,7 s |
+| 2 | título em cima da cabeça | layout disse "sem espaço"; reduziu a 62% e forçou no topo (0,50; 0,07); conferiu 6,5 / 10 / 13,8 s; avisou que entra um pouco na faixa dos botões do app |
+| 3 | manchete sobre a legenda, sobe | conferiu em 5,9 s e viu que já não se cruzavam (o 2 tinha subido); não mudou nada e explicou |
+| 4 | entra deslizando de cima e sai após 3 s | entrada deslizar_cima 0,4 s suave, t1 = t0 + 3 s; conferiu no meio da entrada |
+| 5 | modelo Notícia Urgente | legenda impacto com destaque vermelho, @ em barra, tema, zoom; cortes/falas intactos; avisou que o dourado do @ foi substituído |
+| 6 | notícia real sobre a saidinha | Metrópoles recusado pela conferência (página não entregou o título); inseriu Mirante News 05/10/2026 com URL conferida, de 10,3 s a 14,4 s, acima da cabeça, 62% |
+| 7 | 3 ícones jurídicos sem tapar o rosto | prancheta em "requisitos", martelo em "judiciário", escudo em "direito", ao lado do rosto, na cor do tema; conferiu os 3 quadros |
+| 8 | só legenda e @ | `limpar_camadas` tirou 5 elementos |
+| 9 | salva como modelo 'Escritório' | `Config/modelos/escritorio.json` com legenda, @ barra, tema, zoom |
+| 10 | desfaz o último | voltou o pedido 8 (os 5 elementos) e explicou que o 9 não muda o projeto e o modelo continua salvo |
+
+## Pendência
+
+- O 2 e o 6: quando "acima da cabeça" não cabe, o agente reduz e força um
+  pouco dentro da faixa de cima (10%) e avisa. Alternativa possível: ensinar
+  a preferir "ao lado" ou "acima da legenda" antes de forçar — decisão de
+  gosto, não fiz.
+- A conferência de notícia depende de a página entregar o texto: portais com
+  bloqueio anti-robô (Metrópoles) são recusados e o agente procura outro.
+- Re-render de motion por `ajustar_camada` só se prova com o Remotion ativado
+  numa base (a de teste não tem); a lógica é a mesma da rota da tela, que
+  tem teste.
+- O chat Rápido recebe a imagem no `tool_result` (API suporta), mas não
+  rodei os 10 comandos por ele com a API real — só pelo Editar com IA.
+- Templates da Etapa 3: o mecanismo (aplicar/salvar/apagar, `tema`,
+  animações padrão) está pronto; faltam os 4 da referência + os 5 pedidos, a
+  galeria na tela e os recursos novos (legenda em caixa por palavra, duas
+  camadas de legenda, fantasma, contadores, P&B, texto atrás da pessoa,
+  zoom com tremor, checklist). Dos listados, **texto atrás da pessoa** e
+  **duas camadas de legenda ao mesmo tempo** são os grandes (recorte da
+  pessoa por quadro no render; segundo ASS/legenda com régua própria no
+  preview e no render) — aviso antes de começar, como pedido.
+- `_tmp/base_comandos` apagada no fim desta etapa.
+
+## O que testar à mão em 5 minutos
+
+1. Chat Rápido: "muda a cor do @ para dourado e coloca ele embaixo, no
+   centro". O @ muda na hora, fica travado, e a resposta cita a posição.
+2. Editar com IA: "coloca 3 ícones jurídicos onde fizer sentido, sem tapar
+   meu rosto". Veja na lista de ações os `conferir_quadro` e a leitura da
+   imagem; nenhum ícone sobre a cara; cada um no tempo da palavra.
+3. "A manchete está em cima da legenda, sobe ela" com uma manchete de
+   verdade sobre a legenda: ela sobe e a resposta diz o instante conferido.
+4. "Pesquisa uma notícia real sobre X e coloca quando eu falar disso": o
+   cartão traz veículo, data e domínio; `midia/assets.json` tem a URL e
+   `conferida_em`. Peça uma manchete inventada: é recusada.
+5. "Aplica o modelo Notícia Urgente" e depois "salva como meu modelo
+   'Escritório'": o arquivo aparece em `<base>/Config/modelos/`; "aplica o
+   modelo Escritório" num outro projeto repete o visual sem mexer nos cortes.
+6. "Deixa só a legenda e o @, tira o resto" e "desfaz o último": tudo volta.

@@ -190,11 +190,24 @@ class Rodada:
         return self.pasta / "agente" / "sessao.json"
 
     def _sessao_anterior(self) -> str | None:
+        """O id da conversa anterior deste projeto -- so se ela ainda existir
+        no CLI (<base>/Config/agente/projects/*/<id>.jsonl). Projeto copiado
+        de outra base, config apagada: o ponteiro fica orfao e retomar
+        falhava com "No conversation found"; agora comeca conversa nova."""
         try:
             d = json.loads(self._arq_sessao().read_text(encoding="utf-8"))
-            return d.get("session_id") or None
+            sid = d.get("session_id") or None
         except (OSError, ValueError):
             return None
+        if not sid:
+            return None
+        if not any(pasta_config().glob("projects/*/%s.jsonl" % sid)):
+            try:
+                self._arq_sessao().unlink()
+            except OSError:
+                pass
+            return None
+        return sid
 
     def _guardar_sessao(self, sid: str | None) -> None:
         if not sid:
@@ -272,6 +285,8 @@ class Rodada:
                 tools=corte, model="sonnet", maxTurns=10),
         }
         return ClaudeAgentOptions(
+            # o agente le os quadros compostos (JPEG ~80 kB); folga para mensagens grandes
+            max_buffer_size=8_000_000,
             system_prompt=sistema(self.ctx["projeto"](), len(self.ctx["palavras"]())),
             model=self.modelo,
             mcp_servers={mcp_vox.NOME_SERVIDOR: servidor},

@@ -141,13 +141,18 @@ def test_inserir_imagem_exige_arquivo_em_midia(servidor):
 
 
 # ============================================================ manchete ======
-def test_cartao_manchete_gera_png_com_fonte_e_entra_em_cenas(servidor, tmp_path):
+def test_cartao_manchete_gera_png_com_fonte_e_entra_em_cenas(servidor, tmp_path, monkeypatch):
     from PIL import Image
+    import noticia
     inst, _, ctx, eventos = servidor
+    # a pagina da noticia e aberta e o titulo procurado nela (dublê da rede)
+    monkeypatch.setattr(noticia, "baixar_pagina", lambda url: (200, "<html><title>g1</title><body>"
+                        "STF decide sobre saidinha temporária de presos nesta quarta</body></html>"))
     texto, erro = chamar(inst, "cartao_manchete", {
         "titulo": "STF decide sobre saidinha temporaria de presos",
-        "fonte": "g1", "url": "https://g1.globo.com/x", "t0": 2.0, "t1": 6.0})
+        "fonte": "g1", "url": "https://g1.globo.com/x", "data": "2026-10-07", "t0": 2.0, "t1": 6.0})
     assert not erro, texto
+    assert "fonte conferida: g1.globo.com" in texto
     els = ctx["projeto"]()["elementos"]
     assert len(els) == 1 and els[0]["tipo"] == "imagem" and not els[0].get("icone")
     assert (els[0]["t0"], els[0]["t1"]) == (2.0, 6.0)
@@ -163,10 +168,26 @@ def test_cartao_manchete_gera_png_com_fonte_e_entra_em_cenas(servidor, tmp_path)
     im = Image.open(png)
     assert im.size == (1000, 360) and im.mode == "RGBA"
     man = json.loads((tmp_path / "midia" / "assets.json").read_text(encoding="utf-8"))
-    assert man[-1]["tipo"] == "manchete" and man[-1]["fonte"] == "g1"
-    assert man[-1]["url"] == "https://g1.globo.com/x"
+    assert man[-1]["tipo"] == "manchete" and man[-1]["veiculo"] == "g1" and man[-1]["data"] == "07/10/2026"
+    assert man[-1]["url"] == "https://g1.globo.com/x" and man[-1]["conferida_em"]
     acao = [e for e in eventos if e["tipo"] == "acao"][-1]
     assert acao["areas"] == ["elementos"] and "elementos" in acao["patch"]
+
+
+def test_cartao_manchete_recusa_manchete_que_a_pagina_nao_tem(servidor, tmp_path, monkeypatch):
+    import noticia
+    inst, _, ctx, eventos = servidor
+    monkeypatch.setattr(noticia, "baixar_pagina", lambda url: (200, "<html><body>outra coisa qualquer</body></html>"))
+    texto, erro = chamar(inst, "cartao_manchete", {
+        "titulo": "Prefeitura anuncia novo viaduto na zona norte",
+        "veiculo": "Folha", "url": "https://folha.uol.com.br/x", "t0": 2.0, "t1": 6.0})
+    assert erro and "nao contem a manchete" in texto
+    assert ctx["projeto"]().get("elementos", []) == []
+    assert not list((tmp_path / "midia").glob("manchete_*.png"))
+    assert eventos[-1]["tipo"] == "aviso" and "recusada" in eventos[-1]["texto"]
+    # sem url: recusada antes de abrir a rede
+    texto, erro = chamar(inst, "cartao_manchete", {"titulo": "x y z", "veiculo": "Folha", "t0": 2.0, "t1": 6.0})
+    assert erro
 
 
 def test_cartao_manchete_recusa_titulo_longo(servidor):

@@ -77,10 +77,10 @@ const ABAS = [
  */
 function doServidor(p) {
   if (!p) return {};
-  // `versao` e do servidor: desfazer volta o conteudo, nao a versao -- senao
-  // a gravacao seguinte iria com versao antiga e seria recusada
-  const { id, criado_em, atualizado_em, video, etapas, proxy, versao } = p;
-  return { id, criado_em, atualizado_em, video, etapas, proxy, versao };
+  // `revisao` e do servidor: desfazer volta o conteudo, nao a revisao -- senao
+  // a gravacao seguinte iria com revisao antiga e seria recusada
+  const { id, criado_em, atualizado_em, video, etapas, proxy, revisao } = p;
+  return { id, criado_em, atualizado_em, video, etapas, proxy, revisao };
 }
 
 function digitando(e) {
@@ -207,14 +207,14 @@ export default function App() {
     try {
       // id/criado_em/video/etapas sao do servidor: reenviar sobrescreveria o
       // que o backend acabou de calcular (como o resultado de um render)
-      const { id, criado_em, atualizado_em, video, etapas, versao, ...resto } = p;
-      void id; void criado_em; void atualizado_em; void video; void etapas; void versao;
-      // a versao vai a mais recente que conhecemos (o ref), nao a do estado
+      const { id, criado_em, atualizado_em, video, etapas, revisao, ...resto } = p;
+      void id; void criado_em; void atualizado_em; void video; void etapas; void revisao;
+      // a revisao vai a mais recente que conhecemos (o ref), nao a do estado
       // capturado ha 700 ms: o chat/fila podem ter devolvido uma mais nova
-      const r = await api.salvar(p.id, { ...resto, versao: projetoRef.current?.versao ?? p.versao ?? 0 });
-      if (r && r.versao != null && projetoRef.current?.id === p.id) {
-        projetoRef.current = { ...projetoRef.current, versao: r.versao };
-        setProjeto((atual) => (atual && atual.id === p.id ? { ...atual, versao: r.versao } : atual));
+      const r = await api.salvar(p.id, { ...resto, revisao: projetoRef.current?.revisao ?? p.revisao ?? 0 });
+      if (r && r.revisao != null && projetoRef.current?.id === p.id) {
+        projetoRef.current = { ...projetoRef.current, revisao: r.revisao };
+        setProjeto((atual) => (atual && atual.id === p.id ? { ...atual, revisao: r.revisao } : atual));
       }
       setSujo(false);
     } catch (e) {
@@ -248,9 +248,9 @@ export default function App() {
       if (!p) return;
       pendente.current = null;
       clearTimeout(timerSalvar.current);
-      const { id, criado_em, atualizado_em, video, etapas, versao, ...resto } = p;
-      void criado_em; void atualizado_em; void video; void etapas; void versao;
-      api.salvarKeepalive(id, { ...resto, versao: projetoRef.current?.versao ?? 0 });
+      const { id, criado_em, atualizado_em, video, etapas, revisao, ...resto } = p;
+      void criado_em; void atualizado_em; void video; void etapas; void revisao;
+      api.salvarKeepalive(id, { ...resto, revisao: projetoRef.current?.revisao ?? 0 });
     };
     window.addEventListener("pagehide", despachar);
     window.addEventListener("beforeunload", despachar);
@@ -463,9 +463,9 @@ export default function App() {
               arquivo: porId[m.id].arquivo || m.arquivo, progresso: porId[m.id].progresso,
               ...(porId[m.id].props ? { props: porId[m.id].props } : {}) }
           : m);
-        const versaoNova = d.versao != null ? d.versao : projetoRef.current.versao;
-        if (JSON.stringify(novo) !== JSON.stringify(atual) || versaoNova !== projetoRef.current.versao) {
-          aplicarProjeto({ ...projetoRef.current, motion: novo, versao: versaoNova });
+        const revisaoNova = d.revisao != null ? d.revisao : projetoRef.current.revisao;
+        if (JSON.stringify(novo) !== JSON.stringify(atual) || revisaoNova !== projetoRef.current.revisao) {
+          aplicarProjeto({ ...projetoRef.current, motion: novo, revisao: revisaoNova });
           const terminou = novo.filter((m, i) => m.estado !== atual[i]?.estado && (m.estado === "ok" || m.estado === "falhou"));
           for (const m of terminou) {
             avisar(m.estado === "ok" ? `motion ${m.tipo} pronto` : `motion ${m.tipo} falhou: ${m.erro || ""}`,
@@ -679,7 +679,7 @@ export default function App() {
         if (projetoRef.current?.id !== p.id) return;
         const atual = projetoRef.current;
         aplicarProjeto({
-          ...atual, versao: r.versao ?? atual.versao,
+          ...atual, revisao: r.revisao ?? atual.revisao,
           motion: (atual.motion || []).map((x) => (x.id === mid
             ? { ...x, estado: r.motion.estado, erro: r.motion.erro ?? null } : x)),
         });

@@ -222,10 +222,18 @@ def test_rodada_completa_eventos_opcoes_e_custo(ambiente, tmp_path):
     assert "Bash" not in (o.agents["pesquisador"].tools or [])
     assert Path(o.cwd) == pasta
 
-    # segunda rodada retoma a sessao
+    # segunda rodada retoma a sessao -- se a conversa ainda existir no CLI
+    # (projects/<slug>/<id>.jsonl na pasta de config da base)
+    conv = sessao.pasta_config() / "projects" / "D--x" / "sess-1.jsonl"
+    conv.parent.mkdir(parents=True, exist_ok=True); conv.write_text("{}")
     Duble.roteiro = [resultado(session_id="sess-2")]
     eventos_de("p1", pasta, ctx, "e agora?")
     assert Duble.opcoes_vistas[1].resume == "sess-1"
+    # conversa sumiu (base copiada, config apagada): comeca do zero, sem erro
+    conv.unlink()
+    Duble.roteiro = [resultado(session_id="sess-3")]
+    eventos_de("p1", pasta, ctx, "de novo")
+    assert Duble.opcoes_vistas[2].resume is None
 
 
 def test_sem_chave_da_erro_claro_e_nao_trava(ambiente, monkeypatch):

@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { ESTILO_LEGENDA, PALAVRAS, PID, irAteAPrimeiraLegenda, montarApiFalsa, projetoFalso } from "./apoio.js";
 
 /**
- * Gravacao com versao e a legenda como camada.
+ * Gravacao com revisao e a legenda como camada.
  *
  *  1. recarregar a pagina NO MEIO de uma gravacao (dentro dos 700 ms de
  *     espera) nao perde a edicao: a gravacao pendente vai por keepalive e
@@ -28,7 +28,7 @@ function fundir(dst, src) {
 }
 
 async function abrirComEstado(page, extra = {}, opcoes = {}) {
-  const estado = { projeto: projetoFalso({ versao: 3, elementos: [ELEMENTO], ...extra }), patches: [], recusar: 0 };
+  const estado = { projeto: projetoFalso({ revisao: 3, elementos: [ELEMENTO], ...extra }), patches: [], recusar: 0 };
   await montarApiFalsa(page, { projeto: estado.projeto, ...opcoes });
   await page.route(`**/api/projetos/${PID}`, async (r) => {
     if (r.request().method() === "PATCH") {
@@ -37,13 +37,13 @@ async function abrirComEstado(page, extra = {}, opcoes = {}) {
       if (estado.recusar > 0) {
         estado.recusar -= 1;
         return r.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ detail: {
-          motivo: "versao_antiga", versao_enviada: corpo.versao, versao_gravada: estado.projeto.versao,
+          motivo: "revisao_antiga", revisao_enviada: corpo.revisao, revisao_gravada: estado.projeto.revisao,
           mensagem: "o projeto foi gravado por outra parte" } }) });
       }
-      const { versao, ...resto } = corpo;
-      void versao;
+      const { revisao, ...resto } = corpo;
+      void revisao;
       fundir(estado.projeto, resto);
-      estado.projeto.versao += 1;
+      estado.projeto.revisao += 1;
       return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(estado.projeto) });
     }
     return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(estado.projeto) });
@@ -89,24 +89,24 @@ test("recarregar a página no meio de uma gravação não perde a edição", asy
 
 test("a gravação leva a versão e, recusada com 409, a tela avisa e recarrega", async ({ page }) => {
   const estado = await abrirComEstado(page);
-  // o "servidor" ja esta numa versao mais nova com o icone em outro lugar
-  estado.projeto.versao = 9;
+  // o "servidor" ja esta numa revisao mais nova com o icone em outro lugar
+  estado.projeto.revisao = 9;
   estado.projeto.elementos[0].x = 0.15;
   estado.recusar = 1;
   await arrastarPara(page, '[data-camada="gavel"]', 0.6, 0.6);
   await page.waitForTimeout(1200);
-  expect(estado.patches.at(-1).versao).toBe(3);                 // mandou a versao que conhecia
+  expect(estado.patches.at(-1).revisao).toBe(3);                 // mandou a revisao que conhecia
   await expect(page.getByText(/recarregando o estado atual/)).toBeVisible();
   // o estado do servidor venceu: o icone esta em x=0.15
   const v = await palco(page);
   const b = await page.locator('[data-camada="gavel"]').boundingBox();
   expect((b.x + b.width / 2 - v.x) / v.width).toBeLessThan(0.22);
-  // a proxima gravacao vai com a versao nova
+  // a proxima gravacao vai com a revisao nova
   await page.keyboard.press("ArrowRight");
   await page.locator('[data-camada="gavel"]').click();
   await page.keyboard.press("Shift+ArrowRight");
   await page.waitForTimeout(1000);
-  expect(estado.patches.at(-1).versao).toBe(9);
+  expect(estado.patches.at(-1).revisao).toBe(9);
 });
 
 test("a legenda tem caixa de transformação: mover e redimensionar vão para os campos do ASS", async ({ page }) => {

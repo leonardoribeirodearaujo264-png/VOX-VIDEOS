@@ -261,6 +261,17 @@ ROTULOS = {
     "listar_estilos": "escolhendo o estilo de legenda",
     "listar_elementos": "procurando elementos gráficos",
     "aplicar_estilo_legenda": "trocando o estilo da legenda",
+    "listar_camadas": "conferindo o que esta na tela",
+    "trilha_rosto": "conferindo onde esta o rosto",
+    "ajustar_camada": "ajustando uma camada",
+    "apagar_camada": "tirando uma camada da tela",
+    "duplicar_camada": "duplicando uma camada",
+    "limpar_camadas": "limpando a tela",
+    "conferir_quadro": "olhando o quadro para conferir",
+    "listar_modelos": "vendo os modelos",
+    "aplicar_modelo": "aplicando o modelo",
+    "salvar_modelo": "salvando o modelo",
+    "apagar_modelo": "apagando o modelo",
     "editar_texto_legenda": "corrigindo a legenda",
     "adicionar_elemento": "colocando elemento na tela",
     "remover_elemento": "tirando elemento da tela",
@@ -323,6 +334,9 @@ AREAS = {
     "auto": "audio",
     "fundo": "fundo",
     "formato": "formato",
+    "elementos3d": "elementos",
+    "tema": "marca",
+    "modelo": "legenda",
 }
 
 
@@ -334,6 +348,25 @@ def areas_do_patch(patch: dict | None) -> list[str]:
         if a and a not in fora:
             fora.append(a)
     return fora
+
+
+def conteudo_resultado(resumo: str, imagem: str | None):
+    """O resultado de uma ferramenta para o modelo: texto e, quando a
+    ferramenta anexou um PNG (conferir_quadro), a imagem junto -- e assim
+    que o chat Rapido 'olha' o quadro. Sem imagem, so a string."""
+    if not imagem:
+        return resumo
+    try:
+        import base64
+        dados = Path(imagem).read_bytes()
+        if len(dados) > 4_000_000:
+            return resumo + "\n(imagem grande demais para anexar)"
+        tipo = "image/jpeg" if Path(imagem).suffix.lower() in (".jpg", ".jpeg") else "image/png"
+        return [{"type": "text", "text": resumo},
+                {"type": "image", "source": {"type": "base64", "media_type": tipo,
+                                             "data": base64.b64encode(dados).decode()}}]
+    except OSError:
+        return resumo
 
 
 # ================================================================ laco ======
@@ -603,7 +636,7 @@ def conversar(*, pasta: Path, projeto_fn, palavras_fn, tempo: float,
             try:
                 resumo, patch = ferramentas.executar(nome, args, ctx)
                 respostas.append({"type": "tool_result", "tool_use_id": b["id"],
-                                  "content": resumo})
+                                  "content": conteudo_resultado(resumo, ctx.pop("anexo_imagem", None))})
                 # O PATCH vai junto, e nao so o projeto inteiro. E ele que
                 # deixa a tela mudar sem recarregar: a interface funde o patch
                 # no projeto que ja tem, entao os campos que a edicao nao

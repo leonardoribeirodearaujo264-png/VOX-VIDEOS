@@ -302,22 +302,23 @@ def encaixe_padrao(p: dict) -> dict:
     return p
 
 
-_FORA_DA_VERSAO = ("versao", "atualizado_em", "etapas")
+_FORA_DA_REVISAO = ("revisao", "atualizado_em", "etapas")
 
 
 def _conteudo_editavel(p: dict) -> str:
     """O projeto sem o que e so registro (versao, data, etapas), para saber
     se uma gravacao mudou alguma coisa que a pessoa edita."""
-    return json.dumps({k: v for k, v in p.items() if k not in _FORA_DA_VERSAO},
+    return json.dumps({k: v for k, v in p.items() if k not in _FORA_DA_REVISAO},
                       sort_keys=True, ensure_ascii=False)
 
 
 def gravar(pid: str, p: dict) -> dict:
     """Unica porta de gravacao do project.json.
 
-    `versao` e um inteiro que sobe a cada gravacao que MUDA o conteudo
-    editavel (nao sobe por etapas/atualizado_em). O PATCH da tela manda a
-    versao que ela conhece; se for mais antiga que a do disco, o servidor
+    `revisao` e um inteiro que sobe a cada gravacao que MUDA o conteudo
+    editavel (nao sobe por etapas/atualizado_em). (`versao` ja existia:
+    e o NOME da edicao escolhida em "tres versoes", texto.) O PATCH da
+    tela manda a revisao que conhece; se for mais antiga que a do disco, o servidor
     recusa (409) e a tela recarrega -- e assim uma aba velha, um estado
     atrasado ou um render que gravou no meio nao apagam o trabalho novo.
     """
@@ -330,11 +331,11 @@ def gravar(pid: str, p: dict) -> dict:
             antigo = json.loads(arq.read_text(encoding="utf-8"))
         except (ValueError, OSError):
             antigo = None
-    v_disco = int((antigo or {}).get("versao") or 0)
+    v_disco = int((antigo or {}).get("revisao") or 0)
     if antigo is None or _conteudo_editavel(antigo) != _conteudo_editavel(p):
-        p["versao"] = v_disco + 1
+        p["revisao"] = v_disco + 1
     else:
-        p["versao"] = v_disco
+        p["revisao"] = v_disco
     p["atualizado_em"] = datetime.now().isoformat(timespec="seconds")
     (proj_dir(pid) / "project.json").write_text(
         json.dumps(p, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -369,7 +370,7 @@ def dados_video(path: Path) -> dict:
 
 
 PROJETO_BASE = {
-    "versao": 0,
+    "revisao": 0,
     "formato": "9:16",
     "etapas": {"proxy": False, "transcricao": False, "galeria": False,
                "render": False},
@@ -664,15 +665,15 @@ async def atualizar(pid: str, patch: dict):
     # que a do disco = alguem gravou no meio (chat, agente, outra aba): o
     # patch e recusado inteiro e a tela recarrega o estado atual. Sem o
     # campo (cliente antigo, scripts) continua aceitando.
-    v = patch.pop("versao", None)
+    v = patch.pop("revisao", None)
     if v is not None:
         try:
             v = int(v)
         except (TypeError, ValueError):
             v = None
-    if v is not None and v < int(p.get("versao") or 0):
+    if v is not None and v < int(p.get("revisao") or 0):
         raise HTTPException(409, {
-            "motivo": "versao_antiga", "versao_enviada": v, "versao_gravada": int(p.get("versao") or 0),
+            "motivo": "revisao_antiga", "revisao_enviada": v, "revisao_gravada": int(p.get("revisao") or 0),
             "mensagem": "o projeto foi gravado por outra parte (chat, agente ou outra aba) depois "
                         "da sua ultima leitura; a tela recarrega o estado atual"})
 
@@ -1265,6 +1266,167 @@ def edicao_automatica(pid: str):
 
 
 # ----------------------------------------------------------------- export ----
+def pngs_dos_elementos(q: dict, d: Path) -> dict:
+    """Um PNG por elemento (icone recolorido com cache compartilhado, ou a
+    imagem de midia/), na chave que grafo.py procura (`id`).
+
+    O "id" vem da interface, mas um elemento pode chegar sem ele: de um
+    project.json antigo, de um preset ou do interpretador de prompt. Antes
+    isso estourava KeyError aos 57% do render; a posicao na lista serve de id.
+    Um elemento com icone errado, ou sem icone, levanta erro com a explicacao
+    (antes era descartado calado). Ver testes/test_elementos_no_video.py.
+    """
+    pngs_el = {}
+    for i_el, el in enumerate(q.get("elementos") or []):
+        if not el.get("id"):
+            el["id"] = "el%d" % i_el
+        if el.get("arquivo"):
+            f = d / "midia" / el["arquivo"]
+            if not f.exists():
+                raise RuntimeError(
+                    "o elemento %d aponta para a imagem \"%s\", que nao esta "
+                    "mais na pasta do projeto. Remova-o na aba Elementos."
+                    % (i_el + 1, el["arquivo"]))
+            pngs_el[el["id"]] = f
+            continue
+        if el.get("icone") not in elementos.disponiveis():
+            raise RuntimeError(
+                "o elemento %d do projeto %s. Remova-o e escolha de novo "
+                "na aba Elementos."
+                % (i_el + 1,
+                   "pede o desenho \"%s\", que nao existe no catalogo"
+                   % el["icone"] if el.get("icone")
+                   else "nao diz qual desenho usar"))
+        cache = locais.CACHE_ELEMENTOS   # na base da pessoa, nao na pasta do programa
+        cache.mkdir(parents=True, exist_ok=True)
+        nome = "%s_%s_%d_%.1f_%.2f.png" % (
+            el["icone"], str(el.get("cor", "FFFFFF")).lstrip("#").upper(),
+            int(el.get("tamanho", 180)), float(el.get("espessura", 2.2)),
+            float(el.get("sombra", 0.45)))
+        f = cache / nome
+        if not f.exists():
+            r = motor.ferramenta(
+                "elemento", "--icone", el["icone"], "--out", str(f),
+                "--tamanho", str(int(el.get("tamanho", 180))),
+                "--cor", str(el.get("cor", "FFFFFF")),
+                "--espessura", str(float(el.get("espessura", 2.2))),
+                "--sombra", str(float(el.get("sombra", 0.45))))
+            if r.returncode != 0 or not f.exists():
+                raise RuntimeError("elemento %s falhou: %s"
+                                   % (el["icone"], (r.stderr or "")[-300:]))
+        pngs_el[el["id"]] = f
+    return pngs_el
+
+
+def _marca_png(q: dict, d: Path, larg: int, alt: int, nome: str) -> Path | None:
+    """O PNG do @ para um render (export, previa, quadro)."""
+    m = q.get("marca") or {}
+    tem_logo = m.get("estilo") == "logo" and m.get("logo") and (d / "midia" / m["logo"]).exists()
+    if not (m.get("ativa") and ((m.get("arroba") or "").strip() or tem_logo)):
+        return None
+    marca_png = d / "captions" / nome
+    args_m = ["--out", str(marca_png), "--arroba", m.get("arroba") or "",
+              "--estilo", m.get("estilo") or "pilula", "--pos", m.get("pos") or "sup-esq",
+              "--tamanho", str(int(m.get("tamanho") or 34)), "--opacidade", str(float(m.get("opacidade") or 0.78)),
+              "--cor", m.get("cor") or "FFFFFF", "--cor-fundo", m.get("cor_fundo") or "000000",
+              "--fonte", m.get("fonte") or "Montserrat ExtraBold", "--largura", str(larg), "--altura", str(alt)]
+    if m.get("sublinha"):
+        args_m += ["--sublinha", m["sublinha"]]
+    if m.get("instagram"):
+        args_m += ["--instagram"]
+    if m.get("x") is not None and m.get("y") is not None:
+        args_m += ["--x", str(float(m["x"])), "--y", str(float(m["y"]))]
+    if m.get("rot"):
+        args_m += ["--rot", str(float(m["rot"]))]
+    if tem_logo:
+        args_m += ["--logo", str(d / "midia" / m["logo"])]
+    motor.ferramenta("watermark", *args_m)
+    return marca_png if marca_png.exists() else None
+
+
+QUADRO_LARGURA = 540
+
+
+def quadro_composto(pid: str, t: float, largura: int = QUADRO_LARGURA) -> Path:
+    """UM quadro do video no instante t (tempo da FONTE), composto como o
+    MP4 final: legenda, @, icones, imagens, 3D e motion prontos -- em
+    resolucao de conferencia, sem recorte de fundo nem cenas (sao material,
+    e custariam minutos). E a autoconferencia visual do agente: o PNG fica
+    em <projeto>/_agente/quadros/, que a cerca deixa o modelo ler.
+
+    Como: o grafo e montado com UM bloco [t-0.3, t+0.3] (os `select` por
+    quadro so deixam passar esse trecho, mas o decode vem do inicio -- no
+    proxy sao poucos segundos) e o quadro sai em `-ss 0.3` da saida.
+
+    A composicao e feita no TAMANHO DE SAIDA do projeto (1080x1920 no 9:16),
+    como o export: ASS, PNG do @, icones (px a 1080) e WebM do motion
+    (quadro inteiro) sao todos dessa regua -- compor a 540 deixava a legenda
+    e o @ com o dobro do tamanho (medido em 11/10/2026: legenda cortada nas
+    laterais). So o PNG final e reduzido para `largura`.
+    """
+    d = proj_dir(pid)
+    q = com_padroes(ler(pid))
+    dur = float(q["video"]["duracao"])
+    t = max(0.0, min(dur - 0.05, float(t)))
+    proxy = derivados(d) / "proxy" / "preview.mp4"
+    src = proxy if proxy.exists() else d / "source" / q["video"]["arquivo"]
+    larg, alt = dimensoes(q.get("formato"))
+    pasta_q = d / "_agente" / "quadros"
+    pasta_q.mkdir(parents=True, exist_ok=True)
+    # JPEG, nao PNG: um quadro de video em PNG passa de 1 MB e estoura o
+    # buffer de mensagem do SDK quando o agente le a imagem (medido em
+    # 11/10/2026: "JSON message exceeded maximum buffer size"); em JPEG q3
+    # fica em ~80 kB e o modelo enxerga igual
+    saida = pasta_q / ("q_%05.2f.jpg" % t)
+    a, b = max(0.0, t - 0.3), min(dur, t + 0.3)
+    blocos = [[a, b]]
+    tr = d / "captions" / "transcript.json"
+    ass = motor.ass_do_projeto(q, tr, d / "captions" / "_quadro.ass", larg, alt, blocos=blocos) if tr.exists() else None
+    marca_png = _marca_png(q, d, larg, alt, "_quadro_marca.png")
+    q2 = json.loads(json.dumps(q))
+    q2["fundo"] = dict(composicao.FUNDO_PADRAO)
+    q2["cenas"] = []
+    # so o que existe neste instante: o grafo recusa (com razao, no export)
+    # um elemento sem nenhum quadro dentro dos blocos mantidos
+    for lista in ("elementos", "elementos3d", "motion"):
+        q2[lista] = [e for e in (q2.get(lista) or [])
+                     if float(e.get("t0") or 0) < b and float(e.get("t1") or 0) > a]
+    pngs_el = pngs_dos_elementos(q2, d)
+    caminhos_motion, _avisos = arquivos_motion(q2, d)
+    entradas, vf, _ = grafo.montar(q2, ass, marca_png, blocos, larg, alt, None, None, {}, None,
+                                   fontsdir=FONTES_DIR, pngs_elementos=pngs_el, caminhos_motion=caminhos_motion)
+    args = ["-y", "-i", str(src)]
+    for e in entradas:
+        args += e
+    vf = vf + ";[v]scale=%d:-2[vq]" % int(largura)
+    args += ["-filter_complex", vf, "-map", "[vq]", "-ss", "%.3f" % (t - a), "-frames:v", "1",
+             "-q:v", "3", str(saida)]
+    r = subprocess.run([caminhos.ffmpeg_exe(), "-hide_banner", "-nostats", "-loglevel", "error", *args],
+                       capture_output=True, text=True, env=ENV, cwd=str(d / "captions"),
+                       creationflags=caminhos.SEM_JANELA)
+    if r.returncode != 0 or not saida.exists():
+        raise RuntimeError("nao consegui compor o quadro em %.2fs: %s" % (t, (r.stderr or "")[-400:]))
+    # a pasta nao cresce sem limite: ficam os 40 quadros mais recentes
+    velhos = sorted(pasta_q.glob("q_*.*"), key=lambda f: f.stat().st_mtime)
+    for f in velhos[:-40]:
+        try:
+            f.unlink()
+        except OSError:
+            pass
+    return saida
+
+
+@app.get("/api/projetos/{pid}/quadro")
+def quadro(pid: str, t: float):
+    """O quadro composto em t (JPEG), para a tela e para testes."""
+    from fastapi.responses import FileResponse
+    try:
+        f = quadro_composto(pid, t)
+    except RuntimeError as e:
+        raise HTTPException(500, str(e))
+    return FileResponse(str(f), media_type="image/jpeg")
+
+
 @app.post("/api/projetos/{pid}/exportar")
 def exportar(pid: str, opcoes: dict | None = None):
     if not lic.ativa():
@@ -1421,53 +1583,7 @@ def exportar(pid: str, opcoes: dict | None = None):
         # e da transcricao, o trabalho caro ja feito e jogado fora por uma
         # chave que da para preencher. Agora a posicao na lista serve de id, e
         # e a MESMA chave que grafo.py procura.
-        pngs_el = {}
-        for i_el, el in enumerate(q.get("elementos") or []):
-            if not el.get("id"):
-                el["id"] = "el%d" % i_el
-            # Elemento de IMAGEM (manchete, foto baixada pelo agente): o PNG
-            # ja existe em midia/, no tamanho em que foi gerado; o grafo o
-            # redimensiona pela `escala` (fracao da largura). Sem icone.
-            if el.get("arquivo"):
-                f = d / "midia" / el["arquivo"]
-                if not f.exists():
-                    raise RuntimeError(
-                        "o elemento %d aponta para a imagem \"%s\", que nao esta "
-                        "mais na pasta do projeto. Remova-o na aba Elementos."
-                        % (i_el + 1, el["arquivo"]))
-                pngs_el[el["id"]] = f
-                continue
-            # Antes: `continue`. Um elemento com icone errado, ou sem icone
-            # nenhum (project.json antigo, preset, interpretador de prompt),
-            # era descartado CALADO aqui e de novo em grafo.py: o cliente
-            # recebia o video sem o que tinha escolhido e sem uma palavra de
-            # explicacao. Ver testes/test_elementos_no_video.py.
-            if el.get("icone") not in elementos.disponiveis():
-                raise RuntimeError(
-                    "o elemento %d do projeto %s. Remova-o e escolha de novo "
-                    "na aba Elementos."
-                    % (i_el + 1,
-                       "pede o desenho \"%s\", que nao existe no catalogo"
-                       % el["icone"] if el.get("icone")
-                       else "nao diz qual desenho usar"))
-            cache = locais.CACHE_ELEMENTOS   # na base da pessoa, nao na pasta do programa
-            cache.mkdir(parents=True, exist_ok=True)
-            nome = "%s_%s_%d_%.1f_%.2f.png" % (
-                el["icone"], str(el.get("cor", "FFFFFF")).lstrip("#").upper(),
-                int(el.get("tamanho", 180)), float(el.get("espessura", 2.2)),
-                float(el.get("sombra", 0.45)))
-            f = cache / nome
-            if not f.exists():
-                r = motor.ferramenta(
-                    "elemento", "--icone", el["icone"], "--out", str(f),
-                    "--tamanho", str(int(el.get("tamanho", 180))),
-                    "--cor", str(el.get("cor", "FFFFFF")),
-                    "--espessura", str(float(el.get("espessura", 2.2))),
-                    "--sombra", str(float(el.get("sombra", 0.45))))
-                if r.returncode != 0 or not f.exists():
-                    raise RuntimeError("elemento %s falhou: %s"
-                                       % (el["icone"], (r.stderr or "")[-300:]))
-            pngs_el[el["id"]] = f
+        pngs_el = pngs_dos_elementos(q, d)
 
         q["motion"] = _esperar_motion(pid, q, t)
         caminhos_motion, avisos = arquivos_motion(q, d)
@@ -2096,7 +2212,7 @@ def motion_estados(pid: str):
     if mudou:
         gravar(pid, p)
     return {"motion": fora, "pendentes": sum(1 for m in fora if m["estado"] in ("fila", "renderizando")),
-            "versao": int(p.get("versao") or 0)}
+            "revisao": int(p.get("revisao") or 0)}
 
 
 @app.post("/api/projetos/{pid}/motion/{mid}/render")
@@ -2126,16 +2242,14 @@ def motion_rerender(pid: str, mid: str, corpo: dict | None = None):
         props["escala"] = max(0.2, min(3.0, float(props.get("escala") or 1.0)))
         if props == (m.get("props") or {}) and m.get("estado") == "ok" and (d / "midia" / (m.get("arquivo") or "")).exists():
             gravar(pid, p)
-            return {"ok": True, "igual": True, "motion": m, "versao": p["versao"]}
-        novo = remotion.novo_nome(m.get("tipo") or "titulo")
-        m.update({"estado": "fila", "erro": None, "props_pendentes": props, "arquivo_novo": novo})
+            return {"ok": True, "igual": True, "motion": m, "revisao": p["revisao"]}
         gravar(pid, p)
+        _, ctx = _ctx_chat(pid)
         try:
-            licenca = cofre.chave_remotion()
-        except Exception:
-            licenca = None
-        remotion.FILA.enfileirar(pid, mid, m.get("tipo") or "titulo", props, d / "midia" / novo, licenca)
-        return {"ok": True, "motion": m, "versao": p["versao"]}
+            m2 = ferramentas.reenfileirar_motion(ctx, ctx["projeto"](), mid, props)
+        except ferramentas.ErroFerramenta as e:
+            raise HTTPException(400, str(e))
+        return {"ok": True, "motion": m2, "revisao": ctx["projeto"]().get("revisao")}
 
 
 @app.post("/api/projetos/{pid}/motion")
@@ -2374,6 +2488,8 @@ def _ctx_chat(pid: str):
            "marcar_palavra": marcar_palavra, "tarefa": tarefa,
            "recarregar": recarregar,
            "rosto": rosto_, "preset_legenda": preset_legenda,
+           # autoconferencia visual: o quadro composto num instante
+           "quadro": lambda t: quadro_composto(pid, t),
            # a pasta do projeto: as ferramentas precisam dela para medir
            # o audio da fonte e para guardar a pilha de desfazer
            "pasta": d}

@@ -696,7 +696,7 @@ recompila (`remotion.garantir_site`, ~5 s) antes de renderizar quando as
 composições mudaram — senão uma prop nova (`rot`) seria descartada pelo zod
 e o render sairia diferente do preview.
 
-**Versão do project.json.** `gravar()` sobe `versao` a cada gravação que
+**Revisão do project.json.** `gravar()` sobe `revisao` (`versao` já era o nome da edição das três versões) a cada gravação que
 muda o conteúdo editável (não sobe por `etapas`/`atualizado_em`). A tela
 manda a versão que conhece no PATCH; mais antiga que a do disco = 409 e a
 tela avisa e recarrega. Ao recarregar/fechar a página com gravação pendente
@@ -715,3 +715,55 @@ Na tela: `CaixaTransformacao.jsx` (mover, alças, girar, ímã, setas) envolve
 cada camada; `PainelPropriedades.jsx` edita os números, entrada/saída e a
 trava. Mover à mão (arrastar ou setas) grava `travado: true`: o layout e o
 agente não movem mais; destravar é pelo painel.
+
+
+## Controle total por conversa, autoconferência e notícia conferida (2026-10-11, Etapa 2)
+
+**Camadas por ferramenta** (`backend/camadas.py`, servido pelo catálogo de
+`ferramentas.py` ao chat Rápido e, por MCP, ao Editar com IA): toda camada
+tem um id (`marca`, `legenda`, ids de `elementos`, `elementos3d`, `motion`)
+e as ferramentas `listar_camadas` (inventário + o que está na tela num
+instante + rosto + conflitos), `trilha_rosto`, `ajustar_camada` (posição por
+nome ou x/y, largura/tamanho, rotação, cor por nome ou hex, estilo, fonte,
+entrada/saída, t0/t1, trechos do @, texto do 3D/motion, instagram, ativa,
+travado), `apagar_camada`, `duplicar_camada`, `limpar_camadas`. Regras que o
+código impõe: mover passa por `ferramentas.posicionar` (layout inteligente)
+e trava a camada; camada travada só se move com `travado=false` ou
+`forcar_posicao`; a legenda não gira; motion que muda escala, rotação, texto
+ou cor é re-enfileirado (`ferramentas.reenfileirar_motion`, a mesma função
+da rota da tela). Nomes de posição: `camadas.POSICOES`; nomes de cor:
+`camadas.CORES`.
+
+**Autoconferência visual**: `app.quadro_composto(pid, t)` compõe UM quadro
+no instante t (tempo da fonte) com o grafo real — legenda ASS, @, ícones,
+imagens, 3D, motion — no tamanho de saída do projeto (como o export), reduzido a 540 px só no
+fim, em JPEG (~80 kB; PNG passava de 1 MB e estourava o buffer do SDK),
+a partir do proxy, sem fundo/cenas, usando um bloco `[t-0.3, t+0.3]` e
+`-ss` na saída. O arquivo fica em
+`<projeto>/_agente/quadros/` (a cerca deixa o agente ler; a pasta guarda os
+40 mais recentes). A ferramenta `conferir_quadro` devolve o caminho + o
+relatório geométrico (`camadas.relatorio_quadro`: cobertura do rosto,
+cruzamentos, fora da tela, densidade). No chat Rápido a imagem vai dentro do
+`tool_result` (`chat.conteudo_resultado`); no agente, ele lê o PNG com
+`Read`. Rota de apoio: `GET /api/projetos/{pid}/quadro?t=` (JPEG).
+
+**Notícia com fonte** (`backend/noticia.py`): `cartao_manchete` exige
+`url`, `veiculo` e aceita `data`; `noticia.conferir` abre a página (http(s),
+2,5 MB, 12 s) e exige que ≥ 50% das palavras do título (> 3 letras) estejam
+no texto dela, senão recusa com a explicação. O cartão mostra título,
+VEÍCULO · data e o domínio; o manifesto `midia/assets.json` guarda url,
+veículo, data e `conferida_em`. Cores do cartão vêm do `tema` do projeto.
+
+**Modelos** (`backend/modelos.py`): JSON com legenda (estilo + ajustes), @
+(estilo e cores, nunca o arroba), `tema` (cor, cor_destaque, fonte), fundo,
+zoom e animações padrão; `aplicar` nunca toca em cortes, transcrição ou
+textos, e recolore ícones para o tema; `salvar` extrai do projeto atual.
+Os do VOX: `presets/modelos/*.json` (vão no instalador); os da pessoa:
+`<base>/Config/modelos/`. O projeto guarda `tema`, `animacao_padrao` e
+`modelo`; `adicionar_elemento`/`inserir_imagem` nascem com esses padrões.
+
+**Os 10 comandos com a API real**: `testes/comandos_reais.py` (não é
+coletado pelo pytest; gasta dinheiro) copia o "Vídeo saidinha" para
+`_tmp/base_comandos`, roda cada comando pela mesma rodada da tela e grava
+project.json antes/depois, quadros compostos antes/depois e o custo em
+`_tmp/base_comandos/relatorio/relatorio.md`.

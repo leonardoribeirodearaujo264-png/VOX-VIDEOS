@@ -1,0 +1,14 @@
+{
+ "nome": "Notícia Urgente",
+ "descricao": "Jornalístico e direto: legenda de impacto com destaque vermelho, @ em barra, manchetes com faixa vermelha e zoom leve nas ênfases.",
+ "legenda": {"estilo": "01-reels-impacto", "ajustes": {"cor_destaque": "FF2B2B", "y_pct": 74}},
+ "marca": {"estilo": "barra", "cor": "FFFFFF", "cor_fundo": "B3121F", "fonte": "Montserrat ExtraBold", "opacidade": 0.9},
+ "tema": {"cor": "FFFFFF", "cor_destaque": "FF2B2B", "fonte": "Montserrat ExtraBold"},
+ "fundo": {"modo": "nenhum"},
+ "auto": {"zoom_dinamico": true, "zoom_intensidade": 1.06},
+ "animacao": {
+  "icone": {"entrada": {"tipo": "crescer", "dur": 0.35, "ease": "rebote"}, "saida": {"tipo": "encolher", "dur": 0.3, "ease": "suave"}},
+  "imagem": {"entrada": {"tipo": "deslizar_cima", "dur": 0.45, "ease": "suave"}, "saida": {"tipo": "deslizar_cima", "dur": 0.35, "ease": "suave"}}
+ },
+ "recolorir": true
+}

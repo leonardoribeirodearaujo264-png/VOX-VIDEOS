@@ -64,6 +64,8 @@ INCLUIR = [
 # guarda video de cliente real.
 JAMAIS = {
     "projects", "_tmp", "_uso", "_instalacao", "node_modules", ".git",
+    # videos de referencia e a analise deles: material de estudo, nao produto
+    "_referencias",
     ".venv", "python-ref.txt", ".env", "_pacote", "_backup",
     # cache de icones ja rasterizados: nao e conteudo do produto, e foi ele
     # que escondeu a falha do rasterizador num teste que dizia "HTTP 200".

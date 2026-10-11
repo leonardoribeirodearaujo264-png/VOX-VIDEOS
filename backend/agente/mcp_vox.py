@@ -151,11 +151,12 @@ def montar(ctx: dict, pasta: Path, emitir: Callable[[dict], None], ffmpeg: str):
         larg_t, alt_t = {"16:9": (1920, 1080), "1:1": (1080, 1080)}.get(p.get("formato") or "9:16", (1080, 1920))
         w_f = max(0.05, min(1.0, escala)); h_f = w_f * prop * (larg_t / alt_t)
         arr = ferramentas.posicionar(ctx, p, t0, t1, w_f, h_f, preferido=(pos_x, pos_y), forcar=forcar)
+        anim_pad = (p.get("animacao_padrao") or {}).get("imagem") or {}
         nova = {"id": "im" + uuid.uuid4().hex[:6], "tipo": "imagem", "arquivo": arquivo,
                 "t0": round(t0, 3), "t1": round(min(t1, dur or t1), 3),
                 "escala": round(w_f * arr["escala"], 4), "x": arr["x"], "y": arr["y"],
-                "entrada": {"tipo": "deslizar_cima", "dur": 0.45, "ease": "suave"},
-                "saida": {"tipo": "deslizar_cima", "dur": 0.35, "ease": "suave"}, "opacidade": 1.0}
+                "entrada": anim_pad.get("entrada") or {"tipo": "deslizar_cima", "dur": 0.45, "ease": "suave"},
+                "saida": anim_pad.get("saida") or {"tipo": "deslizar_cima", "dur": 0.35, "ease": "suave"}, "opacidade": 1.0}
         patch = {"elementos": list(p.get("elementos") or []) + [nova]}
         ctx["aplicar"](patch)
         return {"patch": patch, "resumo": "%s %s de %.1fs a %.1fs em (%.2f, %.2f)%s" % (
@@ -185,24 +186,44 @@ def montar(ctx: dict, pasta: Path, emitir: Callable[[dict], None], ffmpeg: str):
         return _texto(r["resumo"])
 
     @tool("cartao_manchete",
-          "Gera um cartao de MANCHETE (titulo grande + a fonte visivel embaixo) e "
-          "o poe na tela entre t0 e t1. Use para noticias: a fonte aparece no "
-          "video, por honestidade. titulo ate 90 caracteres.",
+          "Gera um cartao de MANCHETE de uma noticia REAL (titulo grande, veiculo "
+          "e data visiveis, dominio da fonte) e o poe na tela entre t0 e t1. A URL "
+          "e aberta e o titulo e procurado na pagina ANTES de entrar: manchete "
+          "que a pagina nao contem e recusada -- nunca invente; se nao achar "
+          "noticia confiavel, avise a pessoa em vez de inserir. Fica registrado "
+          "no manifesto do projeto (url, veiculo, data). titulo ate 90 caracteres; "
+          "data AAAA-MM-DD.",
           {"type": "object", "properties": {
-              "titulo": {"type": "string"}, "fonte": {"type": "string"},
-              "url": {"type": "string"}, "t0": {"type": "number"}, "t1": {"type": "number"},
+              "titulo": {"type": "string"}, "veiculo": {"type": "string", "description": "ex.: G1, Folha, CNN Brasil"},
+              "data": {"type": "string", "description": "data da noticia, AAAA-MM-DD"},
+              "url": {"type": "string", "description": "endereco da noticia (obrigatorio)"},
+              "t0": {"type": "number"}, "t1": {"type": "number"},
               "pos_y": {"type": "number", "description": "preferencia de centro vertical (fracao). "
                         "O layout inteligente confere rosto/legenda e move se precisar."},
-              "forcar_posicao": {"type": "boolean"}},
-           "required": ["titulo", "fonte", "t0", "t1"]})
+              "forcar_posicao": {"type": "boolean"},
+              "fonte": {"type": "string", "description": "(antigo) o mesmo que veiculo"}},
+           "required": ["titulo", "url", "t0", "t1"]})
     async def cartao_manchete(args):
+        import noticia
+        emitir({"tipo": "etapa", "rotulo": "conferindo a noticia na fonte"})
+        veiculo = str(args.get("veiculo") or args.get("fonte") or "").strip()
+        if not veiculo:
+            return _texto("ERRO: informe o veiculo da noticia (G1, Folha, CNN Brasil...)", erro=True)
+        try:
+            data = noticia.validar_data(args.get("data"))
+            conf = await asyncio.to_thread(noticia.conferir, str(args.get("url") or ""), args["titulo"])
+        except noticia.NoticiaNaoConfere as e:
+            emitir({"tipo": "aviso", "texto": "manchete recusada: %s" % e})
+            return _texto("ERRO: %s" % e, erro=True)
         emitir({"tipo": "etapa", "rotulo": "montando o cartao da manchete"})
         try:
-            nome = await asyncio.to_thread(_desenhar_manchete, pasta, args["titulo"],
-                                           args["fonte"], args.get("url", ""))
+            tema = (ctx["projeto"]() or {}).get("tema") or {}
+            nome = await asyncio.to_thread(noticia.desenhar_cartao, pasta, args["titulo"], veiculo, data,
+                                           str(args.get("url") or ""), tema)
             r = await asyncio.to_thread(
                 _inserir_cena_imagem, nome, float(args["t0"]), float(args["t1"]), 0.92,
                 0.5, float(args.get("pos_y", 0.18)), "manchete", bool(args.get("forcar_posicao")))
+            r["resumo"] += " (fonte conferida: %s, %d%% do titulo na pagina)" % (conf["dominio"], int(conf["fracao"] * 100))
         except (ferramentas.ErroFerramenta, ValueError) as e:
             return _texto("ERRO: %s" % e, erro=True)
         emitir({"tipo": "acao", "ferramenta": "cartao_manchete", "args": args, "resumo": r["resumo"],

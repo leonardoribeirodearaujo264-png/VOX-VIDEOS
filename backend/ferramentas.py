@@ -96,6 +96,7 @@ class ErroFerramenta(RuntimeError):
 # ===========================================================================
 def _catalogo() -> list[dict]:
     estilos = sorted(ia_edicao.estilos_validos())
+    from camadas import POSICOES
     icones = sorted(elementos.disponiveis())
     return [
         # ------------------------------------------------------- leitura --
@@ -373,6 +374,122 @@ def _catalogo() -> list[dict]:
         },
 
         # -------------------------------------------------------- desfazer --
+        # ------------------------------------------ controle total ----
+        {
+            "nome": "listar_camadas", "onde": "backend",
+            "desc": "Tudo o que esta na tela: @ (id 'marca'), legenda (id "
+                    "'legenda'), icones/imagens/manchetes, 3D e motion, com id, "
+                    "tempos, caixa [x,y,w,h] (fracao, canto superior esquerdo), "
+                    "centro, rotacao, trava, entrada/saida, cor. Com `t`, diz "
+                    "tambem o que esta visivel nesse instante, onde esta o rosto "
+                    "e os CONFLITOS (o que cobre o rosto, o que cruza a legenda "
+                    "ou outra camada). Use antes de mexer e para achar ids.",
+            "args": {"type": "object", "properties": {
+                "t": {"type": "number", "description": "instante em segundos (opcional)"}}},
+        },
+        {
+            "nome": "trilha_rosto", "onde": "backend",
+            "desc": "Onde esta o rosto da pessoa num trecho: caixa uniao, "
+                    "amostras por segundo, quanto espaco livre ha acima da "
+                    "cabeca e nos lados. Para decidir posicao sem tapar a cara.",
+            "args": {"type": "object", "properties": {
+                "t0": {"type": "number"}, "t1": {"type": "number"}}},
+        },
+        {
+            "nome": "ajustar_camada", "onde": "backend",
+            "desc": "Muda QUALQUER propriedade de uma camada pelo id (ver "
+                    "listar_camadas): posicao por nome (`posicao`) ou numeros "
+                    "(x,y centro em fracao; y=0 e o topo), largura (fracao da "
+                    "tela) ou tamanho (px para icone/@), rot (graus), cor "
+                    "(hex ou nome: dourado, vermelho...), cor_fundo, cor_destaque, "
+                    "fonte, estilo (@: pilula/caixa/barra/selo/texto/...; legenda: "
+                    "id do estilo), opacidade, entrada/saida {tipo,dur,ease} "
+                    "(aparecer, deslizar_cima/baixo/esq/dir, crescer, encolher, "
+                    "desfocar, revelar, nenhuma; ease linear/suave/elastica/rebote), "
+                    "flutuar, t0/t1 (inicio e fim), trechos (@), texto (3D e "
+                    "motion), instagram (@), ativa, travado. Mover passa pelo "
+                    "layout inteligente (nao tapa rosto nem legenda; o retorno diz "
+                    "se moveu) e TRAVA a camada; camada travada so se move com "
+                    "travado=false ou forcar_posicao. Motion que muda escala/"
+                    "rotacao/texto/cor e renderizado de novo na fila.",
+            "args": {"type": "object", "properties": {
+                "id": {"type": "string"},
+                "posicao": {"type": "string", "enum": list(POSICOES)},
+                "x": {"type": "number"}, "y": {"type": "number"},
+                "largura": {"type": "number"}, "tamanho": {"type": "number"}, "escala": {"type": "number"},
+                "rot": {"type": "number"},
+                "cor": {"type": "string"}, "cor_fundo": {"type": "string"}, "cor_destaque": {"type": "string"},
+                "fonte": {"type": "string"}, "estilo": {"type": "string"},
+                "opacidade": {"type": "number"},
+                "entrada": {"type": "object"}, "saida": {"type": "object"}, "flutuar": {"type": "boolean"},
+                "t0": {"type": "number"}, "t1": {"type": "number"},
+                "trechos": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}},
+                "texto": {"type": "string"}, "arroba": {"type": "string"}, "sublinha": {"type": "string"},
+                "instagram": {"type": "boolean"}, "ativa": {"type": "boolean"},
+                "travado": {"type": "boolean"}, "forcar_posicao": {"type": "boolean"}},
+                "required": ["id"]},
+        },
+        {
+            "nome": "apagar_camada", "onde": "backend",
+            "desc": "Tira uma camada da tela pelo id (icone, imagem, manchete, 3D, "
+                    "motion). Para 'marca' desliga o @; para 'legenda' desliga a legenda.",
+            "args": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
+        },
+        {
+            "nome": "duplicar_camada", "onde": "backend",
+            "desc": "Copia um icone, imagem, 3D ou motion. Com t0/t1 a copia vai "
+                    "para outro trecho; sem, fica no mesmo trecho e o layout acha "
+                    "outro lugar livre.",
+            "args": {"type": "object", "properties": {
+                "id": {"type": "string"}, "t0": {"type": "number"}, "t1": {"type": "number"}},
+                "required": ["id"]},
+        },
+        {
+            "nome": "limpar_camadas", "onde": "backend",
+            "desc": "Tira tudo da tela menos o que estiver em `manter` (tipos: "
+                    "legenda, marca, icones, imagens, 3d, motion, cenas; ou ids). "
+                    "Padrao: fica so legenda e @. Para 'deixa so a legenda e o @'.",
+            "args": {"type": "object", "properties": {
+                "manter": {"type": "array", "items": {"type": "string"}}}},
+        },
+        {
+            "nome": "conferir_quadro", "onde": "backend",
+            "desc": "AUTOCONFERENCIA VISUAL. Renderiza o quadro do video no "
+                    "instante t com TUDO composto (legenda, @, icones, imagens, "
+                    "3D, motion), como o MP4 final, e devolve o caminho do PNG "
+                    "(na pasta do projeto: leia com Read para olhar) e um relatorio "
+                    "geometrico: o que esta na tela, quanto cada camada cobre o "
+                    "rosto, o que cruza a legenda ou outra camada, o que sai da "
+                    "tela. Chame depois de inserir ou mover algo, no meio do "
+                    "trecho, e corrija antes de responder.",
+            "args": {"type": "object", "properties": {
+                "t": {"type": "number"}}, "required": ["t"]},
+        },
+        # ------------------------------------------------- modelos -------
+        {
+            "nome": "listar_modelos", "onde": "backend",
+            "desc": "Os modelos de edicao disponiveis (do VOX e os que a pessoa salvou).",
+            "args": {"type": "object", "properties": {}},
+        },
+        {
+            "nome": "aplicar_modelo", "onde": "backend",
+            "desc": "Aplica um modelo pelo nome ou id (estilo de legenda, @, "
+                    "tema de cores e fonte, fundo, zoom, animacoes padrao). "
+                    "Cortes, falas e textos ja inseridos NAO mudam.",
+            "args": {"type": "object", "properties": {"nome": {"type": "string"}}, "required": ["nome"]},
+        },
+        {
+            "nome": "salvar_modelo", "onde": "backend",
+            "desc": "Salva a edicao atual (legenda, @, tema, fundo, zoom, "
+                    "animacoes padrao) como um modelo da pessoa, com o nome dado.",
+            "args": {"type": "object", "properties": {
+                "nome": {"type": "string"}, "descricao": {"type": "string"}}, "required": ["nome"]},
+        },
+        {
+            "nome": "apagar_modelo", "onde": "backend",
+            "desc": "Apaga um modelo salvo pela pessoa (os do VOX nao podem ser apagados).",
+            "args": {"type": "object", "properties": {"nome": {"type": "string"}}, "required": ["nome"]},
+        },
         {
             "nome": "desfazer", "onde": "backend",
             "desc": "Volta o projeto ao estado anterior ao ULTIMO PEDIDO "
@@ -848,7 +965,39 @@ MUTAM = frozenset((
     "trocar_fundo", "aplicar_marca_dagua", "configurar_audio",
     "configurar_zoom", "zoom_em_trecho", "cortar_silencios",
     "remover_trecho", "editar_automaticamente", "escolher_versao",
+    "ajustar_camada", "apagar_camada", "duplicar_camada", "limpar_camadas",
+    "aplicar_modelo",
 ))
+
+
+def reenfileirar_motion(ctx: dict, p: dict, mid: str, props: dict) -> dict:
+    """Re-render de um motion com props novas, na fila: grava `props_pendentes`
+    e `arquivo_novo` no item (o WebM antigo fica valendo ate o novo terminar;
+    app._motion_terminou troca os dois). Usado pela rota da tela e por
+    ajustar_camada. Devolve o item como ficou."""
+    import cofre
+    import remotion
+    pasta = ctx["pasta"]
+    m = next((x for x in (p.get("motion") or []) if str(x.get("id")) == str(mid)), None)
+    if m is None:
+        raise ErroFerramenta("motion %s nao existe" % mid)
+    if not remotion.disponivel():
+        raise ErroFerramenta(remotion.estado()["motivo"])
+    novo = remotion.novo_nome(m.get("tipo") or "titulo")
+    itens = []
+    for x in p.get("motion") or []:
+        if str(x.get("id")) == str(mid):
+            x = {**x, "estado": "fila", "erro": None, "props_pendentes": props, "arquivo_novo": novo}
+            m = x
+        itens.append(x)
+    ctx["aplicar"]({"motion": itens})
+    try:
+        licenca = cofre.chave_remotion()
+    except Exception:
+        licenca = None
+    pid = str(p.get("id") or Path(pasta).name)
+    remotion.FILA.enfileirar(pid, mid, m.get("tipo") or "titulo", props, Path(pasta) / "midia" / novo, licenca)
+    return m
 
 
 def executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
@@ -1027,12 +1176,15 @@ def _executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
         pref = (float(pref[0]), float(pref[1])) if all(isinstance(v, (int, float)) for v in pref) else None
         arr = posicionar(ctx, p, t0, t1, tam / larg_t, tam / alt_t, preferido=pref,
                          forcar=bool(args.get("forcar_posicao")))
+        tema = p.get("tema") or {}
+        anim_pad = (p.get("animacao_padrao") or {}).get("icone") or {}
         novo = {**elementos.ELEMENTO_PADRAO,
                 "id": "ia%d" % ((max(usados) + 1) if usados else 1),
                 "icone": icone, "t0": round(t0, 2), "t1": round(t1, 2),
                 "x": arr["x"], "y": arr["y"],
-                "cor": _hex(args.get("cor"), "FFE600"),
-                "tamanho": int(round(tam * arr["escala"]))}
+                "cor": _hex(args.get("cor"), tema.get("cor_destaque") or "FFE600"),
+                "tamanho": int(round(tam * arr["escala"])),
+                **({k: anim_pad[k] for k in ("entrada", "saida") if anim_pad.get(k)})}
         patch = {"elementos": (p.get("elementos") or []) + [novo]}
         ctx["aplicar"](patch)
         return ("icone %s de %.1fs a %.1fs em (%.2f, %.2f)%s" % (
@@ -1246,6 +1398,80 @@ def _executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
                    mmss(total_antes), mmss(total)), patch)
 
     # --------------------------------------------------------- desfazer ---
+    # ------------------------------------------------- controle total --
+    if nome in ("listar_camadas", "trilha_rosto", "ajustar_camada", "apagar_camada",
+                "duplicar_camada", "limpar_camadas", "conferir_quadro"):
+        import camadas
+        try:
+            if nome == "listar_camadas":
+                t = args.get("t")
+                return (json.dumps(camadas.listar(p, ctx, float(t) if t is not None else None),
+                                   ensure_ascii=False), {})
+            if nome == "trilha_rosto":
+                return (json.dumps(camadas.trilha_rosto(p, ctx, args.get("t0"), args.get("t1")),
+                                   ensure_ascii=False), {})
+            if nome == "ajustar_camada":
+                resumo, patch = camadas.ajustar(p, ctx, args, posicionar)
+                pend = ctx.pop("_motion_reenfileirar", None)
+                ctx["aplicar"](patch)
+                if pend:
+                    mid, props = pend
+                    try:
+                        reenfileirar_motion(ctx, ctx["projeto"](), mid, props)
+                    except ErroFerramenta as e:
+                        resumo += " (re-render nao enfileirado: %s)" % e
+                    patch = {"motion": ctx["projeto"]().get("motion")}
+                return (resumo, patch)
+            if nome == "apagar_camada":
+                resumo, patch = camadas.apagar(p, args.get("id"))
+                ctx["aplicar"](patch)
+                return (resumo, patch)
+            if nome == "duplicar_camada":
+                resumo, patch = camadas.duplicar(p, ctx, args.get("id"), args.get("t0"), args.get("t1"), posicionar)
+                ctx["aplicar"](patch)
+                return (resumo, patch)
+            if nome == "limpar_camadas":
+                resumo, patch = camadas.limpar(p, args.get("manter"))
+                if patch:
+                    ctx["aplicar"](patch)
+                return (resumo, patch)
+            if nome == "conferir_quadro":
+                t = _faixa(args.get("t"), 0, dur or 1e6)
+                if t is None:
+                    raise ErroFerramenta("t invalido (0 a %.1f s)" % dur)
+                rel = camadas.relatorio_quadro(p, ctx, float(t))
+                if not ctx.get("quadro"):
+                    raise ErroFerramenta("conferir_quadro nao esta disponivel neste contexto")
+                png = ctx["quadro"](float(t))
+                rel["png"] = str(png)
+                rel["como_olhar"] = "leia a imagem com Read e confira: rosto tapado? texto legivel? algo cortado?"
+                ctx["anexo_imagem"] = str(png)
+                return (json.dumps(rel, ensure_ascii=False), {})
+        except camadas.ErroCamada as e:
+            raise ErroFerramenta(str(e))
+
+    if nome in ("listar_modelos", "aplicar_modelo", "salvar_modelo", "apagar_modelo"):
+        import modelos
+        try:
+            if nome == "listar_modelos":
+                return (json.dumps(modelos.listar(), ensure_ascii=False), {})
+            if nome == "aplicar_modelo":
+                md = modelos.achar(str(args.get("nome") or ""))
+                resumo, patch = modelos.aplicar(p, md)
+                ctx["aplicar"](patch)
+                return (resumo, patch)
+            if nome == "salvar_modelo":
+                d = modelos.salvar(p, str(args.get("nome") or ""), str(args.get("descricao") or ""))
+                return ("modelo '%s' salvo (id %s); aplica-se com aplicar_modelo" % (d["nome"], d["id"]), {})
+            if nome == "apagar_modelo":
+                md = modelos.achar(str(args.get("nome") or ""))
+                if md.get("origem") != "meu":
+                    raise ErroFerramenta("'%s' e um modelo do VOX e nao pode ser apagado" % md["nome"])
+                modelos.remover(md["id"])
+                return ("modelo '%s' apagado" % md["nome"], {})
+        except modelos.ErroModelo as e:
+            raise ErroFerramenta(str(e))
+
     if nome == "desfazer":
         pilha = _ler_pilha(ctx)
         agora = _estado(p)
