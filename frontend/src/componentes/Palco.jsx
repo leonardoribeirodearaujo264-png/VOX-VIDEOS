@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  cenaEm, cobrir, ganhoColorMatch, hexParaRgb, mediaCor,
+  cenaEm, cobrir, ganhoColorMatch, mediaCor, parametrosSombra, sigmaDesfoque,
 } from "../composicao.js";
 import { encaixar, modoDe } from "../layout.js";
 import { carregarSegmentador, delegadoEmUso, explicarFalha, segmentarQuadro }
@@ -8,14 +8,30 @@ import { carregarSegmentador, delegadoEmUso, explicarFalha, segmentarQuadro }
 
 /** Compositor do preview.
  *
- *  Desenha, nesta ordem: fundo -> cena do trecho -> sombra -> pessoa.
+ *  Desenha, nesta ordem (a MESMA de grafo.montar no render):
+ *    fundo (cor | desfoque | imagem/video | cenario)
+ *      -> camadas "fundo" (camadasAtras com profundidade "fundo")
+ *        -> cena do trecho
+ *          -> camadas "atras" (titulo atras da cabeca, por exemplo)
+ *            -> sombra de contato
+ *              -> pessoa recortada, com color match.
+ *  As camadas "frente", a legenda e o @ continuam em HTML no Preview, por
+ *  cima deste canvas.
+ *
  *  O <video> continua tocando o tempo todo e serve so de textura: trocar
  *  fundo, cor ou cena nao pausa nem recarrega nada, que e o requisito.
  *
- *  Quando nao ha fundo nem cena, o canvas nem entra em cena -- o <video>
- *  aparece direto, sem custo de segmentacao.
+ *  `camadasAtras` chega PRONTA do Preview (frontend/src/profundidade.js,
+ *  prepararCamadasAtras): lista de baixo para cima com
+ *  { id, profundidade, tipo: "imagem"|"video", src | elemento, x, y, w, h,
+ *    rot, opacidade, escalaAnim, pivo?, t0, desfoque, revelado, encaixe }
+ *  em fracoes da tela. Quando ha alguma, o recorte precisa estar ligado
+ *  (`ativo`), mesmo sem fundo trocado -- quem decide e precisaRecorte().
+ *
+ *  Quando nao ha fundo, cena nem camada atras, o canvas nem entra em cena
+ *  -- o <video> aparece direto, sem custo de segmentacao.
  */
-export default function Palco({ video, fundo, cenas, tempoAtual, largura,
+export default function Palco({ video, fundo, cenas, camadasAtras, largura,
   altura, ativo, aoEstado, aoPrimeiroQuadro }) {
   const tela = useRef(null);
   const mascara = useRef(null);
@@ -34,6 +50,10 @@ export default function Palco({ video, fundo, cenas, tempoAtual, largura,
   const midias = useRef(new Map());
   const [erro, setErro] = useState(null);
   const pintou = useRef(false);
+  // As camadas mudam a cada quadro (animacao); ficam num ref para o laco de
+  // desenho ler a versao atual sem reiniciar o requestAnimationFrame.
+  const camadasRef = useRef([]);
+  useEffect(() => { camadasRef.current = camadasAtras || []; });
 
   // carrega o modelo so quando alguem liga o recorte
   useEffect(() => {
@@ -59,13 +79,14 @@ export default function Palco({ video, fundo, cenas, tempoAtual, largura,
     return () => { vivo = false; };
   }, [ativo, aoEstado]);
 
-  // mudou o jeito de recortar -> as mascaras guardadas nao valem mais
+  // mudou o jeito de recortar ou o cenario -> mascaras e ganho nao valem mais
   useEffect(() => {
     ultimoT.current = -1;      // forca re-segmentar com os novos parametros
     ganhoCM.current = null;
-  }, [fundo?.borda, fundo?.contencao, fundo?.color_match, fundo?.modo]);
+  }, [fundo?.borda, fundo?.contencao, fundo?.color_match, fundo?.modo,
+      fundo?.url, fundo?.cenario_id, fundo?.cor]);
 
-  // carrega imagem/video de fundo e das cenas sob demanda, uma vez cada
+  // carrega imagem/video de fundo, das cenas e das camadas sob demanda, uma vez cada
   const midia = (url, tipo) => {
     if (!url) return null;
     let m = midias.current.get(url);
@@ -78,6 +99,10 @@ export default function Palco({ video, fundo, cenas, tempoAtual, largura,
         m = new Image();
         m.src = url;
       }
+      m.addEventListener("error", () => {
+        setErro("não consegui carregar " + String(url).split("/").pop()
+          + " para o preview. Confira o arquivo na aba Fundo ou Elementos.");
+      }, { once: true });
       midias.current.set(url, m);
     }
     return m;
@@ -92,6 +117,57 @@ export default function Palco({ video, fundo, cenas, tempoAtual, largura,
     auxFundo.current ||= document.createElement("canvas");
     auxPessoa.current ||= document.createElement("canvas");
 
+    /** Um <video> de camada (motion/3D) anda junto com o cabecote: tocando,
+     *  deixa correr; parado ou arrastando, segue o tempo. O WebM comeca em
+     *  t0 da camada, como o setpts do render. */
+    const sincronizar = (m, tLocal, tocando) => {
+      if (m.loop) m.loop = false;
+      if (tocando) {
+        if (m.paused) { m.currentTime = Math.max(0, tLocal); m.play().catch(() => {}); }
+      } else {
+        if (!m.paused) m.pause();
+        if (Math.abs(m.currentTime - tLocal) > 0.08) m.currentTime = Math.max(0, tLocal);
+      }
+    };
+
+    /** Desenha UMA camada atras no contexto `ctx` (W x H), com a mesma
+     *  geometria que o Preview usa na frente: centro, tamanho em fracao,
+     *  rotacao e escala da animacao em torno do pivo (centro, ou o ponto
+     *  renderizado do motion), opacidade, desfoque e revelado. */
+    const desenharCamada = (ctx, cam, W, H, t, tocando) => {
+      const ehVideo = cam.tipo === "video";
+      const m = cam.elemento || midia(cam.src, ehVideo ? "video" : "imagem");
+      if (!m) return;
+      const sw = m.videoWidth || m.naturalWidth || 0;
+      const sh = m.videoHeight || m.naturalHeight || 0;
+      if (!sw || !sh) return;
+      if (ehVideo && !cam.elemento) sincronizar(m, t - (cam.t0 || 0), tocando);
+      const w = cam.w * W, h = cam.h * H;
+      const cx = cam.x * W, cy = cam.y * H;
+      const px = (cam.pivo?.x ?? cam.x) * W, py = (cam.pivo?.y ?? cam.y) * H;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, cam.opacidade ?? 1));
+      if (cam.desfoque > 0) ctx.filter = `blur(${(cam.desfoque * W / 1080).toFixed(2)}px)`;
+      ctx.translate(px, py);
+      if (cam.rot) ctx.rotate(cam.rot * Math.PI / 180);
+      const e = cam.escalaAnim ?? 1;
+      if (e !== 1) ctx.scale(e, e);
+      ctx.translate(-px, -py);
+      let dx = cx - w / 2, dy = cy - h / 2, dw = w, dh = h;
+      if (cam.encaixe === "contain") {
+        // como o objectFit: contain do <img> da frente: cabe inteira na caixa
+        const r = Math.min(w / sw, h / sh);
+        dw = sw * r; dh = sh * r; dx = cx - dw / 2; dy = cy - dh / 2;
+      }
+      if (cam.revelado != null && cam.revelado < 1) {
+        ctx.beginPath();
+        ctx.rect(cx - w / 2, cy - h / 2, w * Math.max(0, cam.revelado), h);
+        ctx.clip();
+      }
+      ctx.drawImage(m, dx, dy, dw, dh);
+      ctx.restore();
+    };
+
     const desenhar = () => {
       if (parar) return;
       requestAnimationFrame(desenhar);
@@ -102,6 +178,7 @@ export default function Palco({ video, fundo, cenas, tempoAtual, largura,
       const W = c.width, H = c.height;
       const ctx = c.getContext("2d");
       const t = v.currentTime;
+      const tocando = !v.paused && !v.ended;
 
       // ---- 1. mascara: so re-segmenta quando o quadro mudou ----
       // sem esta guarda o modelo rodava a cada rAF (ate 60x/s) mesmo com o
@@ -149,6 +226,30 @@ export default function Palco({ video, fundo, cenas, tempoAtual, largura,
           bctx.drawImage(m, r.x, r.y, r.w, r.h);
           bctx.filter = "none";
         }
+      } else if (fundo.modo === "cenario") {
+        // Cenario da biblioteca ou proprio: imagem, ou video em loop. O
+        // Preview resolve `fundo.url`; o encaixe, zoom e posicao sao a
+        // MESMA conta de cenarios.filtros_cenario (layout.encaixar), e o
+        // desfoque e 1:1 com o gblur do render (sigmaDesfoque).
+        const m = midia(fundo.url, fundo.tipo === "video" ? "video" : "imagem");
+        const sw = m?.videoWidth || m?.naturalWidth || 0;
+        const sh = m?.videoHeight || m?.naturalHeight || 0;
+        bctx.fillStyle = "#000";
+        bctx.fillRect(0, 0, W, H);
+        if (sw && sh) {
+          const sig = sigmaDesfoque(fundo.desfoque, W);
+          bctx.filter = sig >= 0.3 ? `blur(${sig.toFixed(2)}px)` : "none";
+          const r = encaixar(sw, sh, W, H, modoDe(fundo, "video"),
+            fundo.escala, fundo.pos_x, fundo.pos_y);
+          bctx.drawImage(m, r.x, r.y, r.w, r.h);
+          bctx.filter = "none";
+        }
+      }
+
+      // ---- 2b. camadas "fundo": atras da pessoa e abaixo da cena ----
+      const camadas = camadasRef.current;
+      for (const cam of camadas) {
+        if (cam.profundidade === "fundo") desenharCamada(bctx, cam, W, H, t, tocando);
       }
 
       // ---- 3. cena do trecho, por cima do fundo ----
@@ -167,16 +268,24 @@ export default function Palco({ video, fundo, cenas, tempoAtual, largura,
         }
       }
 
+      // ---- 3b. camadas "atras": entre a cena e a pessoa ----
+      for (const cam of camadas) {
+        if (cam.profundidade !== "fundo") desenharCamada(bctx, cam, W, H, t, tocando);
+      }
+
       ctx.clearRect(0, 0, W, H);
       ctx.drawImage(bg, 0, 0);
 
       // ---- 4. sombra: a propria mascara, borrada e deslocada ----
-      if (fundo.sombra > 0) {
+      // Os numeros vem de composicao.SOMBRA, os mesmos do filtergraph
+      // (cenarios.filtros_sombra / grafo): sigma, deslocamento e opacidade.
+      const som = parametrosSombra(fundo.sombra, W, H);
+      if (som) {
         ctx.save();
-        ctx.globalAlpha = fundo.sombra * 0.8;
+        ctx.globalAlpha = som.opacidade;
         ctx.globalCompositeOperation = "multiply";
-        ctx.filter = `blur(${(26 * W / 1080).toFixed(1)}px)`;
-        ctx.drawImage(mk, -W * 0.012, H * 0.016, W, H);
+        ctx.filter = `blur(${som.sigma.toFixed(1)}px)`;
+        ctx.drawImage(mk, som.dx, som.dy, W, H);
         ctx.restore();
         ctx.filter = "none";
       }
@@ -193,7 +302,7 @@ export default function Palco({ video, fundo, cenas, tempoAtual, largura,
       pctx.drawImage(mk, 0, 0, W, H);
       pctx.globalCompositeOperation = "source-over";
 
-      if (fundo.color_match > 0) {
+      if (fundo.color_match > 0 && fundo.modo !== "nenhum") {
         // multiplicar por uma cor solida da o mesmo ganho por canal que o
         // colorchannelmixer faz no render -- por isso as duas pontas batem.
         //
