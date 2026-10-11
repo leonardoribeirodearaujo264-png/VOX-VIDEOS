@@ -5,6 +5,10 @@ import {LowerThird, lowerThirdSchema} from './LowerThird';
 import {Contador, contadorSchema} from './Contador';
 import {Card, cardSchema} from './Card';
 import {Checklist, checklistSchema} from './Checklist';
+import {CardNoticia, cardNoticiaSchema} from './CardNoticia';
+import {Destaque, destaqueSchema} from './Destaque';
+import {Juridico, juridicoSchema} from './Juridico';
+import {Transicao, transicaoSchema} from './Transicao';
 import {carregarFontes} from './fontes';
 
 // Quadro e duração vêm das props (calculateMetadata), para a MESMA
@@ -45,6 +49,9 @@ const com = <P extends {rot?: number; x?: number; y?: number}>(C: React.FC<P>): 
   </ComFontes>
 );
 
+// A lista abaixo é a biblioteca de motion do VOX. O catálogo do backend
+// (`backend/motion_lib.py`) aponta para estes ids; o teste
+// `testes/test_motion_lib.py` confere que os dois batem.
 export const RemotionRoot: React.FC = () => (
   <>
     <Composition id="Titulo" component={com(Titulo)} schema={tituloSchema}
@@ -62,5 +69,17 @@ export const RemotionRoot: React.FC = () => (
     <Composition id="Checklist" component={com(Checklist)} schema={checklistSchema}
       defaultProps={checklistSchema.parse({y: 0.5})} calculateMetadata={metadados}
       width={1080} height={1920} fps={30} durationInFrames={150} />
+    <Composition id="CardNoticia" component={com(CardNoticia)} schema={cardNoticiaSchema}
+      defaultProps={cardNoticiaSchema.parse({y: 0.3})} calculateMetadata={metadados}
+      width={1080} height={1920} fps={30} durationInFrames={120} />
+    <Composition id="Destaque" component={com(Destaque)} schema={destaqueSchema}
+      defaultProps={destaqueSchema.parse({y: 0.6})} calculateMetadata={metadados}
+      width={1080} height={1920} fps={30} durationInFrames={60} />
+    <Composition id="Juridico" component={com(Juridico)} schema={juridicoSchema}
+      defaultProps={juridicoSchema.parse({y: 0.35})} calculateMetadata={metadados}
+      width={1080} height={1920} fps={30} durationInFrames={90} />
+    <Composition id="Transicao" component={com(Transicao)} schema={transicaoSchema}
+      defaultProps={transicaoSchema.parse({segundos: 0.5, y: 0.5})} calculateMetadata={metadados}
+      width={1080} height={1920} fps={30} durationInFrames={15} />
   </>
 );

@@ -489,15 +489,108 @@ def _registrar(linha: dict) -> None:
         pass
 
 
+# ----------------------------------------------------------------- cache ----
+# Mesma composicao + mesmas props = mesmo WebM. O render do Remotion custa
+# 8-20 s por clipe nesta maquina (medido em 11/10/2026, 540x960, 2 s) e,
+# para quem tem o plano pago, US$ 0,01 cada; re-aplicar um modelo, desfazer
+# e refazer, ou mover uma camada sem mudar o conteudo nao pode pagar isso
+# de novo. A chave inclui a assinatura do nosso codigo das composicoes:
+# quando o VOX atualiza e o Titulo muda, o cache antigo deixa de valer.
+CACHE_VERSAO = "1"
+CACHE_MAX_MB = 600
+
+
+def pasta_cache() -> Path:
+    return locais.CACHE / "motion"
+
+
+def chave_cache(composicao: str, props: dict) -> str:
+    """SHA-256 do JSON canonico das props + nome da composicao + assinatura
+    do codigo das composicoes (+ versao deste formato de cache)."""
+    h = hashlib.sha256()
+    h.update(("vox-motion/" + CACHE_VERSAO + "/" + composicao + "\n").encode("utf-8"))
+    h.update(json.dumps(props, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+    h.update(assinatura_fonte().encode("ascii"))
+    return h.hexdigest()
+
+
+def _arquivo_cache(chave: str) -> Path:
+    return pasta_cache() / (chave + ".webm")
+
+
+def no_cache(composicao: str, props: dict) -> Path | None:
+    """O WebM em cache para esta composicao+props, se existir e nao estiver vazio."""
+    a = _arquivo_cache(chave_cache(composicao, props))
+    try:
+        if a.is_file() and a.stat().st_size > 0:
+            os.utime(a, None)        # marca o uso: a limpeza tira os mais antigos
+            return a
+    except OSError:
+        pass
+    return None
+
+
+def guardar_cache(composicao: str, props: dict, arquivo: Path) -> Path | None:
+    """Copia um WebM recem-renderizado para o cache (gravacao atomica)."""
+    try:
+        pasta_cache().mkdir(parents=True, exist_ok=True)
+        destino = _arquivo_cache(chave_cache(composicao, props))
+        tmp = destino.with_suffix(".parte")
+        shutil.copy2(arquivo, tmp)
+        os.replace(tmp, destino)
+        return destino
+    except OSError:
+        return None
+
+
+def limpar_cache(max_mb: int = CACHE_MAX_MB) -> dict:
+    """Mantem o cache dentro de `max_mb`, tirando os menos usados primeiro."""
+    p = pasta_cache()
+    if not p.exists():
+        return {"removidos": 0, "mb": 0}
+    arquivos = []
+    for a in p.glob("*.webm"):
+        try:
+            st = a.stat(); arquivos.append((st.st_mtime, st.st_size, a))
+        except OSError:
+            continue
+    total = sum(t for _, t, _ in arquivos)
+    removidos = 0
+    for _, tam, a in sorted(arquivos):
+        if total <= max_mb * 1048576:
+            break
+        try:
+            a.unlink(); total -= tam; removidos += 1
+        except OSError:
+            pass
+    return {"removidos": removidos, "mb": total // 1048576}
+
+
 # ---------------------------------------------------------------- render ----
 def renderizar(tipo: str, props: dict, destino: Path, *, licenca: str | None = None,
-               progresso=None, timeout_s: int = TIMEOUT_RENDER_S) -> dict:
-    comp = TIPOS.get(tipo)
-    if not comp:
-        raise ErroRemotion("tipo de motion '%s' nao existe; use %s" % (tipo, ", ".join(TIPOS)))
+               progresso=None, timeout_s: int = TIMEOUT_RENDER_S, usar_cache: bool = True) -> dict:
+    """Renderiza (ou busca no cache) a composicao do `tipo` com `props` em
+    `destino`. Com cache, devolve {"arquivo", "segundos": 0, "cache": True}
+    sem abrir o Node e sem contar render na licenca."""
+    import motion_lib
+    try:
+        comp = motion_lib.composicao(tipo)
+    except ValueError as e:
+        raise ErroRemotion(str(e))
     if not disponivel():
         raise ErroRemotion(estado()["motivo"], codigo="indisponivel")
     destino = Path(destino); destino.parent.mkdir(parents=True, exist_ok=True)
+    if usar_cache:
+        pronto = no_cache(comp, props)
+        if pronto is not None:
+            try:
+                shutil.copy2(pronto, destino)
+            except OSError as e:
+                raise ErroRemotion("nao consegui copiar o motion do cache: %s" % e, codigo="cache")
+            if progresso:
+                progresso(1.0)
+            return {"arquivo": destino.name, "segundos": 0, "cache": True, "quadros": None,
+                    "largura": props.get("largura"), "altura": props.get("altura")}
     proj = _projeto()
     pedido = {"composicao": comp, "props": props, "saida": str(destino).replace("\\", "/"),
               "site": str(_site()).replace("\\", "/"),
@@ -551,11 +644,24 @@ def renderizar(tipo: str, props: dict, destino: Path, *, licenca: str | None = N
     _registrar({"em": datetime.now().isoformat(timespec="seconds"), "ok": True, "tipo": tipo,
                 "segundos": seg, "quadros": saida_json.get("quadros"), "bytes": saida_json.get("bytes"),
                 "com_licenca": bool((licenca or "").strip())})
+    em_cache = guardar_cache(comp, props, destino) if usar_cache else None
+    if em_cache is not None:
+        limpar_cache()
     return {"arquivo": destino.name, "segundos": seg, "quadros": saida_json.get("quadros"),
-            "largura": saida_json.get("largura"), "altura": saida_json.get("altura")}
+            "largura": saida_json.get("largura"), "altura": saida_json.get("altura"), "cache": False,
+            "guardado_no_cache": em_cache is not None}
 
 
-def novo_nome(tipo: str) -> str:
+def novo_nome(tipo: str, props: dict | None = None) -> str:
+    """Nome do WebM no projeto. Com `props`, e deterministico (prefixo da
+    chave de cache): o mesmo motion com as mesmas props reaproveita o nome
+    e o arquivo; sem props, um nome novo."""
+    if props:
+        try:
+            import motion_lib
+            return "motion_%s_%s.webm" % (tipo, chave_cache(motion_lib.composicao(tipo), props)[:10])
+        except ValueError:
+            pass
     return "motion_%s_%s.webm" % (tipo, uuid.uuid4().hex[:6])
 
 
