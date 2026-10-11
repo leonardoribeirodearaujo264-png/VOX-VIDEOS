@@ -9,7 +9,7 @@ licença em Configuração → Motion graphics (`backend/remotion.py`).
 
 | Arquivo | O quê |
 |---|---|
-| `src/` | as 4 composições (Título, Lower third, Contador, Card), escritas por nós seguindo os skills oficiais `remotion-markup` como referência; nenhum código do Remotion copiado |
+| `src/` | as 9 composições da biblioteca de motion (Título, Lower third, Contador, Card, Checklist, CardNoticia, Destaque, Juridico, Transicao), escritas por nós seguindo os skills oficiais `remotion-markup` como referência; nenhum código do Remotion copiado. Todo desenho (vidro, ícones jurídicos em 2,5D, traços à mão, placeholder de imagem, ícone de link) é SVG/CSS feito aqui: **nenhum asset externo** |
 | `public/fontes/` | as mesmas fontes do editor (SIL OFL / Apache, ver THIRD_PARTY_LICENSES.md) |
 | `package.json` + `package-lock.json` | versões fixadas; o `npm ci` do usuário confere o sha512 de cada pacote contra o lock |
 | `bundle.mjs`, `render.cjs`, `remotion.config.ts`, `tsconfig.json` | compilação e render, rodados na máquina do usuário |
