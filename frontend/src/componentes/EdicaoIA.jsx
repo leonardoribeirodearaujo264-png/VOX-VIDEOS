@@ -1,12 +1,19 @@
 import { useState } from "react";
 import * as Ic from "../icones.jsx";
 import { Botao, Interruptor, Linha, Secao, Slider } from "../ui.jsx";
+import BloqueioRemotion from "./BloqueioRemotion.jsx";
 
 /** Painel de edicao assistida.
  *
  *  Tudo aqui roda local, com FFmpeg e faster-whisper. Nenhuma opcao chama
  *  servico externo nem consome credito. As que este computador nao consegue
  *  fazer de forma honesta nao estao na lista: nao ha botao que nao funcione.
+ *
+ *  "Editar automaticamente" exige o Remotion (motion graphics): com
+ *  `remotion.pronto === false` o botao fica desabilitado e o BloqueioRemotion
+ *  diz o que falta e oferece instalar (`aoInstalarRemotion` abre o modal).
+ *  Sem a prop `remotion` (tela sem o estado ainda) nada e bloqueado: o
+ *  backend tem a mesma trava e devolve o motivo.
  */
 /** Fica fora do componente de proposito: declarada dentro do render, ela
  *  seria recriada a cada mudanca e os campos de dentro perderiam o foco a
@@ -34,19 +41,24 @@ function Opcao({ ligado, aoLigar, nome, descricao, aberto, aoAbrir, children }) 
 }
 
 export default function EdicaoIA({ auto, aoMudar, silencios, analisando,
-  aoAnalisar, aoAuto, rodandoAuto, somenteImagem }) {
+  aoAnalisar, aoAuto, rodandoAuto, somenteImagem, remotion, aoInstalarRemotion }) {
   const [aberto, setAberto] = useState(null);
   const m = (k) => (v) => aoMudar({ [k]: v });
   const prop = (k) => ({
     ligado: !!auto[k], aoLigar: m(k), aberto: aberto === k,
     aoAbrir: () => setAberto((a) => (a === k ? null : k)),
   });
+  const bloqueado = !!remotion && remotion.pronto === false;
 
   return (
     <div className="pb-4">
       <div className="px-3 pt-3">
+        {bloqueado && (
+          <BloqueioRemotion estado={remotion} aoInstalar={aoInstalarRemotion} className="mb-2" />
+        )}
         <Botao variante="forte" icone={Ic.Faisca} onClick={aoAuto}
-          disabled={rodandoAuto} className="w-full justify-center py-2">
+          disabled={rodandoAuto || bloqueado} className="w-full justify-center py-2"
+          dica={bloqueado ? "Instale o motion graphics (Remotion) para editar automaticamente" : undefined}>
           {rodandoAuto ? "analisando…" : "EDITAR AUTOMATICAMENTE"}
         </Botao>
         <p className="mt-1.5 text-[10px] leading-relaxed text-zinc-600">

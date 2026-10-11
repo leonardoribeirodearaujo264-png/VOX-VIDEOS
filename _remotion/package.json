@@ -11,8 +11,6 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
-    "@remotion/bundler": "^4.0.534",
-    "@remotion/cli": "^4.0.534",
     "@remotion/fonts": "^4.0.534",
     "@remotion/licensing": "^4.0.534",
     "@remotion/renderer": "^4.0.534",
@@ -20,5 +18,9 @@
     "react-dom": "^19.2.8",
     "remotion": "^4.0.534",
     "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@remotion/bundler": "^4.0.534",
+    "@remotion/cli": "^4.0.534"
   }
 }

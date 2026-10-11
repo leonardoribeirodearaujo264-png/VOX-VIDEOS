@@ -62,20 +62,38 @@ cada imagem fica registrada com origem, endereço, licença informada e data em
 a pasta do projeto aberto e a pasta de skills do editor. Não há login em
 conta de terceiros: a única credencial é a sua chave de API.
 
+### Motion graphics (Remotion): obrigatório para a edição automática e os modelos
+
 Os **motion graphics** (títulos animados, lower thirds, contadores, cards)
-usam o Remotion, um software de terceiros que **não vem com o VOX**. Se você
-quiser esses efeitos, ative-os em Configuração → Motion graphics: o VOX
-mostra o aviso de licença da Remotion (gratuita para pessoa física e empresa
-de até 3 pessoas; empresas maiores compram o plano "Remotion for Automators"
-direto da Remotion, cobrado por render) e, só depois do seu aceite, baixa e
-instala no seu computador o Node.js, os pacotes do Remotion e o Chrome
-Headless Shell (cerca de 220 MB de download). A licença é sua, com a
-Remotion; o VOX não a paga nem a revende. Se tiver uma chave do plano pago,
-cole-a ali: cada render a envia ao remotion.pro junto com o tipo do evento e
-se deu certo, e nada do seu vídeo. Sem chave, os renders vão como licença
-gratuita. "Desativar e remover" apaga tudo o que foi baixado. Sem ativar, ou
-se o download ou o render falhar, o VOX funciona normalmente: os efeitos não
-aparecem, o chat não os oferece e a exportação avisa o que ficou de fora.
+usam o Remotion, um software de terceiros da Remotion AG que **não vem com o
+VOX**. A **edição automática** e os **modelos** dependem dele: por isso, na
+**primeira abertura**, o VOX mostra os termos da licença da Remotion e pede o
+seu aceite para instalá-lo. Os termos são estes:
+
+- a licença do Remotion é **gratuita para pessoa física e para empresas de
+  até 3 pessoas**; empresas maiores precisam comprá-la diretamente da
+  Remotion, em <https://www.remotion.pro/license> (plano "Remotion for
+  Automators", cobrado por render). A licença é sua, com a Remotion; o VOX
+  não a paga nem a revende;
+- só depois do seu aceite o VOX baixa e instala **no seu computador** o
+  Node.js (nodejs.org), os pacotes do Remotion (npm) e o Chrome Headless
+  Shell (cerca de 220 MB de download; depois de compilar, o VOX remove o que
+  só servia para compilar e a instalação fica em torno de 450 MB em disco);
+- se tiver uma chave do plano pago, cole-a em Configuração → Motion graphics:
+  cada render a envia ao remotion.pro junto com o tipo do evento e se deu
+  certo, e **nada do seu vídeo**. Sem chave, os renders vão como licença
+  gratuita.
+
+Você pode escolher "Instalar depois": nesse caso a edição automática e os
+modelos ficam bloqueados, com um aviso dizendo o que falta, até você
+instalar em Configuração → Motion graphics (com os mesmos termos). **O
+restante do editor funciona sem ele**: corte, legenda, zoom, ícones simples
+(inserção manual), fundo, áudio e exportação. "Desativar e remover" apaga
+tudo o que foi baixado. Se o download ou um render falhar, a tela mostra o
+motivo e o que fazer, e a exportação avisa o que ficou de fora.
+
+Os **ícones simples** (aba de mesmo nome) são só para inserção manual: a
+edição automática e os modelos não os colocam no vídeo.
 
 ## 4. O que o editor não faz
 
