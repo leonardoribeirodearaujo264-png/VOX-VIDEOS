@@ -1,0 +1,8 @@
+# gerado localmente (npm/preparar.py) ou pelo usuario ao ativar; nada disto e commitado
+node_modules/
+node/
+runtime/
+chrome/
+site/
+_node_dl/
+_tmp/

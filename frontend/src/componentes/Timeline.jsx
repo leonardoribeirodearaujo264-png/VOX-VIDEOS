@@ -251,7 +251,7 @@ export default function Timeline({
                 </span>
               )}
               {(projeto?.elementos || []).map((el) => (
-                <div key={el.id} title={el.icone}
+                <div key={el.id} title={el.icone || el.arquivo}
                   onMouseDown={(e) => { e.stopPropagation(); aoSelecionar("elemento:" + el.id); }}
                   className={`absolute top-0 flex h-full items-center gap-1
                     overflow-hidden rounded-sm border px-1.5
@@ -261,7 +261,43 @@ export default function Timeline({
                       : "border-amber-400/40 bg-amber-500/20 hover:bg-amber-500/30"}
                     ${aceso.has("el:" + el.id) ? ACESO : ""}`}
                   style={{ left: emX(el.t0), width: Math.max(8, emX(el.t1 - el.t0)) }}>
-                  <span className="truncate text-[9px] text-amber-100">{el.icone}</span>
+                  <span className="truncate text-[9px] text-amber-100">
+                    {el.icone || (el.arquivo?.startsWith("manchete_") ? "manchete" : "imagem")}
+                  </span>
+                </div>
+              ))}
+              {(projeto?.motion || []).map((m) => (
+                <div key={m.id}
+                  title={m.estado === "falhou" ? `${m.tipo}: ${m.erro || "render falhou"}`
+                    : m.estado === "ok" ? m.tipo : `${m.tipo}: renderizando…`}
+                  className={`absolute top-0 h-full overflow-hidden rounded-sm border px-1.5
+                    transition-shadow duration-200
+                    ${m.estado === "falhou" ? "border-red-400/50 bg-red-500/20"
+                      : m.estado === "ok" ? "border-fuchsia-400/40 bg-fuchsia-500/20"
+                        : "border-fuchsia-400/30 bg-fuchsia-500/10 border-dashed"}
+                    ${aceso.has("motion:" + m.id) ? ACESO : ""}`}
+                  style={{ left: emX(m.t0), width: Math.max(8, emX(m.t1 - m.t0)) }}>
+                  {m.estado !== "ok" && m.estado !== "falhou" && (
+                    <span className="absolute inset-y-0 left-0 bg-fuchsia-400/25"
+                      style={{ width: `${Math.round((m.progresso || 0) * 100)}%` }} />
+                  )}
+                  <span className="relative truncate text-[9px] leading-[34px] text-fuchsia-100">
+                    {m.tipo === "lower_third" ? "lower third" : m.tipo}
+                    {m.estado === "fila" ? " · na fila" : m.estado === "renderizando"
+                      ? ` · ${Math.round((m.progresso || 0) * 100)}%` : m.estado === "falhou" ? " · falhou" : ""}
+                  </span>
+                </div>
+              ))}
+              {(projeto?.elementos3d || []).map((e) => (
+                <div key={e.id} title={`${e.elemento} ${e.texto || ""}`}
+                  className={`absolute top-0 h-full overflow-hidden rounded-sm border
+                    border-violet-400/40 bg-violet-500/20 px-1.5
+                    transition-shadow duration-200
+                    ${aceso.has("3d:" + e.id) ? ACESO : ""}`}
+                  style={{ left: emX(e.t0), width: Math.max(8, emX(e.t1 - e.t0)) }}>
+                  <span className="truncate text-[9px] leading-[34px] text-violet-100">
+                    3D {e.texto || e.elemento}
+                  </span>
                 </div>
               ))}
               {(projeto?.cenas || []).filter((c) => c.arquivo).map((c) => (

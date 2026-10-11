@@ -176,6 +176,12 @@ jobs:
           if ($erros) { $erros | ForEach-Object { Write-Error $_ }; exit 1 }
           Write-Host "nada proibido no pacote"
 
+      - name: Editar com IA -- motor, skills com licenca e marca
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          .\_python\python.exe -c "import sys, pathlib; sys.path.insert(0, '.'); import empacotar as e; d = pathlib.Path('_pacote/VOX-Videos'); erros = e.conferir_skills(d / '_agente') + e.conferir_marca(d); exe = d / '_python/Lib/site-packages/claude_agent_sdk/_bundled/claude.exe'; erros += [] if exe.exists() else ['claude.exe do agente nao esta no pacote']; print('\n'.join(erros) or 'agente ok'); sys.exit(1 if erros else 0)"
+
       - name: Gerar o instalador
         shell: pwsh
         run: |
@@ -247,7 +253,7 @@ jobs:
           $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot"
           if (Get-Command ffmpeg -EA SilentlyContinue) { throw "ha ffmpeg no PATH" }
           & "$env:DIR_APP\_python\python.exe" instalador\smoke.py `
-              --app "$env:DIR_APP" --chave "$env:CHAVE_TESTE"
+              --app "$env:DIR_APP" --chave "$env:CHAVE_TESTE" --remotion
           if ($LASTEXITCODE -ne 0) { throw "teste de fumaca falhou" }
 
       - name: Desinstalar e conferir que os projetos ficam

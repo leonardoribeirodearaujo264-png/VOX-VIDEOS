@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as Ic from "../icones.jsx";
 import ImagemSegura from "./ImagemSegura.jsx";
+import CaixaTransformacao from "./CaixaTransformacao.jsx";
+import { estado as estadoAnim, estiloCss, normalizar as normalizarAnim } from "../animacao.js";
+import { avisarGlobal } from "../avisos.js";
 import * as T from "../tempo.js";
 import { modoDoQuadro } from "../layout.js";
 import { IconeBotao, Selecao, tempo } from "../ui.jsx";
@@ -10,6 +13,7 @@ import {
 } from "../legenda.js";
 import Palco from "./Palco.jsx";
 import { cantoMarca, estiloMarca } from "../marca.js";
+import { caixaLegenda, presetDaCaixa } from "../legenda.js";
 
 const FORMATOS = { "9:16": 9 / 16, "16:9": 16 / 9, "1:1": 1 };
 
@@ -19,7 +23,8 @@ export default function Preview({
   projeto, preset, palavras, urlVideo, aoMudarPreset, aoMudarMarca,
   selecao, aoSelecionar, tempoAtual, aoMudarTempo, tocando, aoTocar,
   fundo, cenas, marca, aoEstadoRecorte, aoTranscrever,
-  elementos, elEspiado, aoMudarElemento, aoApagarSelecao,
+  elementos, elEspiado, aoMudarElemento, aoApagarSelecao, elementos3d, motion,
+  aoMudar3d, aoMudarMotion, rosto, mostrarRosto, aoMostrarRosto,
   qualidade, aoMudarQualidade, refazendo, infoProxy,
 }) {
   const video = useRef(null);
@@ -43,7 +48,6 @@ export default function Preview({
   const [grade, setGrade] = useState(false);
   const [zoom, setZoom] = useState("auto");
   const [palcoPronto, setPalcoPronto] = useState(false);
-  const arraste = useRef(null);
 
   const formato = projeto?.formato || "9:16";
   const razao = FORMATOS[formato] || 9 / 16;
@@ -208,59 +212,40 @@ export default function Preview({
   const compondo = (fundo?.modo && fundo.modo !== "nenhum")
     || (cenas || []).some((c) => c.url);
 
-  // ---- arrastar legenda e marca ----
-  const comecarArraste = useCallback((alvo, e, alvoEl) => {
-    e.preventDefault();
-    e.stopPropagation();
-    aoSelecionar(alvo);
-    const r = palco.current.getBoundingClientRect();
-    arraste.current = {
-      alvo, x0: e.clientX, y0: e.clientY, r,
-      yPct: preset?.y_pct ?? 73, dxPct: preset?.desloc_x_pct ?? 0,
-      ex: alvoEl?.x ?? 0.5, ey: alvoEl?.y ?? 0.3,
-      mx: marca?.x ?? 0.5, my: marca?.y ?? 0.12,
-    };
-  }, [aoSelecionar, preset]);
+  // caixas das camadas vivas neste instante, para as guias magneticas
+  const outrasCaixas = useCallback((excluir) => {
+    const fora = [];
+    for (const el of elementos || []) {
+      if (excluir === "elemento:" + el.id || tempoAtual < el.t0 || tempoAtual > el.t1) continue;
+      const w = el.arquivo ? (el.escala ?? 0.8) : (el.tamanho ?? 180) / baseL;
+      const h = el.arquivo ? w * 0.36 * (baseL / baseA) : (el.tamanho ?? 180) / baseA;
+      fora.push({ x: el.x, y: el.y, w, h });
+    }
+    for (const el of elementos3d || []) {
+      if (excluir === "3d:" + el.id || tempoAtual < el.t0 || tempoAtual > el.t1) continue;
+      const w = el.escala ?? 0.42;
+      fora.push({ x: el.x ?? 0.5, y: el.y ?? 0.32, w, h: w * (baseL / baseA) });
+    }
+    for (const m of motion || []) {
+      if (excluir === "motion:" + m.id || tempoAtual < m.t0 || tempoAtual > m.t1) continue;
+      const tam = TAM_MOTION[m.tipo] || [0.6, 0.15];
+      fora.push({ x: m.x ?? m.props?.x ?? 0.5, y: m.y ?? m.props?.y ?? 0.3, w: tam[0], h: tam[1] });
+    }
+    if (excluir !== "marca" && marca?.ativa && marca.x != null) {
+      fora.push({ x: marca.x, y: marca.y, w: 0.3, h: 0.05 });
+    }
+    if (excluir !== "legenda" && preset) {
+      fora.push(caixaLegenda(preset, baseL, baseA, 2));
+    }
+    return fora;
+  }, [elementos, elementos3d, motion, marca, preset, tempoAtual, baseL, baseA]);
+  const rostoAgora = rosto ? caixaRostoEm(rosto, tempoAtual) : null;
 
-  useEffect(() => {
-    const mover = (e) => {
-      const a = arraste.current;
-      if (!a) return;
-      const dyPct = ((e.clientY - a.y0) / cx.a) * 100;
-      const dxPct = ((e.clientX - a.x0) / cx.l) * 100;
-      if (a.alvo === "legenda") {
-        // o deslocamento lateral so e linear ate a margem lateral do preset:
-        // alem disso o ASS zera a margem oposta e o texto para de andar
-        const limite = preset?.margem_lateral_pct ?? 6.3;
-        // y_pct conta a partir do TOPO (MarginV = H - y_pct*H/100), entao
-        // arrastar para baixo aumenta o valor: somar, nao subtrair
-        aoMudarPreset({
-          y_pct: Math.max(8, Math.min(92, a.yPct + dyPct)),
-          desloc_x_pct: Math.max(-limite, Math.min(limite, a.dxPct + dxPct)),
-        });
-      } else if (a.alvo?.startsWith?.("elemento:")) {
-        const id = a.alvo.slice(9);
-        aoMudarElemento?.(id, {
-          x: Math.max(0.03, Math.min(0.97, a.ex + dxPct / 100)),
-          y: Math.max(0.03, Math.min(0.97, a.ey + dyPct / 100)),
-        });
-      } else if (a.alvo === "marca") {
-        // antes a marca so pulava entre os quatro cantos; agora vai para
-        // onde o usuario soltar, dentro da area util do Reels
-        aoMudarMarca({
-          x: Math.max(0.08, Math.min(0.92, a.mx + dxPct / 100)),
-          y: Math.max(0.09, Math.min(0.80, a.my + dyPct / 100)),
-        });
-      }
-    };
-    const soltar = () => { arraste.current = null; };
-    window.addEventListener("mousemove", mover);
-    window.addEventListener("mouseup", soltar);
-    return () => {
-      window.removeEventListener("mousemove", mover);
-      window.removeEventListener("mouseup", soltar);
-    };
-  }, [cx, aoMudarPreset, aoMudarMarca, aoMudarElemento, preset, marca]);
+  // a legenda e uma camada como as outras: a caixa de transformacao move e
+  // redimensiona (mover = y_pct/desloc_x_pct; altura = tamanho da letra;
+  // largura = margens). Sem rotacao: o ASS do render nao gira.
+  const linhasLegenda = bloco ? Math.max(1, Math.ceil((bloco.palavras?.length || 1) / Math.max(1, preset?.max_palavras || 4)) ) : 1;
+  const caixaLeg = preset ? caixaLegenda(preset, baseL, baseA, Math.min(2, linhasLegenda)) : null;
 
   const passoFrame = (d) => aoMudarTempo(Math.max(0, Math.min(dur, tempoAtual + d / fps)));
 
@@ -279,6 +264,10 @@ export default function Preview({
           opcoes={[{ v: "rapida", r: "Prévia: leve" },
           { v: "equilibrada", r: "Prévia: equilibrada" },
           { v: "alta", r: "Prévia: alta" }]} />
+        <button onClick={aoMostrarRosto} title={rosto ? "mostrar/esconder a caixa do rosto detectado" : "trilha de rosto ainda não calculada"}
+          className={`rounded px-1.5 py-0.5 text-[10px] ${mostrarRosto ? "bg-sky-500/30 text-sky-200" : "text-zinc-500 hover:text-zinc-300"}`}>
+          rosto{rosto ? "" : " ?"}
+        </button>
         {refazendo && (
           <span className="text-[10px] text-emerald-400">refazendo…</span>
         )}
@@ -386,80 +375,136 @@ export default function Preview({
           {/* caixa de selecao da legenda */}
           {/* sem transcricao nao ha legenda: a caixa vazia sobre o rosto,
               com o rotulo LEGENDA, parecia defeito da interface */}
-          {preset && bloco && projeto?.legenda?.ativa !== false && (
-            <div onMouseDown={(e) => comecarArraste("legenda", e)}
-              className={`absolute cursor-move rounded-sm transition-colors
-                ${selecao === "legenda"
-                  ? "border-2 border-emerald-400 bg-emerald-400/5"
-                  : "border border-transparent hover:border-emerald-400/40"}`}
-              style={{
-                left: `${preset.margem_lateral_pct}%`,
-                right: `${preset.margem_lateral_pct}%`,
-                bottom: `${100 - preset.y_pct}%`,
-                height: `${(preset.tamanho * 1.45 / baseA) * 100}%`,
-                transform: `translateX(${(preset.desloc_x_pct || 0) * (baseL / 100) * escala}px)`,
-              }}>
-              {selecao === "legenda" && (
-                <>
-                  {["-top-1 -left-1", "-top-1 -right-1", "-bottom-1 -left-1", "-bottom-1 -right-1"]
-                    .map((p) => (
-                      <span key={p} className={`absolute h-2 w-2 rounded-sm bg-emerald-400 ${p}`} />
-                    ))}
-                  <span className="absolute -top-6 left-0 rounded bg-emerald-400 px-1.5 py-0.5
-                    text-[9px] font-semibold text-zinc-950">LEGENDA</span>
-                </>
-              )}
-            </div>
+          {preset && bloco && caixaLeg && projeto?.legenda?.ativa !== false && (
+            <CaixaTransformacao rotulo="legenda" palco={cx} formato={formato}
+              caixa={{ ...caixaLeg, rot: 0 }}
+              selecionada={selecao === "legenda"} aoSelecionar={() => aoSelecionar("legenda")}
+              podeGirar={false} travada={!!preset.travado}
+              aoMudar={(pt) => {
+                const patch = presetDaCaixa({ x: pt.x, y: pt.y, w: pt.w, h: pt.h }, preset, baseL, baseA,
+                  Math.min(2, linhasLegenda));
+                if (pt.travado != null) patch.travado = pt.travado;
+                aoMudarPreset(patch);
+              }}
+              outras={outrasCaixas("legenda")}>
+              <div style={{ width: "100%", height: "100%" }} />
+            </CaixaTransformacao>
           )}
+
+          {/* Motion graphics (Remotion): o proprio WebM com alfa, parado no
+              quadro certo. O Chrome toca VP9 com alfa; e o mesmo arquivo que
+              o ffmpeg compoe no render. */}
+          {(motion || []).map((m) => {
+            if (!m.url || tempoAtual < m.t0 || tempoAtual > m.t1) return null;
+            // o WebM e do tamanho da tela; mover = deslocar pela diferenca
+            // entre a posicao atual e a que foi renderizada (props.x/y)
+            // props = o que esta GRAVADO no WebM; x/y/escala/rot no item = o
+            // que a pessoa quer. A diferenca e aplicada em CSS (deslocar,
+            // girar e escalar em torno do ponto renderizado) enquanto a fila
+            // re-renderiza; quando o novo WebM chega, props = item e a
+            // diferenca vira zero. E a mesma conta que o Remotion faz.
+            const px = m.props?.x ?? 0.5, py = m.props?.y ?? 0.3;
+            const pe = m.props?.escala ?? 1, pr = m.props?.rot ?? 0;
+            const esc = m.escala ?? pe, rot = m.rot ?? pr;
+            const dx = ((m.x ?? px) - px), dy = ((m.y ?? py) - py);
+            const an = estadoAnim(normalizarAnim(m, "motion"), tempoAtual - m.t0, m.t1 - m.t0);
+            const tam = TAM_MOTION[m.tipo] || [0.6, 0.15];
+            const pendente = m.estado === "fila" || m.estado === "renderizando";
+            return (
+              <div key={m.id}>
+                <div style={{ position: "absolute", inset: 0, pointerEvents: "none",
+                  translate: `${(dx + an.dx) * 100}% ${(dy + an.dy) * 100}%`,
+                  transform: `rotate(${rot - pr}deg) scale(${esc / pe})`,
+                  transformOrigin: `${px * 100}% ${py * 100}%`,
+                  ...semTransform(estiloCss(an, cx.l, cx.a, 0)) }}>
+                  <VideoMotion url={m.url} t={tempoAtual - m.t0} tocando={tocando} />
+                </div>
+                <CaixaTransformacao rotulo={pendente ? m.tipo + " (renderizando)" : m.tipo} palco={cx}
+                  caixa={{ x: m.x ?? px, y: m.y ?? py, w: tam[0] * esc, h: tam[1] * esc, rot }}
+                  selecionada={selecao === "motion:" + m.id} anim={an}
+                  aoSelecionar={() => aoSelecionar("motion:" + m.id)}
+                  aoMudar={(pt) => aoMudarMotion?.(m.id, {
+                    ...(pt.x != null ? { x: pt.x, y: pt.y } : {}),
+                    ...(pt.w != null ? { escala: Math.max(0.2, Math.min(3, pt.w / tam[0])) } : {}),
+                    ...(pt.rot != null ? { rot: pt.rot } : {}),
+                    ...(pt.travado != null ? { travado: pt.travado } : {}) })}
+                  travada={!!m.travado}
+                  outras={outrasCaixas("motion:" + m.id)} formato={formato}>
+                  <div style={{ width: "100%", height: "100%" }} />
+                </CaixaTransformacao>
+              </div>
+            );
+          })}
+
+          {/* Elementos 3D: o poster (quadro do `parado` com o texto na face),
+              no lugar e no tamanho em que o ffmpeg compoe os .webm. */}
+          {(elementos3d || []).map((el) => {
+            if (tempoAtual < el.t0 || tempoAtual > el.t1) return null;
+            const an = estadoAnim(normalizarAnim(el, "3d"), tempoAtual - el.t0, el.t1 - el.t0);
+            const w = el.escala ?? 0.42, h = w * (baseL / baseA);
+            return (
+              <CaixaTransformacao key={el.id} rotulo="3D" palco={cx}
+                caixa={{ x: el.x ?? 0.5, y: el.y ?? 0.32, w, h, rot: el.rot ?? 0 }}
+                selecionada={selecao === "3d:" + el.id}
+                aoSelecionar={() => aoSelecionar("3d:" + el.id)}
+                aoMudar={(pt) => aoMudar3d?.(el.id, { ...(pt.x != null ? { x: pt.x, y: pt.y } : {}),
+                  ...(pt.w != null ? { escala: pt.w } : {}), ...(pt.rot != null ? { rot: pt.rot } : {}),
+                  ...(pt.travado != null ? { travado: pt.travado } : {}) })}
+                travada={!!el.travado} outras={outrasCaixas("3d:" + el.id)} formato={formato} anim={an}>
+                <div style={{ width: "100%", height: "100%", ...estiloCss(an, cx.l, cx.a, 0),
+                  transform: `scale(${an.escala})` }}>
+                  <TresDAnimado el={el} t={tempoAtual - el.t0} tocando={tocando} cheio />
+                </div>
+              </CaixaTransformacao>
+            );
+          })}
 
           {/* Elementos graficos. O <img> vem de /api/elemento.png, o MESMO
               PNG que o ffmpeg compoe no render -- nao e um desenho parecido
               feito em CSS. Por isso cor, espessura e sombra batem. */}
           {(elementos || []).map((el) => {
-            const visivel = tempoAtual >= el.t0 - (el.transicao ?? 0.25)
-              && tempoAtual <= el.t1 + (el.transicao ?? 0.25);
-            if (!visivel) return null;
-            const dentro = tempoAtual >= el.t0 && tempoAtual <= el.t1;
-            const d = Math.max(0.05, el.transicao ?? 0.25);
-            const op = (el.opacidade ?? 1) * (dentro ? 1
-              : Math.max(0, 1 - Math.abs(tempoAtual - (tempoAtual < el.t0 ? el.t0 : el.t1)) / d));
-            const lado = el.tamanho * escala;
+            if (tempoAtual < el.t0 || tempoAtual > el.t1) return null;
+            const deArquivo = !!el.arquivo;
+            const an = estadoAnim(normalizarAnim(el, deArquivo ? "imagem" : "icone"),
+              tempoAtual - el.t0, el.t1 - el.t0);
+            const w = deArquivo ? (el.escala ?? 0.8) : (el.tamanho ?? 180) / baseL;
+            const h = deArquivo ? w * (el.proporcao ?? 0.36) * (baseL / baseA) : (el.tamanho ?? 180) / baseA;
+            const esp = elEspiado && elEspiado.id === el.id;
+            const src = deArquivo
+              ? `/api/projetos/${projeto.id}/arquivo/midia/${encodeURIComponent(el.arquivo)}`
+              : `/api/elemento.png?icone=${encodeURIComponent(el.icone)}`
+                + `&cor=${String(el.cor).replace("#", "")}&tamanho=${Math.round(el.tamanho)}`
+                + `&espessura=${el.espessura ?? 2.2}&sombra=${el.sombra ?? 0.45}`;
             return (
-              <ImagemSegura key={el.id} draggable={false}
-                src={`/api/elemento.png?icone=${encodeURIComponent(el.icone)}`
-                  + `&cor=${String(el.cor).replace("#", "")}&tamanho=${Math.round(el.tamanho)}`
-                  + `&espessura=${el.espessura ?? 2.2}&sombra=${el.sombra ?? 0.45}`}
-                onMouseDown={(e) => comecarArraste("elemento:" + el.id, e, el)}
-                style={{
-                  position: "absolute",
-                  left: `${el.x * 100}%`, top: `${el.y * 100}%`,
-                  width: lado, height: lado,
-                  transform: "translate(-50%, -50%)",
-                  opacity: op, cursor: "move",
-                  outline: selecao === "elemento:" + el.id
-                    ? "2px solid #34d399" : "none",
-                }} />
+              <CaixaTransformacao key={el.id} rotulo={deArquivo ? "imagem" : el.icone} palco={cx}
+                caixa={{ x: el.x, y: el.y, w, h, rot: el.rot ?? 0 }}
+                selecionada={selecao === "elemento:" + el.id}
+                aoSelecionar={() => aoSelecionar("elemento:" + el.id)}
+                aoMudar={(pt) => aoMudarElemento?.(el.id, {
+                  ...(pt.x != null ? { x: pt.x, y: pt.y } : {}),
+                  ...(pt.w != null ? (deArquivo ? { escala: pt.w } : { tamanho: Math.round(pt.w * baseL) }) : {}),
+                  ...(pt.rot != null ? { rot: pt.rot } : {}),
+                  ...(pt.travado != null ? { travado: pt.travado } : {}),   // mexeu a mao: trava
+                })}
+                travada={!!el.travado} outras={outrasCaixas("elemento:" + el.id)} formato={formato} anim={an}>
+                <ImagemSegura draggable={false} src={src}
+                  style={{ width: "100%", height: "100%", objectFit: deArquivo ? "contain" : "fill",
+                    opacity: (el.opacidade ?? 1) * an.opacidade,
+                    transform: `scale(${an.escala})`,
+                    filter: an.desfoque > 0 ? `blur(${(an.desfoque * cx.l / 1080).toFixed(2)}px)` : "none",
+                    clipPath: an.revelado < 1 ? `inset(0 ${((1 - an.revelado) * 100).toFixed(2)}% 0 0)` : "none",
+                    pointerEvents: "none", outline: esp ? "2px dashed #34d399" : "none" }} />
+              </CaixaTransformacao>
             );
           })}
 
-          {/* icone espiado no catalogo, sem entrar no projeto */}
-          {elEspiado && (
-            <ImagemSegura draggable={false}
-              src={`/api/elemento.png?icone=${encodeURIComponent(elEspiado)}&cor=FFE600&tamanho=180`}
-              className="pointer-events-none absolute"
-              style={{
-                left: "50%", top: "28%", width: 180 * escala, height: 180 * escala,
-                transform: "translate(-50%, -50%)", opacity: 0.9,
-              }} />
-          )}
-
           {/* Marca d'agua: o mesmo objeto que o render le, desenhado em
               CSS pelo espelho de watermark.py. Arrastar troca de canto. */}
-          {marca?.ativa && (marca.arroba || marca.logoUrl) && (
-            <div onMouseDown={(e) => comecarArraste("marca", e)}
-              style={cantoMarca(marca.pos, marca.x, marca.y)}
-              className={`cursor-move rounded-full
-                ${selecao === "marca" ? "ring-2 ring-emerald-400" : "hover:ring-1 hover:ring-emerald-400/50"}`}>
+          {marca?.ativa && (marca.arroba || marca.logoUrl) && marcaVisivel(marca, tempoAtual) && (
+            <CaixaMarca marca={marca} escala={escala} palco={cx} formato={formato}
+              tempoAtual={tempoAtual} duracao={projeto?.video?.duracao || 0}
+              selecionada={selecao === "marca"} aoSelecionar={() => aoSelecionar("marca")}
+              aoMudarMarca={aoMudarMarca} outras={outrasCaixas("marca")}>
               <span style={estiloMarca(marca, escala)}>
                 {marca.estilo === "selo" && (
                   <span style={{
@@ -473,6 +518,17 @@ export default function Preview({
                   <img src={marca.logoUrl} alt="" draggable={false}
                     style={{ height: `${marca.tamanho * 1.35 * escala}px` }} />
                 )}
+                {marca.instagram && marca.estilo !== "logo" && (
+                  // glifo simplificado de camera, desenho nosso -- as MESMAS
+                  // proporcoes de desenhar_instagram() em motor/watermark.py
+                  <svg viewBox="0 0 100 100" data-glifo="instagram" aria-hidden="true"
+                    style={{ width: `${marca.tamanho * escala}px`, height: `${marca.tamanho * escala}px`,
+                      marginRight: `${marca.tamanho * 0.32 * escala}px`, flexShrink: 0 }}>
+                    <rect x="4.5" y="4.5" width="91" height="91" rx="28" fill="none" stroke="currentColor" strokeWidth="9" />
+                    <circle cx="50" cy="50" r="23" fill="none" stroke="currentColor" strokeWidth="9" />
+                    <circle cx="72" cy="28" r="7" fill="currentColor" />
+                  </svg>
+                )}
                 <span style={{ display: "inline-flex", flexDirection: "column" }}>
                   <span>{marca.arroba}</span>
                   {marca.sublinha && (
@@ -483,6 +539,15 @@ export default function Preview({
                   )}
                 </span>
               </span>
+            </CaixaMarca>
+          )}
+          {/* trilha de rosto, quando a pessoa quer ver onde o layout acha que
+              o rosto esta (Configuracao > mostrar rosto) */}
+          {mostrarRosto && rostoAgora && (
+            <div className="pointer-events-none absolute border-2 border-dashed border-sky-400/70" data-caixa="rosto"
+              style={{ left: `${rostoAgora[0] * 100}%`, top: `${rostoAgora[1] * 100}%`,
+                width: `${rostoAgora[2] * 100}%`, height: `${rostoAgora[3] * 100}%` }}>
+              <span className="absolute -top-4 left-0 text-[9px] text-sky-300">rosto</span>
             </div>
           )}
           {/* Apagar o que esta selecionado, sem precisar ir ate a lista do
@@ -525,4 +590,185 @@ export default function Preview({
       </div>
     </section>
   );
+}
+
+
+/** Um WebM transparente do Remotion sincronizado com o video principal.
+ *
+ *  Tocando: `play()` e deixa correr (o drift em 3-4 s e invisivel).
+ *  Parado ou arrastando: `currentTime` segue o cabecote. Erro de carga vira
+ *  aviso por `registrarAviso`, nao um quadro preto calado. */
+function VideoMotion({ url, t, tocando }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const v = ref.current;
+    if (!v) return;
+    if (tocando) {
+      if (v.paused) { v.currentTime = Math.max(0, t); v.play().catch(() => {}); }
+    } else {
+      if (!v.paused) v.pause();
+      if (Math.abs(v.currentTime - t) > 0.04) v.currentTime = Math.max(0, t);
+    }
+  }, [t, tocando]);
+  return (
+    <video ref={ref} src={url} muted playsInline preload="auto"
+      onError={() => avisarGlobal("não consegui carregar o motion graphics " + url.split("/").pop(), "erro")}
+      style={{ position: "absolute", inset: 0, width: "100%", height: "100%",
+               objectFit: "fill", pointerEvents: "none" }} />
+  );
+}
+
+
+/**
+ * Elemento 3D ANIMADO no preview: os mesmos três .webm com alfa que o
+ * ffmpeg compõe (entrada → parado em loop → saída), no lugar e no tamanho
+ * do render, com o texto desenhado na face pela geometria do .json
+ * (centro da face + seno do loop). Antes era um poster parado.
+ *
+ * Mapa de tempo (igual a tres_d.filtros): entrada [0, de], parado
+ * [de, dur-ds] em loop, saída [dur-ds, dur]. Enquanto o .json não chega, o
+ * poster segura o lugar.
+ */
+function TresDAnimado({ el, t, tocando, cheio = false }) {
+  const [meta, setMeta] = useState(null);
+  useEffect(() => {
+    let vivo = true;
+    fetch(el.urls.json).then((r) => r.json()).then((d) => { if (vivo) setMeta(d); })
+      .catch(() => { if (vivo) avisarGlobal("não consegui ler o elemento 3D " + el.elemento, "erro"); });
+    return () => { vivo = false; };
+  }, [el.urls.json, el.elemento]);
+  const refs = { entrada: useRef(null), parado: useRef(null), saida: useRef(null) };
+
+  const dur = el.t1 - el.t0;
+  const de = meta?.clipes?.entrada?.duracao ?? 1.5;
+  const ds = meta?.clipes?.saida?.duracao ?? 0.8;
+  const loop = meta?.clipes?.parado?.duracao ?? 2.0;
+  const tp1 = Math.max(de, dur - ds);
+  const fase = t < de ? "entrada" : t < tp1 ? "parado" : "saida";
+  const tLocal = fase === "entrada" ? t : fase === "parado" ? ((t - de) % loop) : (t - tp1);
+
+  // sincroniza o <video> da fase ativa; os outros ficam pausados e ocultos
+  useEffect(() => {
+    for (const [nome, ref] of Object.entries(refs)) {
+      const v = ref.current;
+      if (!v) continue;
+      if (nome !== fase) { if (!v.paused) v.pause(); continue; }
+      if (tocando) {
+        if (v.paused) { v.currentTime = Math.max(0, tLocal); v.play().catch(() => {}); }
+      } else {
+        if (!v.paused) v.pause();
+        if (Math.abs(v.currentTime - tLocal) > 0.04) v.currentTime = Math.max(0, tLocal);
+      }
+    }
+    // tLocal muda a cada quadro de propósito: é o relógio do elemento
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fase, tLocal, tocando]);
+
+  const estilo = cheio
+    ? { position: "absolute", inset: 0, pointerEvents: "none" }
+    : { position: "absolute", left: `${(el.x ?? 0.5) * 100}%`, top: `${(el.y ?? 0.32) * 100}%`,
+        width: `${(el.escala ?? 0.42) * 100}%`, aspectRatio: "1 / 1",
+        transform: "translate(-50%, -50%)", pointerEvents: "none" };
+  // texto na face, só durante o parado (como no render)
+  const mov = meta?.clipes?.parado?.movimento;
+  const larguraEl = meta?.largura || 1080;
+  let texto = null;
+  if (el.texto && mov && fase === "parado") {
+    const cy = mov.cy_centro + mov.coef_px * Math.sin(2 * Math.PI * tLocal / mov.periodo_s);
+    texto = (
+      <div style={{
+        position: "absolute", left: `${(mov.cx / larguraEl) * 100}%`, top: `${(cy / larguraEl) * 100}%`,
+        transform: "translate(-50%, -50%)",
+        // 0.62 * altura da face, em fração do lado do elemento (container query do próprio quadrado)
+        fontSize: `${(0.62 * mov.alt / larguraEl) * 100}cqw`,
+        fontFamily: "'Montserrat ExtraBold', sans-serif", color: "#141414", lineHeight: 1,
+        whiteSpace: "nowrap",
+      }}>{el.texto}</div>
+    );
+  }
+  return (
+    <div style={{ ...estilo, containerType: "inline-size" }}>
+      {["entrada", "parado", "saida"].map((nome) => (
+        <video key={nome} ref={refs[nome]} src={el.urls[nome]} muted playsInline preload="auto"
+          loop={nome === "parado"}
+          onError={() => avisarGlobal("não consegui carregar o clipe 3D " + nome, "erro")}
+          style={{ position: "absolute", inset: 0, width: "100%", height: "100%",
+                   display: fase === nome ? "block" : "none" }} />
+      ))}
+      {texto}
+      {!meta && el.posterUrl && (
+        <ImagemSegura src={el.posterUrl} draggable={false}
+          style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }} />
+      )}
+    </div>
+  );
+}
+
+
+export const TAM_MOTION = { titulo: [0.9, 0.18], lower_third: [0.6, 0.12], contador: [0.7, 0.2], card: [0.86, 0.22] };
+
+function semTransform(css) {
+  // para camadas que ja posicionam por `translate` (motion): so opacidade/filtro/clip
+  const { transform, ...resto } = css; void transform; return resto;
+}
+
+function caixaRostoEm(trilha, t) {
+  const cx = trilha?.caixas; if (!cx?.length) return null;
+  const fps = Number(trilha.amostras_por_s || 5);
+  const p = Math.max(0, t * fps), i = Math.floor(p);
+  if (i >= cx.length - 1) return cx[cx.length - 1];
+  const a = cx[i], b = cx[i + 1];
+  if (!a || !b) return a || b || null;
+  const f = p - i;
+  return [0, 1, 2, 3].map((d) => a[d] + (b[d] - a[d]) * f);
+}
+
+/** O @ aparece o tempo todo ou so nos `trechos` [[t0,t1],...] do projeto. */
+function marcaVisivel(marca, t) {
+  const tr = marca.trechos;
+  if (!Array.isArray(tr) || !tr.length) return true;
+  return tr.some(([a, b]) => t >= Number(a) && t <= Number(b));
+}
+
+/** Caixa de transformacao do @: posicao livre, tamanho (largura => `tamanho`),
+ *  rotacao e entrada/saida como as outras camadas. */
+function CaixaMarca({ marca, escala, palco, formato, tempoAtual, duracao, selecionada, aoSelecionar,
+  aoMudarMarca, outras, children }) {
+  const ref = useRef(null);
+  const [medida, setMedida] = useState({ w: 0.2, h: 0.05 });
+  useEffect(() => {
+    const el = ref.current; if (!el || !palco.l) return;
+    const r = el.getBoundingClientRect();
+    setMedida({ w: Math.max(0.03, r.width / palco.l), h: Math.max(0.02, r.height / palco.a) });
+  }, [marca.arroba, marca.tamanho, marca.estilo, marca.sublinha, marca.instagram, palco.l, palco.a]);
+  // posicao: livre quando x/y existem; senao o canto do preset vira x/y
+  const canto = cantoPadrao(marca.pos, medida);
+  const x = marca.x ?? canto.x, y = marca.y ?? canto.y;
+  // janela de tempo para a animacao: o trecho em que estamos (ou o video inteiro)
+  const tr = (marca.trechos || []).find(([a, b]) => tempoAtual >= a && tempoAtual <= b) || [0, duracao || 1e9];
+  const an = estadoAnim(normalizarAnim(marca, "marca"), tempoAtual - tr[0], tr[1] - tr[0]);
+  return (
+    <CaixaTransformacao rotulo="@" palco={palco} formato={formato}
+      caixa={{ x, y, w: medida.w, h: medida.h, rot: marca.rot ?? 0 }}
+      selecionada={selecionada} aoSelecionar={aoSelecionar} podeRedimensionar
+      aoMudar={(pt) => aoMudarMarca({
+        ...marca,
+        ...(pt.x != null ? { x: pt.x, y: pt.y } : {}),
+        ...(pt.w != null ? { tamanho: Math.max(14, Math.round((marca.tamanho || 34) * pt.w / medida.w)) } : {}),
+        ...(pt.rot != null ? { rot: pt.rot } : {}),
+        ...(pt.travado != null ? { travado: pt.travado } : {}),
+      })}
+      travada={!!marca.travado} outras={outras} anim={an}>
+      <div ref={ref} style={{ display: "inline-block", ...estiloCss(an, palco.l, palco.a, 0),
+        transform: `scale(${an.escala})` }}>
+        {children}
+      </div>
+    </CaixaTransformacao>
+  );
+}
+
+function cantoPadrao(pos, medida) {
+  const sup = String(pos || "sup-esq").startsWith("sup");
+  const esq = String(pos || "sup-esq").endsWith("esq");
+  return { x: esq ? 0.08 + medida.w / 2 : 0.92 - medida.w / 2, y: sup ? 0.12 : 0.80 };
 }

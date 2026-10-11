@@ -23,7 +23,7 @@ const FONTES = [
   "Segoe UI Black", "Segoe Script", "Segoe Print", "Ink Free",
 ];
 
-export default function PainelMarca({ marca, aoMudar, aoEnviarLogo, enviando }) {
+export default function PainelMarca({ marca, aoMudar, tempoAtual, aoEnviarLogo, enviando }) {
   const entrada = useRef(null);
   const m = (k) => (v) => aoMudar({ [k]: v });
   const estilo = marca.estilo || "pilula";
@@ -103,6 +103,15 @@ export default function PainelMarca({ marca, aoMudar, aoEnviarLogo, enviando }) 
           <Slider valor={marca.opacidade} aoMudar={m("opacidade")}
             min={0.2} max={1} passo={0.02} />
         </Linha>
+        {estilo !== "logo" && (
+          <Linha rotulo="Ícone" dica="Glifo simplificado de câmera antes do @ (desenho nosso)">
+            <label className="flex items-center gap-1.5 text-[11px] text-zinc-300">
+              <input type="checkbox" checked={!!marca.instagram}
+                onChange={(e) => aoMudar({ instagram: e.target.checked })} />
+              Instagram
+            </label>
+          </Linha>
+        )}
         <Linha rotulo="Segunda linha" dica="Texto pequeno abaixo do @, opcional">
           <input value={marca.sublinha || ""} placeholder="opcional"
             onChange={(e) => aoMudar({ sublinha: e.target.value })}
@@ -112,23 +121,60 @@ export default function PainelMarca({ marca, aoMudar, aoEnviarLogo, enviando }) 
       </Secao>
 
       <Secao titulo="Posição">
-        <Linha rotulo="Canto">
-          <Selecao valor={marca.pos} aoMudar={m("pos")} opcoes={[
+        <p className="text-[10px] leading-relaxed text-zinc-500">
+          Arraste o @ para qualquer ponto do preview; as alças giram e
+          redimensionam, as setas movem 1 px (Shift: 10 px). Posição, rotação e
+          opacidade em números ficam no painel que abre ao selecionar.
+        </p>
+        <Linha rotulo="Canto rápido">
+          <Selecao valor={marca.pos} aoMudar={(v) => aoMudar({ pos: v, x: null, y: null })} opcoes={[
             { v: "sup-esq", r: "Superior esquerda" }, { v: "sup-dir", r: "Superior direita" },
             { v: "inf-esq", r: "Inferior esquerda" }, { v: "inf-dir", r: "Inferior direita" },
           ]} />
         </Linha>
-        <p className="text-[10px] leading-relaxed text-zinc-600">
-          Arraste a marca no preview para trocar de canto. Não existe posição
-          inferior central: é onde o Reels põe legenda do post, @usuário e áudio.
-        </p>
+        {marca.x != null && (
+          <p className="text-[10px] text-zinc-500">
+            posição livre: x {Number(marca.x).toFixed(3)} · y {Number(marca.y).toFixed(3)}
+            {marca.rot ? ` · ${Number(marca.rot).toFixed(0)}°` : ""}
+          </p>
+        )}
+      </Secao>
+
+      <Secao titulo="Quando aparece">
+        <Linha rotulo="Mostrar">
+          <Selecao valor={(marca.trechos || []).length ? "trechos" : "sempre"}
+            aoMudar={(v) => aoMudar({ trechos: v === "sempre" ? [] : [[Math.max(0, +(tempoAtual || 0).toFixed(1)), +((tempoAtual || 0) + 5).toFixed(1)]] })}
+            opcoes={[{ v: "sempre", r: "O tempo todo" }, { v: "trechos", r: "Só em certos trechos" }]} />
+        </Linha>
+        {(marca.trechos || []).map(([a, b], i) => (
+          <div key={i} className="flex items-center gap-1 px-3 text-[10px] text-zinc-400">
+            de
+            <input type="number" step={0.1} min={0} value={a}
+              onChange={(e) => aoMudar({ trechos: marca.trechos.map((t, j) => (j === i ? [+e.target.value, t[1]] : t)) })}
+              className="w-[60px] rounded border border-zinc-700 bg-zinc-900 px-1 py-0.5 text-right text-[11px] text-zinc-100" />
+            a
+            <input type="number" step={0.1} min={0} value={b}
+              onChange={(e) => aoMudar({ trechos: marca.trechos.map((t, j) => (j === i ? [t[0], +e.target.value] : t)) })}
+              className="w-[60px] rounded border border-zinc-700 bg-zinc-900 px-1 py-0.5 text-right text-[11px] text-zinc-100" />
+            s
+            <button onClick={() => aoMudar({ trechos: marca.trechos.filter((_, j) => j !== i) })}
+              className="ml-1 text-zinc-500 hover:text-red-300" title="remover trecho">×</button>
+          </div>
+        ))}
+        {(marca.trechos || []).length > 0 && (
+          <button onClick={() => aoMudar({ trechos: [...marca.trechos, [+(tempoAtual || 0).toFixed(1), +((tempoAtual || 0) + 5).toFixed(1)]] })}
+            className="mx-3 mt-1 rounded border border-zinc-700 px-2 py-0.5 text-[10px] text-zinc-300 hover:border-emerald-700">
+            + trecho no tempo atual
+          </button>
+        )}
       </Secao>
 
       <div className="px-3">
         <p className="rounded-md border border-zinc-800 bg-zinc-900/60 p-2.5
           text-[10px] leading-relaxed text-zinc-500">
-          O ícone da câmera do Instagram é marca registrada da Meta e tem regras
-          próprias de uso — por isso não vem embutido. Use o estilo
+          O ícone "Instagram" é um desenho simplificado de câmera feito pelo
+          VOX, não a logo oficial (que é marca registrada da Meta, com regras
+          próprias). Para a logo oficial ou a sua, use o estilo
           <span className="text-zinc-300"> Logo</span> com a sua própria imagem.
         </p>
       </div>

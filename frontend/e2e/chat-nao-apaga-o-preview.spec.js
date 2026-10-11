@@ -50,7 +50,7 @@ async function abrirComVideoParado(page) {
 test("digitar um paragrafo no chat nao apaga o preview nem move o video", async ({ page }) => {
   await abrirComVideoParado(page);
 
-  await page.getByRole("button", { name: "Chat IA" }).click();
+  await page.getByRole("button", { name: "Rápido" }).click();
   const campo = page.getByPlaceholder("o que você quer mudar no vídeo?");
   await campo.click();
 
@@ -98,7 +98,7 @@ test("digitar um paragrafo no chat nao apaga o preview nem move o video", async 
 test("com o foco no campo do chat, nenhum atalho de teclado dispara", async ({ page }) => {
   await abrirComVideoParado(page);
 
-  await page.getByRole("button", { name: "Chat IA" }).click();
+  await page.getByRole("button", { name: "Rápido" }).click();
   const campo = page.getByPlaceholder("o que você quer mudar no vídeo?");
   await campo.click();
 
@@ -143,7 +143,7 @@ test("resposta da IA em PATCH parcial tambem preserva o preview", async ({ page 
     return v && v.readyState >= 2;
   });
 
-  await page.getByRole("button", { name: "Chat IA" }).click();
+  await page.getByRole("button", { name: "Rápido" }).click();
   const campo = page.getByPlaceholder("o que você quer mudar no vídeo?");
   await campo.click();
   await page.keyboard.type("deixa a legenda maior", { delay: 5 });

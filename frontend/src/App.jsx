@@ -4,7 +4,8 @@ import { registrarAviso } from "./avisos.js";
 import * as Ic from "./icones.jsx";
 import { Abas, Botao, IconeBotao, Interruptor, Linha, Secao, Selecao,
   Slider, Vazio } from "./ui.jsx";
-import Preview from "./componentes/Preview.jsx";
+import Preview, { TAM_MOTION } from "./componentes/Preview.jsx";
+import { caixaLegenda as caixaLegendaCamada, presetDaCaixa } from "./legenda.js";
 import Timeline from "./componentes/Timeline.jsx";
 import Galeria from "./componentes/Galeria.jsx";
 import EditorLegenda from "./componentes/EditorLegenda.jsx";
@@ -21,6 +22,9 @@ import PainelAudio from "./componentes/PainelAudio.jsx";
 import EdicaoIA from "./componentes/EdicaoIA.jsx";
 import PainelConfig from "./componentes/PainelConfig.jsx";
 import PainelChat from "./componentes/PainelChat.jsx";
+import EditarComIA from "./componentes/EditarComIA.jsx";
+import PainelPropriedades from "./componentes/PainelPropriedades.jsx";
+import { caixaLegenda, encaixar as encaixarCamada, uniao as uniaoRosto } from "./arranjo.js";
 import { ModalExportar, ModalProgresso } from "./componentes/ModalExportar.jsx";
 import * as Cortes from "./cortes.js";
 import { FUNDO_PADRAO } from "./composicao.js";
@@ -28,7 +32,7 @@ import { FUNDO_PADRAO } from "./composicao.js";
 const ABAS = [
   // O chat vem primeiro de proposito: e o caminho mais curto para editar.
   // As abas manuais continuam todas ali para quem quiser ajustar na mao.
-  { id: "chat", nome: "Chat IA", icone: Ic.Faisca },
+  { id: "chat", nome: "Rápido", icone: Ic.Faisca },
   { id: "estilos", nome: "Estilos", icone: Ic.Camada },
   { id: "legendas", nome: "Legendas", icone: Ic.Texto },
   { id: "fundo", nome: "Fundo", icone: Ic.Olho },
@@ -73,8 +77,10 @@ const ABAS = [
  */
 function doServidor(p) {
   if (!p) return {};
-  const { id, criado_em, atualizado_em, video, etapas, proxy } = p;
-  return { id, criado_em, atualizado_em, video, etapas, proxy };
+  // `versao` e do servidor: desfazer volta o conteudo, nao a versao -- senao
+  // a gravacao seguinte iria com versao antiga e seria recusada
+  const { id, criado_em, atualizado_em, video, etapas, proxy, versao } = p;
+  return { id, criado_em, atualizado_em, video, etapas, proxy, versao };
 }
 
 function digitando(e) {
@@ -95,6 +101,13 @@ export default function App() {
   const [projeto, setProjeto] = useState(null);
   const [palavras, setPalavras] = useState([]);
   const [aba, setAba] = useState("estilos");
+  // A tela "Editar com IA" troca o painel lateral inteiro: conversa de um
+  // lado, video do outro. E um modo, nao uma aba, para ter espaco.
+  const [telaIA, setTelaIA] = useState(false);
+  // trilha de rosto do projeto aberto (motor/rosto.py), para o layout
+  // inteligente e para a caixa tracejada opcional no preview
+  const [rosto, setRosto] = useState(null);
+  const [mostrarRosto, setMostrarRosto] = useState(false);
   const [selecao, setSelecao] = useState(null);
   const [tempoAtual, setTempoAtual] = useState(0);
   const [tocando, setTocando] = useState(false);
@@ -184,22 +197,68 @@ export default function App() {
   // `gravar` vem antes de quem a usa: declarada depois, ficaria na zona morta
   // do const e as callbacks memoizadas prenderiam a versao da primeira
   // renderizacao.
+  // gravacao pendente (ainda dentro dos 700 ms): se a pagina fechar ou
+  // recarregar antes, vai por keepalive -- nada se perde
+  const pendente = useRef(null);
   const gravar = useCallback(async (p) => {
     if (!p) return;
+    pendente.current = null;
     setSalvando(true);
     try {
       // id/criado_em/video/etapas sao do servidor: reenviar sobrescreveria o
       // que o backend acabou de calcular (como o resultado de um render)
-      const { id, criado_em, atualizado_em, video, etapas, ...resto } = p;
-      void id; void criado_em; void atualizado_em; void video; void etapas;
-      await api.salvar(p.id, resto);
+      const { id, criado_em, atualizado_em, video, etapas, versao, ...resto } = p;
+      void id; void criado_em; void atualizado_em; void video; void etapas; void versao;
+      // a versao vai a mais recente que conhecemos (o ref), nao a do estado
+      // capturado ha 700 ms: o chat/fila podem ter devolvido uma mais nova
+      const r = await api.salvar(p.id, { ...resto, versao: projetoRef.current?.versao ?? p.versao ?? 0 });
+      if (r && r.versao != null && projetoRef.current?.id === p.id) {
+        projetoRef.current = { ...projetoRef.current, versao: r.versao };
+        setProjeto((atual) => (atual && atual.id === p.id ? { ...atual, versao: r.versao } : atual));
+      }
       setSujo(false);
     } catch (e) {
-      avisar("não consegui salvar: " + e.message, "erro");
+      if (e.status === 409) {
+        // alguem gravou no meio (chat, agente, outra aba): o disco manda.
+        avisar("o projeto foi gravado por outra parte depois da sua última leitura; recarregando o estado atual", "erro");
+        try {
+          const atual = await api.projeto(p.id);
+          if (projetoRef.current?.id === p.id) {
+            aplicarProjeto(atual);
+            registrar(atual);
+            setSujo(false);
+          }
+        } catch (e2) {
+          avisar("não consegui recarregar o projeto: " + e2.message, "erro");
+        }
+      } else {
+        avisar("não consegui salvar: " + e.message, "erro");
+      }
     } finally {
       setSalvando(false);
     }
-  }, [avisar]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [avisar, aplicarProjeto]);
+
+  // Recarregar/fechar a pagina com gravacao pendente: manda agora, por
+  // keepalive (o navegador termina o pedido mesmo com a pagina fechando).
+  useEffect(() => {
+    const despachar = () => {
+      const p = pendente.current;
+      if (!p) return;
+      pendente.current = null;
+      clearTimeout(timerSalvar.current);
+      const { id, criado_em, atualizado_em, video, etapas, versao, ...resto } = p;
+      void criado_em; void atualizado_em; void video; void etapas; void versao;
+      api.salvarKeepalive(id, { ...resto, versao: projetoRef.current?.versao ?? 0 });
+    };
+    window.addEventListener("pagehide", despachar);
+    window.addEventListener("beforeunload", despachar);
+    return () => {
+      window.removeEventListener("pagehide", despachar);
+      window.removeEventListener("beforeunload", despachar);
+    };
+  }, []);
 
   const registrar = useCallback((p) => {
     const h = historico.current;
@@ -226,6 +285,7 @@ export default function App() {
     if (!semHistorico) registrar(novo);
     setSujo(true);
     clearTimeout(timerSalvar.current);
+    pendente.current = novo;
     timerSalvar.current = setTimeout(() => gravar(novo), 700);
   }, [registrar, gravar, aplicarProjeto]);
 
@@ -239,6 +299,7 @@ export default function App() {
     setSujo(true);
     sincronizarHistorico();
     clearTimeout(timerSalvar.current);
+    pendente.current = p;
     timerSalvar.current = setTimeout(() => gravar(p), 400);
   }, [gravar, sincronizarHistorico, aplicarProjeto]);
 
@@ -288,6 +349,9 @@ export default function App() {
     setSujo(false);
     api.transcricao(id).then((t) => setPalavras(t.words || [])).catch(() => setPalavras([]));
     api.versoes(id).then(setVersoes).catch(() => setVersoes([]));
+    setRosto(null);
+    api.rosto(id).then((d) => { if (projetoRef.current?.id === id) setRosto(d.trilha || null); })
+      .catch((e) => avisar("trilha de rosto indisponível: " + e.message, "erro"));
     if (!p.etapas?.proxy) {
       setOcupado("proxy");
       api.proxy(id).then((q) => {
@@ -359,6 +423,59 @@ export default function App() {
     ...c,
     url: c.arquivo ? api.arquivo(projeto.id, "midia", c.arquivo) : null,
   })), [projeto?.cenas, projeto?.id]);
+
+  // elementos 3D: o preview mostra o poster (quadro do `parado` com o texto
+  // ja desenhado); o render de verdade e do ffmpeg, em grafo.py
+  const tresDVivos = useMemo(() => (projeto?.elementos3d || []).map((e) => ({
+    ...e,
+    posterUrl: e.poster ? api.arquivo(projeto.id, "midia", e.poster) : null,
+    // os tres .webm com alfa e o .json da face: o preview toca a animacao
+    urls: {
+      entrada: api.elemento3dUrl(`${e.elemento}-entrada.webm`),
+      parado: api.elemento3dUrl(`${e.elemento}-parado.webm`),
+      saida: api.elemento3dUrl(`${e.elemento}-saida.webm`),
+      json: api.elemento3dUrl(`${e.elemento}.json`),
+    },
+  })), [projeto?.elementos3d, projeto?.id]);
+
+  // motion graphics (Remotion): WebM com alfa em midia/, o preview toca o
+  // proprio arquivo que vai para o render -- preview e resultado iguais
+  const motionVivo = useMemo(() => (projeto?.motion || []).map((m) => ({
+    ...m,
+    url: m.arquivo && m.estado === "ok" ? api.arquivo(projeto.id, "midia", m.arquivo) : null,
+  })), [projeto?.motion, projeto?.id]);
+
+  // Enquanto houver motion na fila ou renderizando, pergunta ao backend a
+  // cada 2 s e atualiza SO o campo `motion` -- sem historico e sem salvar,
+  // porque quem gravou o resultado foi a fila, no disco.
+  const motionPendente = (projeto?.motion || []).some((m) => m.estado === "fila" || m.estado === "renderizando");
+  useEffect(() => {
+    if (!projeto?.id || !motionPendente) return undefined;
+    let vivo = true;
+    const h = setInterval(async () => {
+      try {
+        const d = await api.motionEstados(projeto.id);
+        if (!vivo || projetoRef.current?.id !== projeto.id) return;
+        const atual = projetoRef.current.motion || [];
+        const porId = Object.fromEntries(d.motion.map((m) => [m.id, m]));
+        const novo = atual.map((m) => porId[m.id]
+          ? { ...m, estado: porId[m.id].estado, erro: porId[m.id].erro,
+              arquivo: porId[m.id].arquivo || m.arquivo, progresso: porId[m.id].progresso,
+              ...(porId[m.id].props ? { props: porId[m.id].props } : {}) }
+          : m);
+        const versaoNova = d.versao != null ? d.versao : projetoRef.current.versao;
+        if (JSON.stringify(novo) !== JSON.stringify(atual) || versaoNova !== projetoRef.current.versao) {
+          aplicarProjeto({ ...projetoRef.current, motion: novo, versao: versaoNova });
+          const terminou = novo.filter((m, i) => m.estado !== atual[i]?.estado && (m.estado === "ok" || m.estado === "falhou"));
+          for (const m of terminou) {
+            avisar(m.estado === "ok" ? `motion ${m.tipo} pronto` : `motion ${m.tipo} falhou: ${m.erro || ""}`,
+              m.estado === "ok" ? "ok" : "erro");
+          }
+        }
+      } catch { /* tenta de novo no proximo tick */ }
+    }, 2000);
+    return () => { vivo = false; clearInterval(h); };
+  }, [projeto?.id, motionPendente, aplicarProjeto, avisar]);
 
   const mudarPreset = useCallback((patch) => {
     mudar({ legenda: { ajustes: { ...(projeto?.legenda?.ajustes || {}), ...patch } } });
@@ -515,17 +632,26 @@ export default function App() {
 
   /** Elementos graficos: a lista vive no projeto e o render le a mesma. */
   const addElemento = useCallback((icone) => {
-    const dur = projeto?.video?.duracao || 10;
-    const t0 = Math.max(0, Math.min(tempoAtual, dur - 1));
-    const novo = {
-      id: "g" + Date.now(), icone, cor: "FFE600", tamanho: 180,
-      x: 0.5, y: 0.28, t0, t1: Math.min(dur, t0 + 2.5),
-      entrada: "pop", transicao: 0.25, opacidade: 1,
-      espessura: 2.2, sombra: 0.45,
-    };
+    // Layout inteligente (arranjo.js, gemeo do Python): acima da cabeca, ao
+    // lado do rosto, terco de cima... nunca no rosto nem na legenda.
+    const t0 = Math.max(0, tempoAtual), t1 = t0 + 3;
+    const tela = projeto?.formato === "16:9" ? [1920, 1080] : projeto?.formato === "1:1" ? [1080, 1080] : [1080, 1920];
+    const caixaRosto = rosto ? uniaoRosto(rosto, t0, t1, 0.04) : null;
+    const legenda = projeto?.legenda?.ativa !== false ? caixaLegenda(preset, tela) : null;
+    const ocupadas = (projeto?.elementos || [])
+      .filter((e) => !(e.t1 <= t0 || e.t0 >= t1))
+      .map((e) => { const w = e.arquivo ? (e.escala ?? 0.8) : (e.tamanho ?? 180) / tela[0];
+        const h = e.arquivo ? w * 0.36 * tela[0] / tela[1] : (e.tamanho ?? 180) / tela[1];
+        return [e.x - w / 2, e.y - h / 2, w, h]; });
+    const r = encaixarCamada(180 / tela[0], 180 / tela[1], { tela, rosto: caixaRosto, legenda, ocupadas });
+    if (r.modo === "sem_espaco") avisar("não há espaço livre nesse trecho: ficou no terço de cima, reduzido", "erro");
+    const usados = (projeto?.elementos || []).map((e) => e.id);
+    let n = 1; while (usados.includes("e" + n)) n++;
+    const novo = { id: "e" + n, icone, t0: +t0.toFixed(2), t1: +t1.toFixed(2), x: r.x, y: r.y,
+      cor: "FFE600", tamanho: Math.round(180 * r.escala), entrada: "pop", transicao: 0.25, opacidade: 1 };
     mudar({ elementos: [...(projeto?.elementos || []), novo] });
     setSelecao("elemento:" + novo.id);
-  }, [projeto, tempoAtual, mudar]);
+  }, [projeto, mudar, tempoAtual, rosto, preset, avisar]);
 
   const mudarElemento = useCallback((id, patch) => {
     mudar({
@@ -533,6 +659,41 @@ export default function App() {
         e.id === id ? { ...e, ...patch } : e),
     });
   }, [projeto, mudar]);
+
+  const mudar3d = useCallback((id, patch) => {
+    mudar({ elementos3d: (projeto?.elementos3d || []).map((e) => (e.id === id ? { ...e, ...patch } : e)) });
+  }, [projeto, mudar]);
+
+  // Girar/redimensionar um motion = re-render na fila (em segundo plano),
+  // 900 ms depois da ultima mexida. Ate chegar, o preview aplica a diferenca
+  // em CSS sobre o WebM anterior; a exportacao espera a fila.
+  const timersRender = useRef({});
+  const pedirRenderMotion = useCallback((mid) => {
+    clearTimeout(timersRender.current[mid]);
+    timersRender.current[mid] = setTimeout(async () => {
+      const p = projetoRef.current;
+      const m = (p?.motion || []).find((x) => x.id === mid);
+      if (!p || !m) return;
+      try {
+        const r = await api.motionRender(p.id, mid, { escala: m.escala, rot: m.rot, x: m.x, y: m.y });
+        if (projetoRef.current?.id !== p.id) return;
+        const atual = projetoRef.current;
+        aplicarProjeto({
+          ...atual, versao: r.versao ?? atual.versao,
+          motion: (atual.motion || []).map((x) => (x.id === mid
+            ? { ...x, estado: r.motion.estado, erro: r.motion.erro ?? null } : x)),
+        });
+        if (!r.igual) avisar(`motion ${m.tipo}: renderizando de novo com o tamanho/rotação atual`);
+      } catch (e) {
+        avisar("não consegui re-renderizar o motion: " + e.message, "erro");
+      }
+    }, 900);
+  }, [aplicarProjeto, avisar]);
+
+  const mudarMotion = useCallback((id, patch) => {
+    mudar({ motion: (projeto?.motion || []).map((m) => (m.id === id ? { ...m, ...patch } : m)) });
+    if (patch.escala != null || patch.rot != null) pedirRenderMotion(id);
+  }, [projeto, mudar, pedirRenderMotion]);
 
   const removerElemento = useCallback((id) => {
     mudar({ elementos: (projeto?.elementos || []).filter((e) => e.id !== id) });
@@ -636,6 +797,14 @@ export default function App() {
         const id = selecao.slice(9);
         mudar({ elementos: (projeto?.elementos || []).filter((e) => e.id !== id) });
         setSelecao(null);
+      } else if (selecao.startsWith("3d:")) {
+        const id = selecao.slice(3);
+        mudar({ elementos3d: (projeto?.elementos3d || []).filter((e) => e.id !== id) });
+        setSelecao(null);
+      } else if (selecao.startsWith("motion:")) {
+        const id = selecao.slice(7);
+        mudar({ motion: (projeto?.motion || []).filter((m) => m.id !== id) });
+        setSelecao(null);
       } else if (selecao === "marca") {
         mudar({ marca: { ativa: false } });
         setSelecao(null);
@@ -655,7 +824,7 @@ export default function App() {
       definirInicio: () => aplicar(Cortes.definirInicio(cortes, dur, tempoAtual)),
       definirFim: () => aplicar(Cortes.definirFim(cortes, dur, tempoAtual)),
     };
-  }, [projeto?.video?.duracao, projeto?.cortes, projeto?.elementos,
+  }, [projeto?.video?.duracao, projeto?.cortes, projeto?.elementos, projeto?.elementos3d, projeto?.motion,
       selecao, tempoAtual, mudar]);
 
   // ----------------------------------------------------------- atalhos ----
@@ -674,6 +843,9 @@ export default function App() {
         e.preventDefault(); ops.excluir();
       }
       if (e.key.toLowerCase() === "s" && !ctrl) { e.preventDefault(); ops.dividir(); }
+      // Com uma camada selecionada, as setas movem a camada (CaixaTransformacao),
+      // nao o tempo. Sem camada selecionada, andam um quadro.
+      if (camadaSelecionadaRef.current) return;
       if (e.key === "ArrowLeft") {
         e.preventDefault();
         setTempoAtual((t) => Math.max(0, t - 1 / (projeto.video.fps || 30)));
@@ -687,8 +859,98 @@ export default function App() {
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
   }, [projeto, gravar, andarHistorico, ops]);
+  const camadaSelecionadaRef = useRef(false);
+  useEffect(() => {
+    camadaSelecionadaRef.current = !!selecao && /^(elemento:|3d:|motion:|marca$|legenda$)/.test(selecao);
+  }, [selecao]);
 
   const temFrame = !!projeto?.etapas?.galeria;
+
+  // A camada selecionada, numa visao unica para o painel de propriedades.
+  // Cada tipo guarda tamanho do seu jeito (tamanho px, escala, ...); aqui
+  // tudo vira {x, y, w, rot, opacidade, entrada, saida} e volta pelo
+  // `aoMudar`, que traduz para o campo real.
+  const camadaSel = useMemo(() => {
+    if (!projeto || !selecao) return null;
+    const tela = projeto.formato === "16:9" ? [1920, 1080] : projeto.formato === "1:1" ? [1080, 1080] : [1080, 1920];
+    if (selecao.startsWith("elemento:")) {
+      const el = (projeto.elementos || []).find((e) => e.id === selecao.slice(9));
+      if (!el) return null;
+      const img = !!el.arquivo;
+      return { ...el, tipo: "elemento", tipoAnim: img ? "imagem" : "icone", rotulo: img ? "imagem" : el.icone,
+        w: img ? (el.escala ?? 0.8) : (el.tamanho ?? 180) / tela[0], podeRedimensionar: true, podeGirar: true,
+        temOpacidade: true, temAnimacao: true };
+    }
+    if (selecao.startsWith("3d:")) {
+      const el = (projeto.elementos3d || []).find((e) => e.id === selecao.slice(3));
+      return el ? { ...el, tipo: "3d", tipoAnim: "3d", rotulo: "3D " + (el.texto || el.elemento), w: el.escala ?? 0.42,
+        podeRedimensionar: true, podeGirar: true, temOpacidade: false, temAnimacao: true } : null;
+    }
+    if (selecao.startsWith("motion:")) {
+      const m = (projeto.motion || []).find((e) => e.id === selecao.slice(7));
+      const tam = m ? (TAM_MOTION[m.tipo] || [0.6, 0.15]) : [0.6, 0.15];
+      return m ? { ...m, tipo: "motion", tipoAnim: "motion", rotulo: m.tipo, x: m.x ?? m.props?.x ?? 0.5,
+        y: m.y ?? m.props?.y ?? 0.3, w: tam[0] * (m.escala ?? m.props?.escala ?? 1), rot: m.rot ?? m.props?.rot ?? 0,
+        podeRedimensionar: true, podeGirar: true, temOpacidade: false, temAnimacao: true } : null;
+    }
+    if (selecao === "legenda") {
+      const pr = preset;
+      if (!pr) return null;
+      const cx = caixaLegendaCamada(pr, tela[0], tela[1], 2);
+      return { tipo: "legenda", tipoAnim: "motion", rotulo: "legenda", x: cx.x, y: cx.y, w: cx.w, h: cx.h,
+        travado: !!pr.travado, podeRedimensionar: true, podeGirar: false, temOpacidade: false, temAnimacao: false };
+    }
+    if (selecao === "marca") {
+      const mq = projeto.marca || {};
+      return { ...mq, tipo: "marca", tipoAnim: "marca", rotulo: "@", x: mq.x ?? 0.12, y: mq.y ?? 0.12,
+        podeRedimensionar: false, podeGirar: true, temOpacidade: true, temAnimacao: true };
+    }
+    return null;
+  }, [projeto, selecao, preset]);
+
+  const mudarCamadaSel = useCallback((patch) => {
+    if (!camadaSel) return;
+    const tela = projeto.formato === "16:9" ? [1920, 1080] : projeto.formato === "1:1" ? [1080, 1080] : [1080, 1920];
+    const { w, ...resto } = patch;
+    if (camadaSel.tipo === "elemento") {
+      const p2 = { ...resto };
+      if (w != null) { if (camadaSel.arquivo) p2.escala = w; else p2.tamanho = Math.round(w * tela[0]); }
+      mudarElemento(camadaSel.id, p2);
+    } else if (camadaSel.tipo === "3d") {
+      mudar3d(camadaSel.id, { ...resto, ...(w != null ? { escala: w } : {}) });
+    } else if (camadaSel.tipo === "motion") {
+      const tam = TAM_MOTION[camadaSel.tipo === "motion" ? (projeto.motion || []).find((m) => m.id === camadaSel.id)?.tipo : ""] || [0.6, 0.15];
+      mudarMotion(camadaSel.id, { ...resto, ...(w != null ? { escala: Math.max(0.2, Math.min(3, w / tam[0])) } : {}) });
+    } else if (camadaSel.tipo === "legenda") {
+      const pr = preset;
+      if (!pr) return;
+      const { travado, ...geo } = resto;
+      const patch = presetDaCaixa({ ...geo, ...(w != null ? { w } : {}) }, pr, tela[0], tela[1], 2);
+      if (travado != null) patch.travado = travado;
+      mudarPreset(patch);
+    } else if (camadaSel.tipo === "marca") {
+      mudar({ marca: { ...(projeto.marca || {}), ...resto } });
+    }
+  }, [camadaSel, projeto, mudarElemento, mudar3d, mudarMotion, mudar, mudarPreset, preset]);
+
+  const duplicarCamadaSel = useCallback(() => {
+    if (!camadaSel || camadaSel.tipo === "marca" || camadaSel.tipo === "legenda") return;
+    const copia = (c) => ({ ...c, x: Math.min(0.95, (c.x ?? 0.5) + 0.05), y: Math.min(0.95, (c.y ?? 0.3) + 0.05) });
+    if (camadaSel.tipo === "elemento") {
+      const { tipo, tipoAnim, rotulo, w, podeRedimensionar, podeGirar, temOpacidade, temAnimacao, ...el } = camadaSel;
+      void tipo; void tipoAnim; void rotulo; void w; void podeRedimensionar; void podeGirar; void temOpacidade; void temAnimacao;
+      let n = 1; while ((projeto.elementos || []).some((e) => e.id === "e" + n)) n++;
+      const novo = copia({ ...el, id: "e" + n });
+      mudar({ elementos: [...(projeto.elementos || []), novo] });
+      setSelecao("elemento:" + novo.id);
+    } else if (camadaSel.tipo === "3d") {
+      const { tipo, tipoAnim, rotulo, w, podeRedimensionar, podeGirar, temOpacidade, temAnimacao, ...el } = camadaSel;
+      void tipo; void tipoAnim; void rotulo; void w; void podeRedimensionar; void podeGirar; void temOpacidade; void temAnimacao;
+      const novo = copia({ ...el, id: "e3d" + Math.random().toString(36).slice(2, 8) });
+      mudar({ elementos3d: [...(projeto.elementos3d || []), novo] });
+      setSelecao("3d:" + novo.id);
+    }
+  }, [camadaSel, projeto, mudar]);
 
   // -------------------------------------------------------------- vista ----
   return (
@@ -699,6 +961,7 @@ export default function App() {
         aoExportar: () => setModal("exportar"),
         aoConfigurar: () => setModal("config"),
         atualizacao,
+        telaIA, aoTelaIA: () => setTelaIA((v) => !v),
       }} />
 
       <BarraEtapas projeto={projeto} ocupado={ocupado} aoIrPara={setAba}
@@ -719,6 +982,12 @@ export default function App() {
                 aoEscolher={(vid) => { escolherVersao(vid); setComparando(false); }}
                 aoFechar={() => setComparando(false)} />
             ) : projeto ? (
+              <div className="relative flex min-w-0 flex-1 flex-col">
+              {camadaSel && (
+                <PainelPropriedades camada={camadaSel} aoMudar={mudarCamadaSel}
+                  aoFechar={() => setSelecao(null)} aoApagar={ops.excluirSelecionado}
+                  aoDuplicar={camadaSel.tipo === "marca" || camadaSel.tipo === "legenda" ? null : duplicarCamadaSel} />
+              )}
               <Preview
                 projeto={projeto} preset={preset} palavras={palavras}
                 urlVideo={projeto.etapas?.proxy ? urlProxy : null}
@@ -729,6 +998,10 @@ export default function App() {
                 tocando={tocando} aoTocar={setTocando}
                 fundo={fundoVivo} cenas={cenasVivas} marca={marcaViva}
                 elementos={projeto.elementos || []} elEspiado={elEspiado}
+                elementos3d={tresDVivos}
+                motion={motionVivo}
+                aoMudar3d={mudar3d} aoMudarMotion={mudarMotion}
+                rosto={rosto} mostrarRosto={mostrarRosto} aoMostrarRosto={() => setMostrarRosto((v) => !v)}
                 aoMudarElemento={mudarElemento}
                 aoApagarSelecao={ops.excluirSelecionado}
                 aoEstadoRecorte={setEstadoRecorte}
@@ -738,6 +1011,7 @@ export default function App() {
                 refazendo={ocupado === "proxy"}
                 infoProxy={projeto.proxy}
               />
+              </div>
             ) : (
               <div className="grid flex-1 place-items-center">
                 <Vazio>
@@ -746,6 +1020,18 @@ export default function App() {
               </div>
             )}
 
+            {telaIA ? (
+              <aside className="flex w-[460px] shrink-0 flex-col border-l border-zinc-800 bg-zinc-900/40">
+                {!projeto ? <Vazio>Nenhum projeto aberto.</Vazio> : (
+                  <EditarComIA projeto={projeto} api={api}
+                    tempoAtual={tempoAtual}
+                    aoDesfazer={() => andarHistorico(-1)}
+                    aoAplicarProjeto={aplicarDoChat}
+                    aoTarefa={seguirTarefaDoChat}
+                    aoConfigurar={() => setModal("config")} />
+                )}
+              </aside>
+            ) : (
             <aside className="flex w-[320px] shrink-0 flex-col border-l border-zinc-800 bg-zinc-900/40">
               <Abas abas={ABAS} atual={aba} aoMudar={setAba} />
               <div className="min-h-0 flex-1 overflow-y-auto">
@@ -854,7 +1140,7 @@ export default function App() {
                           silencios={silencios} analisando={ocupado === "silencios"}
                           aoAnalisar={medirSilencios} aoAuto={editarAuto}
                           rodandoAuto={ocupado === "auto"} somenteImagem />
-                        <PainelMarca marca={projeto.marca}
+                        <PainelMarca tempoAtual={tempoAtual} marca={projeto.marca}
                           aoMudar={(p) => mudar({ marca: p })}
                           aoEnviarLogo={(f) => enviarMidia(f, "logo")}
                           enviando={ocupado === "midia"} />
@@ -869,6 +1155,7 @@ export default function App() {
                 )}
               </div>
             </aside>
+            )}
           </div>
 
           <Divisor altura={alturaTimeline} aoMudar={setAlturaTimeline} />
@@ -999,7 +1286,7 @@ function funde(dst, src) {
 }
 
 function Cabecalho({ saude, projeto, sujo, salvando, navegavel, andarHistorico,
-  configIA, aoSalvar, aoExportar, aoConfigurar, atualizacao }) {
+  configIA, aoSalvar, aoExportar, aoConfigurar, atualizacao, telaIA, aoTelaIA }) {
   return (
     <header className="flex h-12 shrink-0 items-center gap-3 border-b border-zinc-800
       bg-zinc-900/80 px-3">
@@ -1014,6 +1301,19 @@ function Cabecalho({ saude, projeto, sujo, salvando, navegavel, andarHistorico,
         {projeto ? projeto.nome : "nenhum projeto"}
       </span>
       <div className="flex-1" />
+      {/* O menu "Editar com IA": um modo da tela, separado do chat Rapido.
+          Sem nome de produto de terceiro no botao; o "powered by Claude"
+          fica em letra pequena dentro do painel. */}
+      <button onClick={aoTelaIA} disabled={!projeto}
+        title="Editar com IA: um agente edita o vídeo a partir do seu pedido"
+        className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px]
+          font-medium transition disabled:opacity-40
+          ${telaIA
+            ? "border-violet-500 bg-violet-700/40 text-violet-100"
+            : "border-zinc-700 text-zinc-300 hover:border-violet-700 hover:text-violet-200"}`}>
+        <Ic.Faisca t={13} />
+        Editar com IA
+      </button>
       {atualizacao?.disponivel && (
         <button onClick={aoConfigurar}
           title={`Versão ${atualizacao.versao} publicada. Clique para atualizar.`}

@@ -305,6 +305,9 @@ export default function PainelConfig({ api, aoFechar, aoMudar }) {
           )}
         </Secao>
 
+        <SecaoRemotion api={api} r={cfg.remotion || {}}
+          aoMudar={(d) => setCfg((c) => ({ ...c, remotion: d }))} />
+
         <Secao titulo="Consumo neste computador">
           <p className="mb-2 text-[12px] leading-relaxed text-zinc-400">
             Contagem local, somada das respostas do provedor. Serve para
@@ -449,5 +452,249 @@ export default function PainelConfig({ api, aoFechar, aoMudar }) {
         </Secao>
       </div>
     </div>
+  );
+}
+
+
+/**
+ * Motion graphics (Remotion): ativar com aceite, baixar com progresso e
+ * cancelar, chave de licença do PRÓPRIO usuário, desativar e remover.
+ *
+ * O VOX não distribui o Remotion: o botão "Ativar" primeiro mostra o aviso
+ * de licença; só depois do "li e aceito" o backend baixa Node, pacotes e
+ * Chrome para a pasta base da pessoa. Tudo o que esta tela mostra vem de
+ * /api/remotion/estado e da tarefa de instalação — nada é suposto.
+ */
+function SecaoRemotion({ api, r, aoMudar }) {
+  const [aviso, setAviso] = useState(false);     // modal do aceite aberto
+  const [aceitei, setAceitei] = useState(false);
+  const [tarefa, setTarefa] = useState(null);     // instalação em curso
+  const [chave, setChave] = useState("");
+  const [recado, setRecado] = useState(null);
+  const [ocupado, setOcupado] = useState("");
+  const ren = r.renders || {};
+
+  const recarregar = useCallback(async () => {
+    try { aoMudar(await api.remotionEstado()); } catch { /* a tela segue com o que tem */ }
+  }, [api, aoMudar]);
+
+  // instalação já em curso quando a tela abriu (ex.: fechou e reabriu)
+  useEffect(() => {
+    if (r.instalando && !tarefa) api.tarefa(r.instalando).then(setTarefa).catch(() => {});
+  }, [r.instalando, tarefa, api]);
+
+  // acompanha a tarefa de instalação
+  useEffect(() => {
+    if (!tarefa || tarefa.estado !== "rodando") return undefined;
+    let vivo = true;
+    const tick = async () => {
+      try {
+        const t = await api.tarefa(tarefa.id);
+        if (!vivo) return;
+        setTarefa(t);
+        if (t.estado !== "rodando") {
+          await recarregar();
+          setRecado(t.estado === "ok"
+            ? { tipo: "ok", texto: `Remotion instalado (Node ${t.resultado?.node}, ${t.resultado?.tamanho_mb} MB em ${t.resultado?.pasta}).` }
+            : { tipo: "erro", texto: t.erro || "a instalação não terminou" });
+        }
+      } catch (e) {
+        if (vivo) setRecado({ tipo: "erro", texto: e.message });
+      }
+    };
+    const h = setInterval(tick, 1500);
+    return () => { vivo = false; clearInterval(h); };
+  }, [tarefa, api, recarregar]);
+
+  async function ativar() {
+    setRecado(null);
+    setOcupado("ativar");
+    try {
+      const t = await api.remotionAtivar();
+      setAviso(false);
+      setTarefa(t);
+    } catch (e) {
+      setRecado({ tipo: "erro", texto: e.message });
+    } finally {
+      setOcupado("");
+    }
+  }
+
+  async function cancelar() {
+    if (!tarefa) return;
+    try { await api.cancelarTarefa(tarefa.id); } catch (e) { setRecado({ tipo: "erro", texto: e.message }); }
+  }
+
+  async function remover() {
+    setOcupado("remover");
+    setRecado(null);
+    try {
+      const d = await api.remotionRemover();
+      setTarefa(null);
+      aoMudar(d);
+      setRecado({ tipo: "ok", texto: d.removido
+        ? "Remotion desativado e removido deste computador."
+        : "Desativado, mas a pasta não pôde ser apagada por completo." });
+    } catch (e) {
+      setRecado({ tipo: "erro", texto: e.message });
+    } finally {
+      setOcupado("");
+    }
+  }
+
+  async function salvarChave() {
+    if (!chave.trim()) return;
+    setOcupado("chave");
+    setRecado(null);
+    try {
+      const d = await api.salvarChaveRemotion(chave.trim());
+      setChave("");
+      aoMudar(d);
+      setRecado({ tipo: "ok", texto: "Sua chave foi guardada no cofre do Windows e vai em cada render para a sua conta na Remotion." });
+    } catch (e) {
+      setRecado({ tipo: "erro", texto: e.message });
+    } finally {
+      setOcupado("");
+    }
+  }
+
+  async function removerChave() {
+    setOcupado("chave-remover");
+    try {
+      aoMudar(await api.removerChaveRemotion());
+      setRecado({ tipo: "ok", texto: "Chave removida. Os renders seguem como licença gratuita." });
+    } catch (e) {
+      setRecado({ tipo: "erro", texto: e.message });
+    } finally {
+      setOcupado("");
+    }
+  }
+
+  const instalando = tarefa?.estado === "rodando";
+  const etapa = tarefa?.etapas?.[tarefa.etapa];
+
+  return (
+    <Secao titulo="Motion graphics (Remotion)">
+      <p className="mb-2 text-[12px] leading-relaxed text-zinc-400">
+        Títulos animados, lower thirds, contadores e cards são renderizados pelo
+        Remotion, um software de terceiros que <strong className="text-zinc-300">não vem
+        com o VOX</strong>: você ativa aqui e ele é baixado e instalado no seu
+        computador. Sem ativar, o editor funciona normalmente, só sem esses efeitos.
+      </p>
+
+      <p className={`mb-3 rounded-lg border px-3 py-2 text-[12px]
+        ${r.pronto ? "border-emerald-900/60 bg-emerald-950/30 text-emerald-200"
+          : "border-zinc-800 bg-zinc-950 text-zinc-400"}`}>
+        {r.pronto
+          ? `Ativado e instalado em ${r.pasta} (${r.tamanho_mb} MB).`
+          : r.aceito
+            ? (r.motivo || "Ativado, instalação incompleta.")
+            : "Não ativado."}
+      </p>
+
+      {instalando && (
+        <div className="mb-3 rounded-lg border border-zinc-800 bg-zinc-950 p-3">
+          <p className="text-[12px] text-zinc-200">
+            {etapa?.nome || "instalando"}{tarefa.mensagem ? ` — ${tarefa.mensagem}` : ""}
+          </p>
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+            <div className="h-full bg-emerald-400 transition-all"
+              style={{ width: `${Math.round((tarefa.progresso || 0) * 100)}%` }} />
+          </div>
+          <div className="mt-2 flex items-center gap-2">
+            <span className="text-[11px] text-zinc-500">
+              etapa {tarefa.etapa + 1} de {tarefa.etapas?.length} · download total ≈ {r.download_estimado_mb} MB
+            </span>
+            <span className="flex-1" />
+            <Botao variante="perigo" onClick={cancelar}>Cancelar</Botao>
+          </div>
+        </div>
+      )}
+
+      {!instalando && !r.pronto && (
+        <div className="mb-3 flex flex-wrap gap-2">
+          <Botao variante="forte" onClick={() => { setAceitei(false); setAviso(true); }}>
+            {r.aceito ? "Baixar e instalar de novo" : "Ativar motion graphics (Remotion)"}
+          </Botao>
+          {r.aceito && (
+            <Botao variante="perigo" onClick={remover} disabled={ocupado === "remover"}>
+              Desativar e remover Remotion
+            </Botao>
+          )}
+        </div>
+      )}
+
+      {aviso && (
+        <div className="mb-3 rounded-lg border border-amber-900/60 bg-amber-950/30 p-3">
+          <p className="text-[12px] font-semibold text-amber-200">Antes de ativar, leia:</p>
+          <p className="mt-1 text-[12px] leading-relaxed text-amber-100/90">{r.aviso_licenca}</p>
+          <p className="mt-1 text-[12px]">
+            <a href={r.link_licenca} target="_blank" rel="noreferrer"
+              className="text-amber-300 underline">Licença e preços da Remotion (remotion.pro)</a>
+          </p>
+          <label className="mt-2 flex items-start gap-2 text-[12px] text-amber-100">
+            <input type="checkbox" checked={aceitei} onChange={(e) => setAceitei(e.target.checked)}
+              className="mt-0.5" />
+            Li e aceito: a licença do Remotion é minha responsabilidade, e o VOX vai baixar e
+            instalar o Node.js, os pacotes do Remotion e o Chrome Headless Shell (≈ {r.download_estimado_mb} MB) neste computador.
+          </label>
+          <div className="mt-2 flex gap-2">
+            <Botao variante="forte" onClick={ativar} disabled={!aceitei || ocupado === "ativar"}>
+              {ocupado === "ativar" ? "começando…" : "Aceitar e baixar"}
+            </Botao>
+            <Botao onClick={() => setAviso(false)}>Agora não</Botao>
+          </div>
+        </div>
+      )}
+
+      {r.pronto && (
+        <>
+          <dl className="mb-3 grid grid-cols-3 gap-2 text-center">
+            {[["renders", ren.renders ?? 0], ["neste mês", ren.renders_no_mes ?? 0],
+              ["na fila", r.fila?.na_fila ?? 0]].map(([k, v]) => (
+                <div key={k} className="rounded-lg border border-zinc-800 bg-zinc-950 p-2">
+                  <dd className="text-[15px] font-semibold text-zinc-200">{v}</dd>
+                  <dt className="text-[10px] text-zinc-500">{k}</dt>
+                </div>
+              ))}
+          </dl>
+          <p className="mb-2 text-[11px] text-zinc-500">
+            Contagem local dos renders bem-sucedidos. Se a sua empresa precisa do plano pago da
+            Remotion, a cobrança é feita por eles, na sua conta.
+          </p>
+          {r.tem_chave_licenca ? (
+            <p className="mb-2 text-[12px] text-zinc-300">
+              Sua chave de licença da Remotion: <code className="text-emerald-200">{r.chave_disfarcada}</code>
+            </p>
+          ) : (
+            <p className="mb-2 text-[12px] text-zinc-400">
+              Chave de licença (opcional): sem ela os renders vão como licença gratuita, que vale
+              para pessoa física e empresa de até 3 pessoas.
+            </p>
+          )}
+          <div className="mb-3 flex gap-2">
+            <input type="password" value={chave} onChange={(e) => setChave(e.target.value)}
+              placeholder={r.tem_chave_licenca ? "colar uma chave nova para substituir" : "sua chave do remotion.pro (opcional)"}
+              className="min-w-0 flex-1 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2
+                text-[12px] text-zinc-200 outline-none focus:border-emerald-700" />
+            <Botao variante="forte" onClick={salvarChave} disabled={!chave.trim() || ocupado === "chave"}>
+              {ocupado === "chave" ? "salvando…" : "Salvar"}
+            </Botao>
+            {r.tem_chave_licenca && (
+              <Botao variante="perigo" onClick={removerChave} disabled={ocupado === "chave-remover"}>Remover</Botao>
+            )}
+          </div>
+          <Botao variante="perigo" onClick={remover} disabled={ocupado === "remover"}>
+            {ocupado === "remover" ? "removendo…" : "Desativar e remover Remotion"}
+          </Botao>
+        </>
+      )}
+
+      {recado && (
+        <p className={`mt-2 text-[12px] ${recado.tipo === "erro" ? "text-red-300" : "text-emerald-300"}`}>
+          {recado.texto}
+        </p>
+      )}
+    </Secao>
   );
 }

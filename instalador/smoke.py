@@ -171,6 +171,9 @@ def main() -> int:
     ap.add_argument("--chave", default="", help="chave de licenca para exportar")
     ap.add_argument("--manter", action="store_true",
                     help="nao apagar o projeto de teste no fim")
+    ap.add_argument("--remotion", action="store_true",
+                    help="tambem: ativar o Remotion (download real), renderizar um "
+                         "titulo, exportar com ele e desativar")
     a = ap.parse_args()
 
     app = a.app.resolve()
@@ -262,6 +265,57 @@ def main() -> int:
             % (el.get("icone"), el.get("t0"), el.get("t1")),
             el.get("icone") == "calendar" and el.get("t0") == 1.0)
         diz("formato 16:9 aplicado", p.get("formato") == "16:9")
+
+        # --- motion graphics (Remotion), opcional ---
+        # O instalador NAO traz o Remotion. Aqui se prova o caminho inteiro
+        # que o cliente percorre: sem ativar nada existe; ativar baixa e
+        # instala (download real, ~220 MB); um titulo entra na fila e sai
+        # renderizado; a exportacao o inclui; desativar apaga tudo.
+        if a.remotion:
+            _, e = pedir(base + "/api/remotion/estado")
+            diz("Remotion antes de ativar: pronto=%s faltam=%s" % (e["pronto"], e["faltam"]),
+                e["pronto"] is False and "node" in e["faltam"])
+            _, cat = pedir(base + "/api/projetos/%s/chat" % pid)
+            nomes = {f["nome"] for f in cat.get("ferramentas", [])}
+            diz("sem Remotion, o chat nao oferece adicionar_motion",
+                "adicionar_motion" not in nomes)
+            try:
+                pedir(base + "/api/remotion/ativar", {"aceito": False}, metodo="POST")
+                diz("ativar sem aceite foi aceito (nao devia)", False)
+            except urllib.error.HTTPError as ex:
+                diz("ativar sem aceite e recusado (HTTP %d)" % ex.code, ex.code == 400)
+            st, t = pedir(base + "/api/remotion/ativar", {"aceito": True}, metodo="POST")
+            t0 = time.time()
+            r = esperar_tarefa(base, t["id"], limite=1800)
+            diz("instalacao do Remotion: %s em %.0fs (%s)"
+                % (r.get("estado"), time.time() - t0,
+                   (r.get("resultado") or {}).get("tamanho_mb", "?") if r.get("estado") == "ok" else r.get("erro")),
+                r.get("estado") == "ok")
+            if r.get("estado") == "ok":
+                _, e = pedir(base + "/api/remotion/estado")
+                diz("Remotion pronto (Node %s)" % e.get("node"), e["pronto"] is True)
+                _, cat = pedir(base + "/api/projetos/%s/chat" % pid)
+                nomes = {f["nome"] for f in cat.get("ferramentas", [])}
+                diz("com Remotion, o chat oferece adicionar_motion", "adicionar_motion" in nomes)
+                st, m = pedir(base + "/api/projetos/%s/motion" % pid,
+                              {"tipo": "titulo", "texto": "TESTE DE FUMACA", "subtexto": "VOX",
+                               "t0": 0.5, "t1": 3.5, "entrada": "pop"}, metodo="POST")
+                diz("titulo entrou na fila: %s" % m.get("resumo"), st == 200)
+                t0 = time.time()
+                fim_fila = time.time() + 600
+                estado_m = None
+                while time.time() < fim_fila:
+                    _, lista = pedir(base + "/api/projetos/%s/motion" % pid)
+                    estado_m = (lista["motion"] or [{}])[-1]
+                    if estado_m.get("estado") in ("ok", "falhou"):
+                        break
+                    time.sleep(2)
+                diz("render do titulo de 3 s: %s em %.0fs %s"
+                    % (estado_m.get("estado"), time.time() - t0, estado_m.get("erro") or ""),
+                    estado_m.get("estado") == "ok")
+                _, p = pedir("%s/api/projetos/%s" % (base, pid))
+                arq = (p.get("motion") or [{}])[-1].get("arquivo")
+                diz("webm do motion gravado no projeto: %s" % arq, bool(arq))
 
         # --- exporta ---
         if a.chave:
@@ -373,6 +427,19 @@ def main() -> int:
             desloc = abs(t_sai - t_ent) * 1000
             diz("som: entrada %.0fms, saida %.0fms, deslocamento %.0fms"
                 % (t_ent * 1000, t_sai * 1000, desloc), desloc < 40)
+
+        if a.remotion:
+            _, tar = pedir("%s/api/tarefas/%s" % (base, t["id"]))
+            avisos = (tar.get("resultado") or {}).get("avisos") or []
+            diz("exportacao com o motion incluido (avisos: %s)" % (avisos or "nenhum"),
+                not avisos)
+            st, e = pedir(base + "/api/remotion", metodo="DELETE")
+            diz("Remotion desativado e removido: removido=%s pronto=%s"
+                % (e.get("removido"), e.get("pronto")),
+                e.get("removido") is True and e.get("pronto") is False)
+            _, cat = pedir(base + "/api/projetos/%s/chat" % pid)
+            diz("depois de remover, adicionar_motion some de novo",
+                "adicionar_motion" not in {f["nome"] for f in cat.get("ferramentas", [])})
 
         if not a.manter:
             import shutil

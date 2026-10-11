@@ -230,3 +230,50 @@ export function caixaMarca(m) {
   const horiz = m.pos.endsWith("esq") ? { left: `${margX}%` } : { right: `${margX}%` };
   return { ...vert, ...horiz };
 }
+
+
+/**
+ * A legenda como CAMADA, para a caixa de transformacao: centro x,y, largura
+ * e altura em fracao da tela, a partir do preset (com os ajustes ja
+ * fundidos). GEMEO da conta do ASS (motor/caption_styles.py): y_pct e a
+ * BASE do bloco contada do topo (MarginV = H - y_pct*H/100), a largura e
+ * a tela menos as duas margens, e desloc_x_pct desloca o centro.
+ * `linhas` e quantas linhas o bloco tem (altura = tamanho * 1.18 * linhas
+ * + folga do contorno).
+ */
+export function caixaLegenda(p, baseL = LARG, baseA = ALT, linhas = 1) {
+  const margem = Number(p.margem_lateral_pct ?? 6.3);
+  const w = Math.max(0.1, 1 - 2 * margem / 100);
+  const h = Math.max(0.02, (Number(p.tamanho || 60) * 1.18 * Math.max(1, linhas) + 2 * Number(p.contorno_px || 0)) / baseA);
+  const yBase = Number(p.y_pct ?? 73) / 100;
+  return { x: 0.5 + Number(p.desloc_x_pct || 0) / 100, y: yBase - h / 2, w, h };
+}
+
+/** O caminho de volta: a caixa que a pessoa moveu/redimensionou vira os
+ *  campos do preset. Redimensionar muda o TAMANHO da letra pela altura (a
+ *  largura so muda as margens laterais). */
+export function presetDaCaixa(caixa, p, baseL = LARG, baseA = ALT, linhas = 1) {
+  const fora = {};
+  const atual = caixaLegenda(p, baseL, baseA, linhas);
+  let h = atual.h;
+  if (caixa.h != null && Math.abs(caixa.h - atual.h) > 1e-6) {
+    const tam = Math.round((caixa.h * baseA - 2 * Number(p.contorno_px || 0)) / (1.18 * Math.max(1, linhas)));
+    fora.tamanho = Math.max(30, Math.min(200, tam));
+    h = (fora.tamanho * 1.18 * Math.max(1, linhas) + 2 * Number(p.contorno_px || 0)) / baseA;
+  }
+  if (caixa.w != null && Math.abs(caixa.w - atual.w) > 1e-6) {
+    fora.margem_lateral_pct = Math.max(2, Math.min(30, +((1 - caixa.w) / 2 * 100).toFixed(2)));
+  }
+  const margem = fora.margem_lateral_pct ?? Number(p.margem_lateral_pct ?? 6.3);
+  if (caixa.x != null) {
+    fora.desloc_x_pct = Math.max(-margem, Math.min(margem, +((caixa.x - 0.5) * 100).toFixed(2)));
+  }
+  if (caixa.y != null) {
+    // a BASE do bloco e o que o ASS guarda: com a altura da caixa arrastada
+    // (quando veio), a base fica exatamente onde a pessoa deixou -- mesmo
+    // que o tamanho da letra tenha batido no limite
+    const hCaixa = caixa.h != null ? caixa.h : h;
+    fora.y_pct = Math.max(8, Math.min(92, +((caixa.y + hCaixa / 2) * 100).toFixed(2)));
+  }
+  return fora;
+}

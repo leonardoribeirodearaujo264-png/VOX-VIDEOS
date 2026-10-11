@@ -32,6 +32,14 @@ permite empacotar: sem isso o app só rodava na máquina de quem o escreveu.
 O `.bat` acha o Python nesta ordem — `_python/`, `.venv/`, `python-ref.txt`
 (uma linha, local, fora do Git), variável `VOX_PYTHON`.
 
+> **Revisão de 2026-10-11.** A cliente decidiu incluir o Remotion **só para
+> motion graphics** (títulos animados, lower thirds, contadores, cards),
+> ciente da licença e do custo por render. Legenda, corte, zoom, elementos e
+> o render final continuam em FFmpeg + libass: o Remotion gera clipes WebM
+> com alfa que entram como mais uma camada. Detalhes em `backend/remotion.py`
+> e `_remotion/LICENCAS.md`. O texto abaixo é a decisão original e continua
+> valendo para tudo que não é motion graphics.
+
 ### Legendas: ASS/libass — **não Remotion**
 
 Remotion era a preferência declarada. Não é a escolha certa nesta máquina:
@@ -639,3 +647,71 @@ tapa a tela inteira, depois da pessoa, e **nenhuma segmentação é necessária*
 
 Verificado: um projeto só com B-roll devolve `compondo: False` e o render sai
 em segundos, com a cena entrando e saindo no tempo certo.
+
+
+## Camadas, layout inteligente e animação (2026-10-11)
+
+Tudo o que fica por cima do vídeo (ícone, imagem/manchete, 3D, motion do
+Remotion, @) é uma **camada** com a mesma régua: centro `x,y` em fração da
+tela (0 a 1), tamanho (`tamanho` px a 1080 para ícones, `escala` fração da
+largura para o resto), `rot` em graus (horário), `opacidade`, `travado`,
+`entrada`/`saida` `{tipo, dur, ease}` e `flutuar`. Formato antigo
+(`entrada: "pop"` + `transicao`) continua lido por `animacao.normalizar`.
+
+Três gêmeos JS/Python, cada um com casos compartilhados em `casos/`:
+
+| Gêmeo | Faz | Casos |
+|---|---|---|
+| `motor/rosto.py` (só Python) | trilha de rosto: YuNet (OpenCV Zoo, MIT, `_modelos/rosto/`), 5 amostras/s a 320 px, interpolação e buracos ≤ 1 s, cache em `analise/rosto.json` | — |
+| `motor/arranjo.py` / `frontend/src/arranjo.js` | onde uma camada nova cabe: rosto (união no intervalo), legenda (caixa do preset), áreas seguras, outras camadas; ordem acima → lado → terço de cima → laterais; encolhe até 55%; `sem_espaco` | `casos/arranjo.json` |
+| `motor/animacao.py` / `frontend/src/animacao.js` | estado por instante (opacidade, deslize, escala, desfoque, revelado) e, no Python, as expressões do ffmpeg | `casos/animacao.json` (gerado pelo Python) |
+
+No render (`grafo.py`): `format=rgba → rotate → alfa por quadro → scale
+eval=frame → setpts → overlay(x,y com deslize)`. O alfa por quadro
+(`grafo.cadeia_alfa`) é `split → alphaextract → geq=lum → alphamerge`: a
+curva roda num plano só. A primeira versão era um `geq` em r, g, b e a, e
+na marca — PNG do tamanho da tela — isso custava 80% do render (medido no
+vídeo de 35 s: 6 s de saída em 151 s; com a cadeia nova, 28 s; sem nenhuma
+animação, 21 s). Por isso a marca também é **recortada ao chip**
+(`grafo.caixa_opaca`, bbox do alfa + 2 px) antes de qualquer filtro por
+quadro, e o overlay compensa o recorte. A cadeia de alfa tem de vir ANTES do
+`scale` por quadro: o ffmpeg 8 corrompe memória se o geq receber quadros de
+tamanho variável. Desfoque é "reduz e amplia" por quadro (gblur não anima);
+revelar é máscara por coluna no geq. O @ é PNG do tamanho da tela
+(`watermark.py`, com `--rot`), animado como camada e com `trechos` opcionais.
+
+Toda alça que a caixa mostra é honrada pelo render (regra: preview = MP4):
+
+| Camada | mover | redimensionar | girar | entrada/saída | como chega ao render |
+|---|---|---|---|---|---|
+| ícone / imagem | x,y | tamanho / escala | rot | sim | PNG + rotate + alfa por quadro |
+| 3D | x,y | escala | rot | sim | cada um dos 3 clipes: `drawtext` (texto da face, no clipe), `rotate`, alfa por quadro com `origem` (a curva continua de um clipe para o outro), scale por quadro |
+| motion (Remotion) | x,y (deslocamento do WebM) | escala | rot | sim | **re-render na fila**: `POST /api/projetos/{pid}/motion/{mid}/render` grava `props_pendentes` e enfileira; o WebM antigo fica até o novo terminar; o preview aplica a diferença (escala/rot/x,y em relação a `props`) em CSS em torno de `props.x,y`, a mesma conta do `rotate()` em torno de `(x,y)` no `Root.tsx`. A exportação espera a fila (até 5 min) |
+| legenda | y_pct / desloc_x_pct | tamanho (altura) e margem_lateral_pct (largura) | — | — | ASS (`caption_styles.py`); `legenda.caixaLegenda`/`presetDaCaixa` são a ida e volta |
+| @ | x,y | tamanho | rot | sim | `watermark.py` (com `--instagram` para o glifo) |
+
+O site do Remotion compilado na máquina do usuário guarda a **assinatura**
+(SHA-256 de `_remotion/src` + config) em `site/.vox-assinatura`; a fila
+recompila (`remotion.garantir_site`, ~5 s) antes de renderizar quando as
+composições mudaram — senão uma prop nova (`rot`) seria descartada pelo zod
+e o render sairia diferente do preview.
+
+**Versão do project.json.** `gravar()` sobe `versao` a cada gravação que
+muda o conteúdo editável (não sobe por `etapas`/`atualizado_em`). A tela
+manda a versão que conhece no PATCH; mais antiga que a do disco = 409 e a
+tela avisa e recarrega. Ao recarregar/fechar a página com gravação pendente
+(dentro dos 700 ms), o PATCH vai por `fetch keepalive`. No PATCH, os campos
+do motion que são da fila (`estado`, `arquivo`, `props`, `props_pendentes`,
+`arquivo_novo`, `erro`, `render_s`) vêm sempre do disco: a tela nunca os
+muda de propósito e um estado velho não pode desfazer um render.
+
+Setas do teclado: `CaixaTransformacao` ouve `keydown` na fase de **captura**.
+O atalho do App (setas = andar um quadro) ouve na bolha e, ao mudar o tempo,
+re-renderiza o preview — a re-renderização tirava o ouvinte da caixa antes
+de ele receber a tecla (medido com log: a tecla chegava à janela e sumia).
+Com uma camada selecionada o App não anda o quadro.
+
+Na tela: `CaixaTransformacao.jsx` (mover, alças, girar, ímã, setas) envolve
+cada camada; `PainelPropriedades.jsx` edita os números, entrada/saída e a
+trava. Mover à mão (arrastar ou setas) grava `travado: true`: o layout e o
+agente não movem mais; destravar é pelo painel.

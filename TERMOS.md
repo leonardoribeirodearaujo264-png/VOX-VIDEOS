@@ -54,6 +54,29 @@ cobrado diretamente na sua conta. Não temos servidor nessa conversa.
 Sua chave fica no cofre de credenciais do sistema operacional e nunca é
 transmitida para nós.
 
+O modo **Editar com IA** (powered by Claude) é um agente que roda no seu
+computador com essa mesma chave. Além do que vai ao provedor de IA, ele pode,
+a seu pedido, pesquisar na internet e baixar imagens para a pasta do projeto;
+cada imagem fica registrada com origem, endereço, licença informada e data em
+`midia/assets.json`. O agente não executa comandos no seu computador e só lê
+a pasta do projeto aberto e a pasta de skills do editor. Não há login em
+conta de terceiros: a única credencial é a sua chave de API.
+
+Os **motion graphics** (títulos animados, lower thirds, contadores, cards)
+usam o Remotion, um software de terceiros que **não vem com o VOX**. Se você
+quiser esses efeitos, ative-os em Configuração → Motion graphics: o VOX
+mostra o aviso de licença da Remotion (gratuita para pessoa física e empresa
+de até 3 pessoas; empresas maiores compram o plano "Remotion for Automators"
+direto da Remotion, cobrado por render) e, só depois do seu aceite, baixa e
+instala no seu computador o Node.js, os pacotes do Remotion e o Chrome
+Headless Shell (cerca de 220 MB de download). A licença é sua, com a
+Remotion; o VOX não a paga nem a revende. Se tiver uma chave do plano pago,
+cole-a ali: cada render a envia ao remotion.pro junto com o tipo do evento e
+se deu certo, e nada do seu vídeo. Sem chave, os renders vão como licença
+gratuita. "Desativar e remover" apaga tudo o que foi baixado. Sem ativar, ou
+se o download ou o render falhar, o VOX funciona normalmente: os efeitos não
+aparecem, o chat não os oferece e a exportação avisa o que ficou de fora.
+
 ## 4. O que o editor não faz
 
 Software livre de defeitos não existe. O editor é fornecido **como está**.

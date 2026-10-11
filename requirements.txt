@@ -55,3 +55,12 @@ pycairo==1.29.2
 
 # --- cofre de credenciais do sistema (chave de API do cliente) ---
 keyring==25.7.0
+
+# --- Editar com IA (agente) ---
+# Claude Agent SDK: traz o motor do agente (claude.exe, 244 MB) dentro do
+# proprio pacote; o cliente nao instala nada alem do VOX. Autenticacao SO
+# pela chave de API que o cliente cadastra (cofre do Windows) -- nunca
+# login na claude.ai. Puxa mcp, anyio, jsonschema, httpx, pydantic-settings.
+# `jsonschema` NAO pode voltar para a lista SEM_USO do empacotador: o mcp o
+# importa na carga.
+claude-agent-sdk==0.2.165

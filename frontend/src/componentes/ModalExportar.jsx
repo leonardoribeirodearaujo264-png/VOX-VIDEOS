@@ -126,6 +126,16 @@ export function ModalProgresso({ tarefa, projeto, aoFechar, aoAbrirPasta, aoNova
             {tarefa.resultado?.duracao}s · {tarefa.resultado?.tamanho_mb} MB ·{" "}
             {tarefa.resultado?.encoder}
           </p>
+          {!!tarefa.resultado?.avisos?.length && (
+            <div className="mt-2 rounded-lg border border-amber-900/60 bg-amber-950/30 p-2 text-left">
+              <p className="text-[11px] font-semibold text-amber-300">
+                O vídeo saiu sem {tarefa.resultado.avisos.length} efeito(s) de motion graphics:
+              </p>
+              {tarefa.resultado.avisos.map((a, k) => (
+                <p key={k} className="text-[11px] text-amber-200/90">• {a}</p>
+              ))}
+            </div>
+          )}
           <div className="mt-4 flex justify-end gap-2">
             <Botao variante="fantasma" icone={Ic.Pasta} onClick={aoAbrirPasta}>
               Abrir pasta

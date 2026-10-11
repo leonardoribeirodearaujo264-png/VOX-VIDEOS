@@ -148,7 +148,7 @@ test("projeto inteiro da IA substitui, nao funde: chave tirada some", async ({ p
   await expect.poll(async () => (await legendaNaTela(page))?.cor)
     .toBe("rgb(0, 255, 0)");
 
-  await page.getByRole("button", { name: "Chat IA" }).click();
+  await page.getByRole("button", { name: "Rápido" }).click();
   await page.getByPlaceholder("o que você quer mudar no vídeo?").click();
   await page.keyboard.type("tira a cor da legenda", { delay: 5 });
   const resposta = page.waitForResponse(

@@ -78,10 +78,16 @@ export function assinaturas(projeto, faixas, blocos) {
     s[`corte:${c.id}`] = `${c.inicio}|${c.fim}`;
   }
   for (const el of projeto?.elementos || []) {
-    s[`el:${el.id}`] = `${el.icone}|${el.t0}|${el.t1}`;
+    s[`el:${el.id}`] = `${el.icone || el.arquivo}|${el.t0}|${el.t1}`;
   }
   for (const c of projeto?.cenas || []) {
     s[`cena:${c.id}`] = `${c.arquivo || ""}|${c.modo}|${c.t0}|${c.t1}`;
+  }
+  for (const m of projeto?.motion || []) {
+    s[`motion:${m.id}`] = `${m.tipo}|${m.arquivo || ""}|${m.t0}|${m.t1}`;
+  }
+  for (const e of projeto?.elementos3d || []) {
+    s[`3d:${e.id}`] = `${e.elemento}|${e.texto || ""}|${e.t0}|${e.t1}`;
   }
   // A legenda é UMA assinatura, não uma por bloco: o que muda é o estilo, e os
   // blocos mudam todos juntos. Acender os quarenta de uma vez seria só

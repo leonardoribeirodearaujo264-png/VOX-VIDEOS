@@ -1,0 +1,239 @@
+{
+  "_": "Casos do layout inteligente, lidos por motor/arranjo.py (pytest) e frontend/src/arranjo.js (vitest). Caixas em fracao da tela: [x, y, w, h] do canto superior esquerdo. `quer` e o tamanho do elemento (w, h). `espera` e o centro (x, y), a escala e o modo.",
+  "casos": [
+    {
+      "nome": "rosto no meio: titulo vai para cima da cabeca",
+      "tela": [
+        1080,
+        1920
+      ],
+      "rosto": [
+        0.3,
+        0.28,
+        0.4,
+        0.26
+      ],
+      "legenda": [
+        0.06,
+        0.66,
+        0.88,
+        0.14
+      ],
+      "ocupadas": [],
+      "quer": [
+        0.8,
+        0.14
+      ],
+      "espera": {
+        "x": 0.5,
+        "y": 0.19,
+        "escala": 1.0,
+        "modo": "livre",
+        "regiao": "acima"
+      }
+    },
+    {
+      "nome": "cabeca alta: nao cabe em cima, vai para o lado",
+      "tela": [
+        1080,
+        1920
+      ],
+      "rosto": [
+        0.3,
+        0.1,
+        0.4,
+        0.26
+      ],
+      "legenda": [
+        0.06,
+        0.66,
+        0.88,
+        0.14
+      ],
+      "ocupadas": [],
+      "quer": [
+        0.22,
+        0.22
+      ],
+      "espera": {
+        "escala": 1.0,
+        "modo": "livre",
+        "regiao": "lado"
+      }
+    },
+    {
+      "nome": "icone pequeno com rosto e legenda: terco de cima livre",
+      "tela": [
+        1080,
+        1920
+      ],
+      "rosto": [
+        0.28,
+        0.3,
+        0.44,
+        0.28
+      ],
+      "legenda": [
+        0.06,
+        0.7,
+        0.88,
+        0.12
+      ],
+      "ocupadas": [
+        [
+          0.04,
+          0.12,
+          0.4,
+          0.1
+        ]
+      ],
+      "quer": [
+        0.18,
+        0.1
+      ],
+      "espera": {
+        "escala": 1.0,
+        "modo": "livre"
+      }
+    },
+    {
+      "nome": "ja ha um elemento em cima da cabeca: o segundo nao sobrepoe (encolhe para caber)",
+      "tela": [
+        1080,
+        1920
+      ],
+      "rosto": [
+        0.3,
+        0.3,
+        0.4,
+        0.26
+      ],
+      "legenda": [
+        0.06,
+        0.66,
+        0.88,
+        0.14
+      ],
+      "ocupadas": [
+        [
+          0.1,
+          0.12,
+          0.8,
+          0.14
+        ]
+      ],
+      "quer": [
+        0.3,
+        0.1
+      ],
+      "espera": {
+        "modo": "reduzido"
+      }
+    },
+    {
+      "nome": "elemento enorme: encolhe ate caber",
+      "tela": [
+        1080,
+        1920
+      ],
+      "rosto": [
+        0.25,
+        0.26,
+        0.5,
+        0.3
+      ],
+      "legenda": [
+        0.06,
+        0.66,
+        0.88,
+        0.14
+      ],
+      "ocupadas": [],
+      "quer": [
+        0.95,
+        0.16
+      ],
+      "espera": {
+        "modo": "reduzido",
+        "regiao": "acima"
+      }
+    },
+    {
+      "nome": "sem espaco nenhum: avisa",
+      "tela": [
+        1080,
+        1920
+      ],
+      "rosto": [
+        0.02,
+        0.1,
+        0.96,
+        0.56
+      ],
+      "legenda": [
+        0.02,
+        0.66,
+        0.96,
+        0.14
+      ],
+      "ocupadas": [],
+      "quer": [
+        0.9,
+        0.4
+      ],
+      "espera": {
+        "modo": "sem_espaco"
+      }
+    },
+    {
+      "nome": "sem rosto detectado: supoe o meio e usa o terco de cima",
+      "tela": [
+        1080,
+        1920
+      ],
+      "rosto": null,
+      "legenda": [
+        0.06,
+        0.66,
+        0.88,
+        0.14
+      ],
+      "ocupadas": [],
+      "quer": [
+        0.7,
+        0.12
+      ],
+      "espera": {
+        "modo": "livre",
+        "regiao": "acima"
+      }
+    },
+    {
+      "nome": "16:9: areas seguras menores, lado do rosto",
+      "tela": [
+        1920,
+        1080
+      ],
+      "rosto": [
+        0.38,
+        0.18,
+        0.24,
+        0.42
+      ],
+      "legenda": [
+        0.1,
+        0.76,
+        0.8,
+        0.14
+      ],
+      "ocupadas": [],
+      "quer": [
+        0.28,
+        0.3
+      ],
+      "espera": {
+        "modo": "livre"
+      }
+    }
+  ]
+}

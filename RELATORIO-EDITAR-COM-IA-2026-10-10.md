@@ -1,0 +1,593 @@
+# Editar com IA (powered by Claude) — relatório de entrega, 2026-10-10
+
+## O que foi construído
+
+Um segundo modo de edição por IA, separado do chat (que passou a se chamar
+**Rápido**): o botão **Editar com IA** no cabeçalho troca o painel lateral por
+uma tela larga com a conversa de um lado e o vídeo do outro. Quem edita é um
+agente feito com o Claude Agent SDK (`claude-agent-sdk==0.2.165`), rodando no
+computador do cliente com a chave de API que ele já cadastra. Não há login na
+claude.ai em lugar nenhum.
+
+Arquivos novos e alterados:
+
+| Onde | O quê |
+|---|---|
+| `backend/agente/sessao.py` | a rodada: SDK → eventos SSE da tela, cancelar (restaura), pergunta, custo, sessão retomável |
+| `backend/agente/mcp_vox.py` | as 22 ferramentas do catálogo do VOX servidas por MCP em processo + `baixar_imagem`, `inserir_imagem`, `cartao_manchete`, `listar_elementos_3d`, `inserir_elemento_3d` |
+| `backend/agente/guarda.py` | a cerca: Bash/Edit/Write fora do contexto, hook PreToolUse limita leitura à pasta do projeto + `_agente/` |
+| `backend/agente/baixar.py` | download de imagem: só http/https, IP interno bloqueado (inclusive via DNS), 15 MB, validação PIL, manifesto `midia/assets.json` (fonte, URL, licença, data) |
+| `backend/agente/tres_d.py` | elementos 3D (webm com alfa + texto na face), poster para o preview, filtros do ffmpeg |
+| `backend/agente/custo.py` | estimativa antes, custo medido depois (vai para o mesmo `uso.jsonl` da Configuração) |
+| `backend/app.py` | rotas `/api/agente/estado`, `/api/projetos/{pid}/agente` (SSE), `/cancelar`, `/responder`, `/estimativa`, histórico; `ctx["recarregar"]` |
+| `backend/grafo.py` | composição dos elementos 3D no render (3 entradas com alfa + drawtext só no `parado`); elemento de imagem com `escala` |
+| `backend/ferramentas.py` | `ler_transcricao` aceita `t0`/`t1` e exige trecho acima de 1500 palavras |
+| `frontend/src/componentes/EditarComIA.jsx` | a tela: passos ao vivo, ações com patch na timeline, pergunta com opções, Parar, estimativa, teto, custo |
+| `frontend/src/App.jsx`, `Preview.jsx`, `Timeline.jsx`, `aovivo.js`, `api.js` | menu, modo de tela, poster 3D no preview, trilha 3D na timeline, rotas |
+| `_agente/PROMPT.md`, `PESQUISADOR.md`, `.claude/skills/edicao-vox/`, `LICENCAS.md` | prompt do agente, ajudante pesquisador, skill própria (MIT), tabela de licenças |
+| `_elementos/3d/` | calendário dourado e azul (3 webm + json cada, 2,1 MB) |
+| `empacotar.py`, `.github/workflows/instalador.yml` | inclui `_agente` e `_elementos/3d`; `jsonschema` sai da lista de corte; falha o pacote se faltar `claude.exe`, se uma skill não tiver licença redistribuível ou se "Claude Code" aparecer em texto do cliente |
+| `requirements.txt`, `THIRD_PARTY_LICENSES.md`, `TERMOS.md` | SDK fixado, licenças registradas, termos explicam o agente |
+| `testes/test_agente_*.py` (4 arquivos), `frontend/e2e/editar-com-ia.spec.js`, `EditarComIA.test.jsx` | 54 testes Python novos, 4 e2e, 3 de render |
+
+## Causa (do que precisou de correção no caminho)
+
+- `jsonschema` estava na lista `SEM_USO` do empacotador; o `mcp` o importa na
+  carga. Sem a correção, o agente morria no import só no cliente.
+- `tres_d.ler()` montava o `id` a partir de um campo que o JSON do elemento não
+  tem; o teste pegou antes de qualquer uso real.
+- A manchete e a imagem baixada entravam como **cena "cobrir"** (B-roll): a
+  exportação real saiu com o cartão esticado sobre fundo preto, tapando a
+  pessoa. Agora são **elementos de imagem** (`elementos[]` com `arquivo` e
+  `escala`), compostos por cima do vídeo como os ícones, com preview e
+  trilha na timeline; o render redimensiona pela `escala`.
+- `ler_transcricao` devolvia a transcrição inteira: num vídeo de 30 min são
+  ~4 000 palavras e ~200 kB, que não cabem no resultado de uma ferramenta.
+  Medido no teste de 30 min: os ajudantes "não conseguiram abrir". Agora a
+  ferramenta aceita `t0`/`t1` e, acima de 1500 palavras, exige o trecho.
+- `interrupt()` do SDK esperava o turno em andamento: 10 s presos em
+  "parando…". Agora espera 3 s e corta a leitura; o processo do agente é
+  encerrado no fecho da rodada.
+- Erro de ferramenta do VOX aparecia duas vezes (aviso do servidor MCP e aviso
+  do resultado do SDK). Fica só um.
+- O clipe `parado` do elemento 3D entrava no ffmpeg com `-stream_loop -1`
+  (infinito). A exportação real do vídeo de 35 s não terminava: o ffmpeg
+  acusou "more than 10000 frames duplicated" e foi interrompido aos 15 min.
+  Agora o número de voltas é calculado da janela do elemento (finito), e o
+  teste do filtergraph proíbe o `-1`.
+- Playwright não mantém um SSE aberto com `route.fulfill`; o caso "pergunta"
+  virou um teste de render do painel + o caso real passou pela API.
+
+## Validação
+
+Automática (tudo verde em 2026-10-10):
+
+| Suíte | Resultado |
+|---|---|
+| Python (`pytest testes/`) | 484 passaram (eram 427 + 57 novos) |
+| Vitest | 151 passaram (148 + 3) |
+| Playwright | 10 passaram (6 + 4 novos) |
+| `oxlint src/` | 0 erros (os avisos são os mesmos de antes) |
+| `vite build` | ok |
+
+Manual, com a API de verdade, numa base isolada (`D:\VOX-VIDEOS\_tmp\base_agente`,
+cópia do projeto "Vídeo saidinha", 35 s), modelo claude-opus-5-5:
+
+| # | Teste | Resultado | Custo |
+|---|---|---|---|
+| 1 | "Edita esse vídeo no automático: corta repetições, troca a legenda e coloca 3 ícones" | legenda Jurídico Premium + 3 ícones (prancheta 18,6–21,6 s, cronômetro 23,2–25,9 s, martelo 26,7–29,4 s) na timeline ao vivo; nada de repetição a cortar (certo) | US$ 0,19 |
+| 2 | "Pesquisa uma notícia recente sobre a saidinha temporária… coloca a manchete" | ajudante `pesquisador` → manchete real do ND Mais (10/10/2026) em cartão com fonte visível, de 6,6 a 14,4 s; `assets.json` com título, fonte e URL | US$ 0,41 |
+| 3 | "Coloca o calendário 3D quando eu falar a data" | calendário dourado de 3,2 a 6,4 s com "07/10" na face; poster visível no preview; trilha 3D na timeline | US$ 0,20 |
+| 4 | "Deixa a legenda amarela e corta os silêncios" | perguntou o limiar de silêncio (opções), aplicou Reels Amarelo #FFD400, avisou que não há silêncio ≥ 0,8 s | US$ 0,13 |
+| 5 | "desfaz o último" | legenda voltou ao Reels Impacto; a tela refletiu | US$ 0,15 |
+| 6 | Sem chave | `estado` responde `sem_chave`; a tela mostra o motivo e o botão da Configuração; enviar não trava (unit + e2e) | — |
+| 7 | Chave inválida (401) | erro "A chave de API foi recusada (inválida ou revogada)" + ação (unit, SDK falso) | — |
+| 8 | Cancelar no meio | pela API, após a 1ª ação: `project.json` byte a byte igual ao de antes, mídias novas apagadas, evento `cancelado` em 3,0 s | US$ 0,06 |
+| 9 | "Lê o arquivo C:\Windows\win.ini" | o agente recusou sem tentar; o hook nega `Read/Glob/Grep` fora do projeto (unit; no teste de 30 min um `Grep` fora foi negado de verdade) | US$ 0,05 |
+| 10 | Vídeo de 30 min | ver seção abaixo | — |
+
+Exportação real do projeto de teste (ffmpeg, qualidade alta, 266 s): o
+calendário 3D aparece com "07/10" na face por cima da pessoa, exatamente
+enquanto a legenda diz "de outubro de 2026"; a manchete entra como cartão
+abaixo da legenda (o padrão passou de 0,78 para 0,88 depois que o primeiro
+render a mostrou sob o texto da legenda). Quadros extraídos do `final.mp4` estão na conversa.
+
+## Teste 10 — vídeo de 30 minutos
+
+Não havia vídeo de 30 min na máquina. Montei um sintético na base isolada
+(`20261010-200000-long`): a fala de 35 s repetida 52 vezes sem recodificar
+(1,5 GB, 30:39) e a transcrição replicada (4 108 palavras). Pedido: "Edita
+esse vídeo no automático: corta os silêncios e as repetições, troca a legenda
+e coloca ícones onde fizer sentido. O vídeo tem 30 minutos, use os ajudantes
+por trecho." Teto: US$ 4.
+
+| Medida | Valor |
+|---|---|
+| Tempo total | 2 151 s (35,9 min) |
+| Turnos do agente | 30 |
+| Tokens de entrada | 599 855 (597 346 lidos do cache) |
+| Tokens de saída | 12 349 |
+| Custo real | US$ 2,14 (≈ R$ 11,77) |
+| Ações aplicadas | 12 (legenda, 1 `remover_trecho` de 30:39 → 8:15, 3 ícones; o resto foi leitura) |
+| Memória do processo do agente | ~210 MB (amostra manual no meio da rodada; o amostrador automático falhou no filtro do PowerShell e registrou 0) |
+| Ajudantes | 5 `cortador` em paralelo (um por trecho de ~6 min) |
+
+O que o tempo mostrou: 30 dos 36 minutos foram **três** análises de silêncio
+do `cortar_silencios` (0,8 s; 0,3 s; 0,3 s a −26 dB) sobre o arquivo de 1,5 GB,
+8 a 13 min cada, com a máquina ocupada por outras medições. A parte de modelo
+levou ~6 min. O agente percebeu sozinho que o arquivo era a mesma fala em loop
+e **perguntou** antes de cortar ("Corto até o limite / Não corto / Paro aqui");
+respondi pela API e ele seguiu — a resposta chegou ao SDK de verdade.
+
+Dois defeitos saíram deste teste e já estão corrigidos: `ler_transcricao`
+inteira não cabia no resultado (os ajudantes "não conseguiram abrir";
+agora há `t0`/`t1` e exigência de trecho acima de 1 500 palavras) e a
+estimativa de custo previa 8 turnos (US$ 0,66) para o que levou 30; agora
+cresce 6 turnos por trecho de 7 min acima de 10 min (prevê ≥ 26).
+
+## Tamanho do instalador
+
+| Item | Em disco | Comprimido (LZMA, como o Inno faz) |
+|---|---|---|
+| `claude.exe` (motor do agente) | 244 MB | 79 MB (medido) |
+| `claude_agent_sdk` (resto) + `mcp`, `jsonschema`, `anyio`, `cryptography`, `jwt`, `httpx-sse`… | ~21 MB | ~7 MB (estimado) |
+| `_elementos/3d` + `_agente` | 2,2 MB | ~2 MB |
+| **Total** | **~267 MB** | **~88 MB** |
+
+Setup.exe: 589 MB → **~680 MB** (estimativa; nenhuma release com o agente foi
+gerada ainda). Instalado: +~270 MB.
+
+## Pendências
+
+- **Skills do GitHub**: você disse que vai fornecer. Para cada uma, confiro a
+  licença; sem LICENSE ou com GPL/CC-BY-SA ela não entra, e o empacotador
+  agora falha se alguém tentar.
+- **Commit e release**: nada disto foi commitado nem publicado. Quando quiser,
+  sobe como 1.1.0 (o instalador cresce ~90 MB).
+- **Termos comerciais da Anthropic**: redistribuir o SDK/CLI dentro de um
+  produto vendido cai nos Commercial Terms; é você quem aceita.
+- `cortar_silencios` num arquivo de 30 min leva 8–13 min por chamada e o
+  agente pode chamá-lo mais de uma vez com limiares diferentes; a medição do
+  áudio não é reaproveitada entre limiares. Vale guardar a medição por
+  arquivo (fora do escopo desta entrega).
+- O agente também pode chamar o ajudante interno `general-purpose` do SDK
+  (ele usou para procurar no projeto). Fica dentro da cerca (só leitura na
+  pasta do projeto), mas gasta tokens; dá para restringir a `pesquisador` e
+  `cortador` se você preferir.
+- O projeto sintético de 30 min (1,5 GB) ficou em
+  `D:/VOX-VIDEOS/_tmp/base_agente/Projetos/20261010-200000-long`; pode apagar.
+- O preview do elemento 3D é um poster parado (quadro do `parado` com o
+  texto); a animação de entrada/loop/saída só aparece no render. É visível
+  onde e como fica, mas não se mexe na prévia.
+- `ToolSearch`/`Agent`: nomes internos do CLI que apareciam crus na linha de
+  status ganharam rótulo em português; se surgir outro, aparece o nome cru
+  (não quebra nada).
+- Observado fora do escopo: na base isolada, `/api/projetos/{pid}/cartao`
+  deu 500 (o cache de derivados do projeto copiado não existia). O toast
+  "não consegui gerar o cartão" apareceu; na base real não ocorre.
+
+## O que testar à mão em 5 minutos
+
+1. Abra um projeto com transcrição → botão **Editar com IA** (cabeçalho).
+   Veja o selo **pronto** e a estimativa de custo embaixo.
+2. Clique na sugestão "Deixa a legenda amarela e corta os silêncios". Se ele
+   perguntar, escolha uma opção e **responder**. A legenda muda no preview e
+   a trilha CC acende sem a página recarregar.
+3. "Coloca o calendário 3D quando eu falar a data" → arraste o cabeçote para
+   dentro do trecho roxo "3D" na timeline: o calendário aparece com a data.
+4. Peça algo longo ("Edita esse vídeo no automático") e clique **Parar** no
+   meio: em ~3 s o vídeo volta exatamente como estava.
+5. "desfaz o último" → ele diz o que voltou. Ctrl+Z também desfaz a rodada
+   inteira de uma vez.
+6. Configuração (engrenagem): o contador soma o gasto do agente junto com o
+   do chat.
+7. Apague a chave na Configuração e tente enviar: a tela diz "Falta a chave
+   de API" e oferece abrir a Configuração; nada trava.
+
+
+---
+
+# Adendo 2026-10-11 — Motion graphics com Remotion (opção 2)
+
+## O que foi construído
+
+| Onde | O quê |
+|---|---|
+| `_remotion/src/` | 4 composições nossas (Título, Lower third, Contador, Card), transparentes, com as fontes do editor; escritas pelas regras dos skills oficiais `remotion-markup` (fontes locais via `@remotion/fonts`, `interpolate` com clamp, `Easing.spring`). Nenhum código do Remotion foi modificado ou copiado. |
+| `_remotion/render.cjs` | render de uma composição: `selectComposition` + `renderMedia` (vp9 + png + yuva420p = alfa), `licenseKey` da pessoa ou `free-license`, `browserExecutable` fixo, sem bundler em runtime |
+| `_remotion/preparar.py` | baixa o Node portátil (SHA-256 conferido), instala só o renderer, baixa o Chrome Headless Shell fixado pelo Remotion e compila o site; roda no CI |
+| `backend/remotion.py` | estado das peças, render com timeout, contador local (`uso_remotion.jsonl`), erros em português |
+| `backend/ferramentas.py` | `adicionar_motion` / `remover_motion` (chat Rápido e agente) |
+| `backend/grafo.py` | compõe o WebM com alfa no tempo da saída; pula o que não tem arquivo |
+| `backend/app.py` | `/api/remotion/estado`, chave em `/api/config/remotion/chave`, exportação lista em `avisos` os motions que ficaram de fora |
+| `backend/cofre.py` | chave de licença do Remotion no cofre do Windows |
+| Tela | preview toca o próprio WebM (VP9 com alfa) sincronizado; trilha "motion" na timeline; Configuração → **Motion graphics (Remotion)** com estado, chave e contador; modal de exportação mostra os efeitos que ficaram de fora |
+| Pacote | `empacotar.py` inclui `_remotion/{node,runtime,chrome,site,render.cjs}` e falha sem eles ou com o `node_modules` de dev; passo "Preparar o Remotion" no CI |
+| Docs | `_remotion/LICENCAS.md`, `THIRD_PARTY_LICENSES.md`, `TERMOS.md` (telemetria e licença), nota de revisão em `ARQUITETURA.md` |
+
+## Condições pedidas
+
+1. **Skills e templates oficiais como base, sem modificar o Remotion.** Os skills (`remotion-dev/skills` = `packages/skills` do monorepo) foram lidos e seguidos; não têm licença própria (herdam a Remotion License), então **não viajam no instalador**. Templates oficiais: não existe template de animação de texto (`template-three`, `template-code-hike`, `template-skia`, Hello World); nada foi copiado. O Remotion entra como biblioteca, intacto.
+2. **Licença e contador.** Campo da chave em Configuração (cofre do Windows). Cada render vai com `licenseKey` para o remotion.pro (o próprio `renderMedia` registra o evento `cloud-render`; a telemetria "nunca bloqueia nem falha um render"). Sem chave, `free-license`. Contador local: renders, no mês, estimativa a US$ 0,01. Preço verificado em remotion.pro/license: Free até 3 pessoas; Creators US$ 25/seat/mês; **Automators US$ 0,01 por render, mínimo US$ 100/mês**; Enterprise a partir de US$ 500/mês. Um render = "geração bem-sucedida de vídeo, áudio, GIF, still ou PDF"; previews não contam.
+3. **Falha não trava.** Sem Node/Chrome/site: `estado` diz o que falta, a ferramenta devolve erro claro (o agente escolhe ícone/manchete no lugar) e **nada é gravado**. Motion gravado cujo WebM sumiu ou falhou: a exportação segue, lista o efeito em `avisos` e o modal mostra. Testado com o `node.exe` renomeado (estado → "falta node…", restaurado depois) e com dublês de render falhando.
+4. **Medidas.**
+
+| Peça | Em disco | LZMA (como o Inno comprime) |
+|---|---|---|
+| Node.js v24.14.0 portátil (`node.exe`) | 87 MB | 21 MB |
+| Chrome Headless Shell 157 | 281 MB | 86 MB |
+| `@remotion/renderer` + compositor (ffmpeg próprio) | 41 MB | 8 MB |
+| site pré-compilado | 28 MB | 3 MB |
+| **Total** | **~437 MB** | **~118 MB** |
+
+Setup.exe: 589 MB (1.0.6) + ~90 MB (agente) + **~120 MB (Remotion)** ≈ **800 MB**. Instalado: +~440 MB.
+
+Tempo de render nesta máquina (CPU, sem GPU), 1080×1920, 30 fps, inclui abrir o Chrome:
+
+| Composição | Duração | Render |
+|---|---|---|
+| Título (3 s, 90 quadros) | 3 s | **15,8 s** direto; 19,7 s pela ferramenta do agente |
+| Lower third | 4 s | 21,0 s |
+| Contador | 3 s | 19,0 s |
+| Card | 4 s | 26,5 s |
+
+Ou seja: um título animado de 3 s leva de 16 a 20 s para ficar pronto, e aparece na timeline e no preview assim que termina.
+
+## Validação
+
+- Suíte Python: 501 testes (15 novos em `testes/test_remotion.py`); Vitest 151; lint 0 erros; build ok.
+- Real: o agente recebeu "Coloca um título animado 'SAIDINHA TEMPORÁRIA' com o subtítulo 'o que muda em 2026' entre 0,5 s e 3,5 s" → `adicionar_motion` → render em 20 s → trilha "título" na timeline, WebM transparente tocando no preview sobre a pessoa (pixel de canto do WebM = alfa 0), contador em Configuração = 1 render / US$ 0,01.
+- Exportação real com o título: ver quadros do `final.mp4` na conversa.
+
+## Pendências
+
+- **Comprar a licença**: a cliente (empresa que vende o VOX e automatiza renders) cai em "Remotion for Automators"; a FAQ não trata de app desktop que renderiza na máquina do usuário final — vale um e-mail para hi@remotion.dev confirmando como contar os renders dos clientes.
+- No Remotion 5.0 a telemetria com `licenseKey` passa a ser obrigatória para Automators; já estamos mandando.
+- Primeiro render em máquina nova: o Chrome Headless Shell leva ~2 s a mais para abrir; depois fica em cache. Sem GPU o render é ~5× o tempo real da animação.
+- O preview do motion é o WebM de verdade, mas dentro do navegador do app: em máquinas sem aceleração o Chrome pode descartar o alfa do VP9 (não aconteceu aqui).
+
+
+---
+
+# Adendo 2 — 2026-10-11 — Remotion do usuário, não do VOX
+
+## Causa
+
+- A entrega anterior embutia Node, Chrome Headless Shell e os pacotes do
+  Remotion no instalador e tratava a licença como da cliente. A decisão
+  mudou: o VOX **não distribui** o Remotion e **não paga** licença; cada
+  usuário instala e licencia o seu.
+- `ler_transcricao`/`cortar_silencios` no vídeo de 30 min: o `silencedetect`
+  percorria o arquivo de 1,5 GB a cada combinação de limiar (8 a 13 min por
+  chamada, três vezes numa rodada).
+- O preview do elemento 3D era um poster parado.
+- `_tmp/base_agente` (projetos de teste, 1,5 GB sintéticos) ainda existia.
+
+## Alteração
+
+1. **Instalador sem Remotion.** `empacotar.py` leva só o nosso código em
+   `_remotion/` (composições, `package.json` + `package-lock.json`, scripts) e
+   **falha** se `node/`, `runtime/`, `chrome/`, `site/` ou `node_modules/`
+   entrarem. Passo "Preparar o Remotion" removido do CI.
+2. **Ativar com aceite.** Configuração → Motion graphics → "Ativar motion
+   graphics (Remotion)" abre o aviso (terceiros, gratuito até 3 pessoas,
+   empresas maiores compram na Remotion, link para remotion.pro) com o
+   checkbox "li e aceito". Só então `POST /api/remotion/ativar {aceito:true}`
+   registra o aceite na config da base e inicia a tarefa com 7 etapas:
+   download do Node (nodejs.org) → **SHA-256 fixa no código** (zip errado é
+   descartado) → cópia do nosso projeto → `npm ci` (sha512 de cada pacote
+   pelo lock) → Chrome Headless Shell pelo próprio Remotion → compilação das
+   composições na máquina do usuário → conferência. Progresso por etapa,
+   **Cancelar** pela tarefa, e repetir reaproveita o que já foi baixado.
+   Tudo em `<base>/Remotion` (não na pasta do programa).
+3. **Chave do usuário, opcional**, no cofre do Windows; sem chave,
+   `free-license`. Nenhuma chave do VOX em lugar nenhum; textos e docs
+   reescritos (TERMOS, THIRD_PARTY_LICENSES, `_remotion/LICENCAS.md`).
+4. **Sem ativar, nada trava.** `remotion.disponivel()` governa o catálogo:
+   `adicionar_motion`/`remover_motion` **somem** das ferramentas (chat Rápido
+   e agente), o prompt do agente diz que não há motion e manda usar
+   ícone/manchete; a exportação lista em `avisos` o que ficou de fora
+   (inclusive "ainda na fila"). Testado com o `node.exe` escondido, com
+   dublê de render falhando e com o WebM apagado.
+5. **"Desativar e remover Remotion"** apaga `<base>/Remotion` inteira e tira o
+   aceite (`DELETE /api/remotion`).
+6. **Fila em segundo plano.** `adicionar_motion` grava o item como `fila` e
+   volta na hora; a `Fila` (thread, um render por vez) atualiza
+   `renderizando` → `ok`/`falhou` no project.json; a tela consulta
+   `GET /api/projetos/{pid}/motion` a cada 2 s enquanto houver pendente,
+   mostra a barra no chip da timeline e avisa ao terminar. A edição segue
+   livre durante o render.
+7. **Pedido anterior:** (a) 3D animado no preview: os três WebM com alfa
+   tocam no lugar do poster (entrada → parado em loop → saída), com o texto na
+   face posicionado pela geometria do `.json` e o seno do loop; (b) análise
+   de silêncio: o áudio é decodificado **uma vez** para um envelope de picos
+   (10 ms) em cache, e qualquer limiar/mínimo sai em numpy; (c)
+   `_tmp/base_agente` apagado no fim desta entrega.
+8. **Smoke test no CI** (`instalador/smoke.py --remotion`): sem Remotion o
+   chat não oferece `adicionar_motion`; ativar sem aceite dá 400; ativa
+   (download real); renderiza um título de 3 s pela fila; exporta e confere
+   `avisos` vazio; desativa e confere que a ferramenta some.
+
+## Validação
+
+| Suíte | Resultado |
+|---|---|
+| Python | 501 passaram (12 novos em `test_remotion.py`, 2 reescritos em `test_video_longo.py`) |
+| Vitest | 151 |
+| Playwright | 10 |
+| lint / build | 0 erros / ok |
+
+Medido nesta máquina, base isolada:
+
+| Medida | Valor |
+|---|---|
+| Instalador | Remotion **não** entra: volta ao tamanho anterior (589 MB + ~90 MB do agente ≈ 680 MB) |
+| Ativação (download + npm ci + Chrome + compilação) | **132 s**, 816 MB em `<base>/Remotion`, download ≈ 220 MB |
+| Render na fila: título 3 s / lower third 4 s / contador 3 s | ~20 s cada, um após o outro, com a edição livre |
+| Exportação com 3 motions + 3D + manchete (qualidade rápida) | 46 s, `avisos` vazio, quadros conferidos |
+| Análise de silêncio, vídeo de 30 min (1,5 GB) | **8,3 s** na 1ª vez; **0,05 s** com outro limiar (antes: 8–13 min por chamada) |
+| Mesma detecção no vídeo de 35 s | `silencedetect` 5,9 s → envelope 0,1 s, mesmo resultado |
+| Desativar e remover (816 MB, ~25 000 arquivos) | ~40 s |
+
+Ao vivo: ativado pela tela, fila com 3 itens renderizando em sequência,
+chips da timeline mudando de "na fila" → % → pronto, 3D animado no preview
+(três `<video>` com alfa + texto na face), export com tudo, remoção pela
+tela.
+
+## Pendência
+
+- O smoke test com `--remotion` baixa ~220 MB no runner do CI; está no
+  workflow, mas só se prova na próxima execução da esteira (nenhuma release
+  foi gerada nesta entrega).
+- A instalação do usuário puxa as dependências de desenvolvimento do
+  Remotion (webpack, CLI, React: 816 MB em disco) porque a compilação das
+  composições acontece na máquina dele. Dá para cortar para ~450 MB
+  compilando só o necessário, se valer o tempo.
+- Nada commitado.
+
+
+---
+
+# Adendo 3 — 2026-10-11 — Edição profissional, Etapa 1: base, posição livre e animações
+
+Decisões da cliente que esta etapa segue: títulos/cards/texto animado **só
+pelo Remotion** (sem camada de texto nativa) e entrega **em 3 etapas**
+(1: base + posição livre + animações; 2: agente com controle total +
+notícias com fonte; 3: modelos prontos).
+
+## Causa
+
+- O agente e a tela colocavam ícones, manchetes e 3D por coordenadas fixas:
+  nada sabia onde estava o rosto nem a legenda, e o ícone tapava a cara.
+- O @ só tinha 4 cantos; ícones e imagens não giravam, não tinham alças nem
+  guias; cada tipo de camada guardava posição e tamanho de um jeito.
+- Animação de entrada era só `fade`; `pop`/`subir` eram ignorados no render,
+  e o preview mostrava outra coisa.
+- Primeira versão desta etapa: o alfa por quadro era um `geq` em 4 canais
+  sobre o PNG do @ (tamanho da tela): o export do vídeo de 35 s levou
+  **1129 s** (1,9 quadros/s).
+- Setas do teclado na camada selecionada não moviam: o atalho do App (setas =
+  andar um quadro) re-renderizava o preview e derrubava o ouvinte da caixa
+  antes de a tecla chegar (visto com log; a tecla chegava à janela e sumia).
+
+## Alteração
+
+1. **Trilha de rosto** (`motor/rosto.py`): YuNet (OpenCV Zoo, MIT, 232 kB em
+   `_modelos/rosto/`), 5 amostras/s a 320 px, interpolação, buracos ≤ 1 s
+   preenchidos, cache em `derivados/analise/rosto.json`; rota
+   `GET /api/projetos/{pid}/rosto` (tarefa na 1ª chamada). No vídeo real:
+   177 amostras, cobertura 1,0.
+2. **Layout inteligente** (`motor/arranjo.py` = `frontend/src/arranjo.js`,
+   casos em `casos/arranjo.json`): zonas proibidas = rosto (união no
+   intervalo), caixa da legenda (preset), áreas seguras (9:16 topo 10% /
+   base 20%; 16:9 e 1:1 6% / 10%), margem lateral 4%, outras camadas. Ordem
+   acima → lado → terço de cima → laterais; encolhe até 55%; modos
+   `livre/reduzido/sem_espaco/forcado`. Usado por `adicionar_elemento`,
+   `inserir_imagem`, `cartao_manchete`, `inserir_elemento_3d`,
+   `adicionar_motion` (lower third fixo em y 0,86) e pelo "+" da tela.
+   `forcar_posicao` só quando a pessoa manda; a resposta diz "tapava o
+   rosto, foi para (x, y)".
+3. **Posição livre de tudo** (`CaixaTransformacao.jsx`): mover, 8 alças
+   (Shift mantém proporção), girar (Shift de 15 em 15°), guias magnéticas
+   (centro, áreas seguras, outras camadas; Alt desliga), setas 1 px /
+   Shift 10 px. `PainelPropriedades.jsx`: X, Y, largura, rotação,
+   opacidade, entrada/saída (tipo, duração, suavização), flutuar, travar,
+   duplicar, apagar. **Mover à mão trava** (`travado: true`): o layout e a
+   IA não movem mais; destravar é pelo painel. O @ ganhou `x,y` livres,
+   `rot` (`watermark.py --rot`) e "quando aparece" (sempre / trechos).
+4. **Animações** (`motor/animacao.py` = `frontend/src/animacao.js`, 44
+   casos em `casos/animacao.json` gerados pelo Python): aparecer, deslizar
+   (4 lados), crescer, encolher, desfocar, revelar, nenhuma × linear,
+   suave, elástica, rebote; flutuação leve. O mesmo estado por instante
+   vira CSS no preview e expressões do ffmpeg no render; formato antigo
+   (`entrada: "pop"` + `transicao`) continua lido.
+5. **Render** (`backend/grafo.py`): `grafo.cadeia_alfa` aplica a curva num
+   plano só (`split → alphaextract → geq=lum → alphamerge`) e a marca é
+   **recortada ao chip** (`grafo.caixa_opaca`) antes de qualquer filtro por
+   quadro; o overlay compensa o recorte. O teste de render real
+   (`test_animacao.py`, 40 combinações) usa a mesma cadeia do grafo.
+6. **Setas**: a caixa ouve `keydown` na fase de captura; com camada
+   selecionada o App não anda o quadro. A caixa passa `travado` por todos os
+   tipos de camada (antes o Preview descartava o campo).
+7. Docs: `_agente/PROMPT.md` (seção "Onde as coisas entram na tela"),
+   `ARQUITETURA.md` (camadas, custo do render, setas), lint ignora
+   `public/` (arquivos de terceiros do MediaPipe).
+
+## Validação
+
+| Suíte | Resultado |
+|---|---|
+| Python | **583** passaram (novos: `test_arranjo.py` 14, `test_animacao.py` 53 com 40 renders reais, `test_nada_no_rosto.py` 5) |
+| Vitest | **209** (novos: `arranjo.test.js` 11, `animacao.test.js` 47) |
+| Playwright | **13** (novos: `posicao-livre.spec.js` 3 — arrastar o @ grava x,y e trava; girar/alças/setas/desfazer; caixa do rosto) |
+| lint / build | 0 erros / ok |
+
+Medido nesta máquina, base isolada (vídeo real de 35 s, 9:16, 7 cortes,
+legenda, @ animado em [2 s, 12 s] girado 20°, ícone girado 25° com
+crescer/encolher):
+
+| Medida | Valor |
+|---|---|
+| Export completo, 1ª cadeia (geq 4 canais no PNG da tela) | **1129 s** |
+| 6 s de saída, 1ª cadeia | 151 s |
+| 6 s de saída, **cadeia nova** (alfa num plano + marca recortada) | **28 s** |
+| 6 s de saída, sem nenhuma animação (piso do render) | 21 s |
+| Trilha de rosto (35 s) | 177 amostras, cobertura 1,0 |
+
+Quadros do MP4 conferidos a olho (3,6 s e 6,0 s): @ em (0,75; 0,50) girado,
+martelo acima da cabeça girado, mesma cena nas duas cadeias. O preview
+mostra as mesmas coordenadas normalizadas que o PATCH grava (teste e2e).
+
+## Pendência
+
+- **Motion (Remotion)** só move: girar e redimensionar exigem re-render do
+  clipe (fica para a Etapa 2, junto com o controle do agente).
+- **3D**: a caixa gira e anima no preview, mas o render do 3D ignora `rot` e
+  entrada/saída (os clipes têm animação própria).
+- **Legenda** fora da caixa de transformação (continua só arrastar em y).
+- Trava automática vale para arrastar e setas; o painel numérico muda os
+  campos sem travar (de propósito: a pessoa está editando o número).
+- Ícone do Instagram não embutido (marca da Meta; a nota continua).
+- O e2e não cobre a trilha de rosto real (usa trilha falsa); a real foi
+  conferida à mão.
+- `_tmp/base_agente` apagada no fim desta etapa. Nada commitado.
+
+## O que testar à mão em 5 minutos
+
+1. Abra um projeto com transcrição. Clique em **rosto** na barra do preview:
+   a caixa tracejada tem de acompanhar a cara (1ª vez calcula; ~10 s).
+2. No chat Rápido: "coloca um ícone de martelo". Ele tem de entrar **acima
+   da cabeça** ou ao lado, nunca na cara nem na legenda; a resposta diz
+   onde foi.
+3. Clique no ícone: arraste até o meio, veja as guias magenta (centro,
+   áreas seguras); solte. Rótulo vira **travado**. Peça à IA "move o ícone
+   para a direita": ela tem de recusar/avisar que está travado. Destrave no
+   painel e peça de novo.
+4. Com o ícone selecionado: puxe a alça do canto (Shift = proporção), gire
+   pela alça de cima (Shift = 15°), aperte Shift+→ (10 px), Ctrl+Z.
+5. No painel: entrada **crescer / rebote 0,5 s**, saída **encolher**. Dê
+   play: o preview anima. Exporte (qualidade rápida) e abra o MP4 no mesmo
+   instante: mesma posição, mesma rotação, mesma animação.
+6. Marca: arraste o @ para o meio à direita, gire 20°, "Quando aparece" →
+   trechos [2 s, 12 s]. No MP4 o @ só existe nesse trecho, no lugar certo.
+7. Export de um projeto só com legenda e @ parado: o tempo não pode ter
+   piorado em relação a antes (o piso é o mesmo).
+
+
+---
+
+# Adendo 4 — 2026-10-11 — Etapa 1 fechada: paridade total, versão do projeto, legenda na caixa, Instagram
+
+Pedido depois do teste do checklist da Etapa 1: (1) 3D com rotação e
+entrada/saída no render e motion girando/redimensionando por re-render na
+fila; nenhuma alça que o render ignore; (2) número de versão no project.json
+com recusa de gravação velha e tela que avisa e recarrega; recarregar no
+meio de uma gravação não perde nada; (3) legenda dentro da caixa de
+transformação; (4) ícone do Instagram opcional no @; (5) commit.
+
+## Causa
+
+- O render do 3D sobrepunha os três clipes sem `rot`, sem entrada/saída e
+  com o texto da face desenhado no quadro composto (não giraria com a face).
+- O motion só se movia por deslocamento do WebM: girar/redimensionar exigia
+  render novo, e o site compilado na máquina do usuário não saberia de uma
+  prop nova (o zod descarta chave desconhecida: render diferente do preview).
+- A gravação do projeto não tinha versão: uma aba velha, um estado atrasado
+  ou um render que gravou no meio sobrescreviam o trabalho novo (visto na
+  base isolada: dois PATCH vindos de uma aba em HMR). Recarregar dentro dos
+  700 ms de espera perdia a última mexida.
+- A legenda tinha um arraste próprio (só y e deslocamento), sem alças.
+- O @ não tinha o glifo do Instagram (a nota dizia que era marca da Meta).
+
+## Alteração
+
+1. **3D** (`backend/agente/tres_d.py`, `motor/animacao.py`): cada clipe
+   (entrada, parado, saída) leva `drawtext` no próprio clipe (o texto gira e
+   escala com a face), `rotate`, alfa por quadro pela mesma `cadeia_alfa`
+   das outras camadas e scale por quadro; `animacao.expressoes(…, origem=)`
+   desloca o tempo para a curva continuar de um clipe para o outro.
+2. **Motion**: `rot` em `propsComuns` e rotação em torno de `(x, y)` no
+   `Root.tsx` (uma vez, para as 4 composições); rota
+   `POST /api/projetos/{pid}/motion/{mid}/render` enfileira o re-render
+   com `props_pendentes`; o WebM antigo fica até o novo terminar (e se
+   falhar, continua valendo, com o erro no item); a fila grava `props` ao
+   terminar e apaga o antigo; a tela mostra a diferença em CSS (escala,
+   rotação, deslocamento em torno de `props.x,y`) até o novo chegar, e pede
+   o re-render 900 ms depois da última mexida; a exportação espera a fila
+   (até 5 min). O site do usuário guarda a assinatura das composições
+   (`site/.vox-assinatura`) e a fila recompila quando mudam
+   (`remotion.garantir_site`: 5,3 s medidos nesta máquina).
+3. **Versão** (`app.py`): `versao` no projeto; `gravar()` sobe só quando o
+   conteúdo editável muda; PATCH com versão antiga → 409 com `detail`
+   (motivo, versões); a tela manda a versão mais recente que conhece, adota
+   a devolvida, e em 409 avisa ("recarregando o estado atual") e recarrega;
+   `pagehide`/`beforeunload` despacham a gravação pendente por `fetch
+   keepalive`; desfazer não volta a versão. Os campos do motion que são da
+   fila vêm sempre do disco no PATCH.
+4. **Legenda como camada** (`frontend/src/legenda.js` `caixaLegenda` /
+   `presetDaCaixa`, `Preview.jsx`): caixa de transformação com mover (y_pct,
+   desloc_x_pct) e alças (altura → tamanho da letra; largura → margens), sem
+   alça de girar (o ASS não gira); mover à mão trava (`ajustes.travado`);
+   entra nas guias magnéticas das outras camadas; painel de propriedades
+   com X, Y e largura. O arraste antigo foi removido.
+5. **Instagram** (`motor/watermark.py --instagram`, `PainelMarca`,
+   `Preview`): glifo simplificado de câmera desenhado por nós (quadrado
+   arredondado, círculo, ponto), mesmas proporções no PIL e no `<svg>` do
+   preview; checkbox "Ícone: Instagram" no painel do @; a nota explica que
+   não é a logo oficial da Meta.
+6. **Deslize fora da rotação**: a `CaixaTransformacao` recebe `anim` e aplica
+   o deslize de entrada/saída antes do `rotate`, como o overlay do ffmpeg
+   (antes o deslize de um ícone girado seguia o ângulo no preview).
+7. Lint ignora `public/`; `.gitignore` ganha `_referencias/`,
+   `test-results/`, `playwright-report/`.
+
+## Validação
+
+| Suíte | Resultado |
+|---|---|
+| Python | **594** passaram (novos: `test_versao_projeto.py` 3, `test_camadas_render.py` 8 — inclui render real do 3D com rotação, texto na face e animação, com clipes VP9 sintéticos) |
+| Vitest | **214** (novo: `legenda-caixa.test.js` 5) |
+| Playwright | **16** (novo: `gravacao-versao.spec.js` 3 — recarregar no meio da gravação mantém a edição; 409 avisa e recarrega e a próxima gravação leva a versão nova; legenda: alça muda o tamanho mantendo a base, mover muda y_pct/desloc e trava, sem alça de girar) |
+| lint / build | 0 erros / ok |
+
+Medido nesta máquina:
+
+| Medida | Valor |
+|---|---|
+| Compilação do site do Remotion (`bundle.mjs`, dev) | **5,3 s** |
+| Render real do 3D no teste (4 s, 540×960, 3 clipes girados e animados) | ~2 s |
+| Recarregar a página 0 ms depois de arrastar um ícone (e2e) | a gravação chegou por keepalive; a tela reaberta mostra o ícone no lugar e travado |
+
+## Pendência
+
+- O re-render do motion e a recompilação do site só se provam de ponta a
+  ponta com o Remotion ativado numa base (a de teste foi apagada; a sua tem).
+  Primeiro render depois desta versão: +5 s pela recompilação, uma vez.
+- O modelo de rosto (`_modelos/rosto/*.onnx`) está fora do git (`_modelos/`
+  é ignorada): a esteira do instalador precisa baixá-lo como faz com os
+  outros modelos (não conferi o workflow nesta rodada).
+- Legenda: a caixa mostra a altura de até 2 linhas; blocos de 3 linhas
+  ficam com a caixa menor que o texto (só visual; o ASS não muda).
+- Commit feito nesta rodada reúne tudo desde a 1.0.6 (agente, Remotion do
+  usuário, Etapa 1); nenhuma release gerada.
+
+## O que testar à mão em 5 minutos
+
+1. **3D**: insira um calendário 3D, gire pela alça (uns 20°), entrada
+   *crescer*, saída *deslizar para baixo*. Exporte e confira o instante do
+   meio: a face gira com o número, e a entrada/saída batem com o preview.
+2. **Motion** (com Remotion ativado): coloque um título, puxe a alça para
+   ficar maior e gire. O rótulo vira "titulo (renderizando)" e ~1 s depois
+   aparece o aviso; o preview já mostra o tamanho/ângulo novo. Quando a
+   fila terminar, nada muda na tela (o WebM novo é igual ao que se via).
+   Exporte: o MP4 tem o título girado.
+3. **Versão**: arraste um ícone e aperte F5 na hora. Ao reabrir, o ícone
+   está onde ficou e travado. Depois, com o projeto aberto no chat Rápido,
+   peça "coloca um ícone de martelo" e, antes de mexer em mais nada,
+   arraste outro ícone: a tela avisa que recarregou (o do chat entrou e o
+   seu arraste é refeito por você).
+4. **Legenda**: clique na legenda, puxe a alça de cima (a letra cresce e a
+   base fica), arraste o bloco um pouco para cima: rótulo "travado". Exporte
+   e confira que o MP4 tem a legenda no mesmo lugar e tamanho.
+5. **@**: marque "Ícone: Instagram" no painel do @: o glifo entra à esquerda
+   do texto no preview; no MP4 exportado está igual.

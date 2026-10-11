@@ -1,0 +1,649 @@
+"""Motion graphics com Remotion -- instalado pelo PROPRIO usuario, na base dele.
+
+O VOX nao distribui o Remotion. O instalador leva so o nosso codigo
+(`_remotion/src`, `package.json` + `package-lock.json`, `bundle.mjs`,
+`render.cjs`). Quando a pessoa clica "Ativar motion graphics" na
+Configuracao, le o aviso de licenca e aceita, o VOX baixa e instala, na
+base dela (`<base>/Remotion`), direto das fontes oficiais:
+
+  node/        Node.js portatil, zip oficial do nodejs.org, SHA-256 FIXA aqui
+  projeto/     copia do nosso codigo + `npm ci` (integridade sha512 de cada
+               pacote conferida pelo npm contra o package-lock) + o Chrome
+               Headless Shell baixado pelo proprio Remotion + `site/`
+               compilado aqui, na maquina dela
+
+Tudo com progresso, cancelavel, e repetivel: cada passo pula o que ja esta
+pronto. "Desativar e remover" apaga a pasta inteira.
+
+Licenca. E do usuario, com a Remotion: gratuita para pessoa fisica e empresa
+de ate 3 pessoas; acima disso, "Remotion for Automators" (US$ 0,01 por
+render, minimo US$ 100/mes), comprada em remotion.pro. A chave dele,
+opcional, fica no cofre do Windows e vai no `licenseKey` de cada render;
+sem chave vai "free-license". O VOX so conta os renders localmente.
+
+Falha. Sem ativar, sem download ou com render falhando, o VOX segue normal:
+as ferramentas de motion somem do catalogo, a exportacao avisa o que ficou
+de fora, nada trava.
+
+Fila. O render roda em segundo plano, um por vez (`Fila`), com progresso;
+o item nasce em `fila`, passa a `renderizando` e termina em `ok` ou
+`falhou`, sempre gravado no project.json pelo app.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import uuid
+import urllib.request
+import zipfile
+from collections import deque
+from datetime import datetime
+from pathlib import Path
+
+import caminhos
+import locais
+
+FONTE = caminhos.RAIZ / "_remotion"            # o nosso codigo, no instalador
+REGISTRO = locais.DADOS / "uso_remotion.jsonl"
+REMOTION = "4.0.534"
+NODE_VERSAO = "v24.14.0"
+NODE_ZIP = "node-%s-win-x64.zip" % NODE_VERSAO
+NODE_URL = "https://nodejs.org/dist/%s/%s" % (NODE_VERSAO, NODE_ZIP)
+# SHA-256 publicada em https://nodejs.org/dist/v24.14.0/SHASUMS256.txt,
+# conferida em 11/10/2026. Fixa AQUI de proposito: baixar o hash do mesmo
+# lugar que o zip nao confere nada.
+NODE_SHA256 = "313fa40c0d7b18575821de8cb17483031fe07d95de5994f6f435f3b345f85c66"
+NODE_ZIP_MB = 35
+DOWNLOAD_ESTIMADO_MB = 220        # zip do Node + pacotes npm + Chrome Headless Shell
+TIMEOUT_RENDER_S = 240
+TIPOS = {"titulo": "Titulo", "lower_third": "LowerThird", "contador": "Contador", "card": "Card"}
+ARQUIVOS_NOSSOS = ("package.json", "package-lock.json", "bundle.mjs", "render.cjs",
+                   "remotion.config.ts", "tsconfig.json")
+PASTAS_NOSSAS = ("src", "public")
+LINK_LICENCA = "https://www.remotion.pro/license"
+AVISO_LICENCA = (
+    "O Remotion e um software de terceiros, da Remotion AG, com licenca propria. "
+    "E gratuito para pessoa fisica e para empresas de ate 3 pessoas. Empresas "
+    "maiores precisam comprar a licenca diretamente da Remotion (plano "
+    "\"Remotion for Automators\", cobrado por render). O VOX Videos nao "
+    "distribui o Remotion nem paga essa licenca: ao ativar, o VOX baixa o "
+    "Node.js (nodejs.org), os pacotes do Remotion (npm) e o Chrome Headless "
+    "Shell para o seu computador, e voce passa a ser responsavel pelo uso.")
+
+
+class ErroRemotion(RuntimeError):
+    def __init__(self, msg: str, *, acao: str = "", codigo: str = ""):
+        super().__init__(msg)
+        self.acao = acao
+        self.codigo = codigo
+
+
+# ------------------------------------------------------------- caminhos ----
+def pasta() -> Path:
+    return locais.BASE / "Remotion"
+
+
+def _node() -> Path | None:
+    p = pasta() / "node" / "node.exe"
+    return p if p.exists() else None
+
+
+def _projeto() -> Path:
+    return pasta() / "projeto"
+
+
+def _renderer() -> Path | None:
+    p = _projeto() / "node_modules" / "@remotion" / "renderer" / "package.json"
+    return p.parent if p.exists() else None
+
+
+def _chrome() -> Path | None:
+    base = _projeto() / "node_modules" / ".remotion" / "chrome-headless-shell"
+    if base.exists():
+        for p in base.rglob("chrome-headless-shell.exe"):
+            return p
+    return None
+
+
+def _site() -> Path | None:
+    p = _projeto() / "site" / "index.html"
+    return p.parent if p.exists() else None
+
+
+def _npm_cli() -> Path | None:
+    p = pasta() / "node" / "node_modules" / "npm" / "bin" / "npm-cli.js"
+    return p if p.exists() else None
+
+
+def assinatura_fonte() -> str:
+    """SHA-256 do nosso codigo das composicoes (src/ + config). Quando o
+    VOX atualiza e as composicoes mudam, o site compilado na maquina do
+    usuario fica velho: uma prop nova (rot, por exemplo) seria ignorada
+    pelo zod e o render sairia diferente do preview. A assinatura gravada
+    junto do site diz se ele ainda vale."""
+    h = hashlib.sha256()
+    for a in sorted((FONTE / "src").glob("*")):
+        if a.is_file():
+            h.update(a.name.encode()); h.update(a.read_bytes())
+    for a in ("remotion.config.ts", "package.json"):
+        if (FONTE / a).exists():
+            h.update((FONTE / a).read_bytes())
+    return h.hexdigest()
+
+
+def _arquivo_assinatura() -> Path:
+    return _projeto() / "site" / ".vox-assinatura"
+
+
+def site_atualizado() -> bool:
+    if _site() is None:
+        return False
+    try:
+        return _arquivo_assinatura().read_text(encoding="utf-8").strip() == assinatura_fonte()
+    except OSError:
+        return False
+
+
+class _SemTarefa:
+    """Dublê de tarefa para _rodar fora de uma tarefa (fila de render)."""
+    id = None
+
+    def etapa(self, *a, **k):
+        pass
+
+    def progresso_na_etapa(self, *a, **k):
+        pass
+
+
+def _copiar_nosso_codigo(proj: Path) -> None:
+    proj.mkdir(parents=True, exist_ok=True)
+    for a in ARQUIVOS_NOSSOS:
+        if (FONTE / a).exists():
+            shutil.copy2(FONTE / a, proj / a)
+    for d in PASTAS_NOSSAS:
+        if (FONTE / d).exists():
+            shutil.copytree(FONTE / d, proj / d, dirs_exist_ok=True)
+
+
+def compilar_site(t=None, cancelado=None) -> None:
+    """Copia o nosso codigo e roda o webpack (bundle.mjs) na maquina do
+    usuario; grava a assinatura ao lado do site."""
+    proj = _projeto()
+    _copiar_nosso_codigo(proj)
+    node = _node()
+    if node is None:
+        raise ErroRemotion("o Node do Remotion nao esta instalado", codigo="sem_node")
+    raiz = pasta()
+    _rodar([str(node), "bundle.mjs"], proj, t or _SemTarefa(), cancelado or (lambda: False),
+           "compilacao", env_extra={"PATH": str(raiz / "node") + os.pathsep + os.environ.get("PATH", "")})
+    if _site() is None:
+        raise ErroRemotion("a compilacao terminou mas o site nao apareceu", codigo="site")
+    _arquivo_assinatura().write_text(assinatura_fonte(), encoding="utf-8")
+
+
+def garantir_site() -> bool:
+    """Antes de um render: recompila o site se as composicoes mudaram.
+    Devolve True se recompilou."""
+    if site_atualizado():
+        return False
+    compilar_site()
+    return True
+
+
+def pecas() -> dict:
+    return {"node": _node(), "renderer": _renderer(), "chrome": _chrome(), "site": _site(),
+            "script": (_projeto() / "render.cjs") if (_projeto() / "render.cjs").exists() else None}
+
+
+def aceito() -> bool:
+    return bool((locais._ler_config().get("remotion_aceite") or {}).get("aceito"))
+
+
+def _tamanho_mb(p: Path) -> int:
+    try:
+        return sum(f.stat().st_size for f in p.rglob("*") if f.is_file()) // 1048576
+    except OSError:
+        return 0
+
+
+def estado() -> dict:
+    """Para a Configuracao: aceite, pecas, instalacao em curso, chave, contador."""
+    import cofre
+    import tarefas
+    p = pecas()
+    faltam = [k for k, v in p.items() if v is None]
+    instalando = next((t for t in tarefas.do_projeto("__remotion__")), None)
+    try:
+        chave = cofre.chave_remotion()
+    except Exception:
+        chave = None
+    pronto = aceito() and not faltam
+    return {
+        "aceito": aceito(), "instalado": not faltam, "faltam": faltam, "pronto": pronto,
+        "instalando": instalando["id"] if instalando else None,
+        "motivo": None if pronto else (
+            "Motion graphics nao ativado. Ative em Configuracao > Motion graphics."
+            if not aceito() else
+            "Instalacao do Remotion incompleta (falta %s). Em Configuracao, clique em "
+            "\"Baixar e instalar\" de novo." % ", ".join(faltam)),
+        "tem_chave_licenca": bool(chave),
+        "chave_disfarcada": cofre.disfarce(chave) if chave else None,
+        "composicoes": list(TIPOS), "renders": contador(),
+        "versao": REMOTION, "node": NODE_VERSAO,
+        "pasta": str(pasta()), "tamanho_mb": _tamanho_mb(pasta()) if pasta().exists() else 0,
+        "download_estimado_mb": DOWNLOAD_ESTIMADO_MB,
+        "aviso_licenca": AVISO_LICENCA, "link_licenca": LINK_LICENCA,
+        "fila": FILA.resumo(),
+        "site_atualizado": site_atualizado() if not faltam else False,
+    }
+
+
+def disponivel() -> bool:
+    """O que o catalogo de ferramentas consulta: sem isto, `adicionar_motion`
+    nem aparece para o modelo."""
+    return aceito() and not [k for k, v in pecas().items() if v is None]
+
+
+# ------------------------------------------------------------ instalacao ----
+class _Cancelado(RuntimeError):
+    pass
+
+
+def _baixar(url: str, destino: Path, t, esperado_mb: int, cancelado) -> None:
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    tmp = destino.with_suffix(destino.suffix + ".parte")
+    req = urllib.request.Request(url, headers={"User-Agent": "VOX Videos"})
+    with urllib.request.urlopen(req, timeout=60) as r, tmp.open("wb") as f:
+        total = int(r.headers.get("Content-Length") or 0) or esperado_mb * 1048576
+        lido = 0
+        while True:
+            if cancelado():
+                raise _Cancelado()
+            b = r.read(256 * 1024)
+            if not b:
+                break
+            f.write(b); lido += len(b)
+            t.progresso_na_etapa(min(0.99, lido / total), "%d de %d MB" % (lido // 1048576, total // 1048576))
+    os.replace(tmp, destino)
+
+
+def _rodar(cmd: list[str], cwd: Path, t, cancelado, rotulo: str, progresso_de=None,
+           env_extra: dict | None = None, timeout_s: int = 1800) -> str:
+    """Subprocesso com cancelamento de verdade e, se `progresso_de` souber
+    ler a linha, com progresso.
+
+    A leitura do stdout fica numa thread: `npm ci` com --loglevel=error nao
+    escreve NADA ate terminar, e um laco preso em `for linha in stdout`
+    so veria o cancelamento 40 s depois do clique (medido em 11/10/2026).
+    Aqui o laco principal acorda a cada 0,3 s, olha o cancelamento e mata o
+    processo na hora. stderr vai junto no stdout para a mensagem de erro.
+    """
+    import queue
+    env = {**os.environ, **(env_extra or {})}
+    proc = subprocess.Popen(cmd, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, encoding="utf-8", errors="replace", env=env,
+                            creationflags=caminhos.SEM_JANELA)
+    fila: queue.Queue = queue.Queue()
+
+    def ler():
+        try:
+            for linha in proc.stdout:
+                fila.put(linha)
+        finally:
+            fila.put(None)
+    threading.Thread(target=ler, daemon=True).start()
+    saida: list[str] = []
+    t0 = time.time()
+    acabou = False
+    while not acabou:
+        try:
+            linha = fila.get(timeout=0.3)
+            if linha is None:
+                acabou = True
+            else:
+                saida.append(linha)
+                if len(saida) > 400:
+                    del saida[:200]
+                if progresso_de:
+                    f = progresso_de(linha)
+                    if f is not None:
+                        t.progresso_na_etapa(f, rotulo)
+        except queue.Empty:
+            pass
+        if cancelado():
+            proc.kill(); raise _Cancelado()
+        if time.time() - t0 > timeout_s:
+            proc.kill(); raise RuntimeError("%s passou de %d s" % (rotulo, timeout_s))
+    proc.wait()
+    if proc.returncode != 0:
+        raise RuntimeError("%s falhou (codigo %s):\n%s" % (rotulo, proc.returncode,
+                                                            "".join(saida[-15:])[-1500:]))
+    return "".join(saida)
+
+
+def _progresso_chrome(linha: str):
+    # "Getting Headless Shell - 105 Mb/120.1 Mb"
+    import re
+    m = re.search(r"(\d+(?:\.\d+)?) Mb/(\d+(?:\.\d+)?) Mb", linha)
+    if m:
+        return min(0.99, float(m.group(1)) / float(m.group(2)))
+    return None
+
+
+ETAPAS_INSTALACAO = ["Baixando o Node.js", "Conferindo o Node.js", "Preparando o projeto",
+                     "Baixando o Remotion (npm)", "Baixando o Chrome Headless Shell",
+                     "Compilando as composicoes", "Conferindo"]
+
+
+def instalar(aceite: bool) -> dict:
+    """Comeca a instalacao como TAREFA (progresso + cancelar). Exige o aceite."""
+    import tarefas
+    if not aceite:
+        raise ErroRemotion("Para ativar, leia o aviso de licenca e marque que aceita.",
+                           codigo="sem_aceite")
+    if any(True for _ in tarefas.do_projeto("__remotion__")):
+        raise ErroRemotion("A instalacao do Remotion ja esta em andamento.", codigo="em_curso")
+    locais.gravar_config({"remotion_aceite": {"aceito": True, "em": datetime.now().isoformat(timespec="seconds"),
+                                              "versao": REMOTION, "aviso": AVISO_LICENCA[:80] + "..."}})
+    raiz = pasta()
+
+    def trabalho(t):
+        cancelado = lambda: tarefas.cancelado(t.id)  # noqa: E731
+        try:
+            raiz.mkdir(parents=True, exist_ok=True)
+            dl = raiz / "_download"
+            # 1. Node
+            t.etapa(0, "nodejs.org, %d MB" % NODE_ZIP_MB)
+            if not _node():
+                zipf = dl / NODE_ZIP
+                if not zipf.exists():
+                    _baixar(NODE_URL, zipf, t, NODE_ZIP_MB, cancelado)
+                t.etapa(1, "SHA-256 do zip")
+                real = hashlib.sha256(zipf.read_bytes()).hexdigest()
+                if real != NODE_SHA256:
+                    zipf.unlink(missing_ok=True)
+                    raise RuntimeError("o Node.js baixado nao bate com a assinatura esperada "
+                                       "(SHA-256 %s). O download foi descartado; tente de novo." % real[:12])
+                with zipfile.ZipFile(zipf) as z:
+                    z.extractall(raiz)
+                shutil.rmtree(raiz / "node", ignore_errors=True)
+                (raiz / ("node-%s-win-x64" % NODE_VERSAO)).rename(raiz / "node")
+            else:
+                t.etapa(1, "ja conferido")
+            if cancelado():
+                raise _Cancelado()
+            # 2. nosso projeto
+            if cancelado():
+                raise _Cancelado()
+            t.etapa(2, "copiando as composicoes do VOX")
+            proj = _projeto()
+            _copiar_nosso_codigo(proj)
+            node = str(_node()); npm = _npm_cli()
+            if npm is None:
+                raise RuntimeError("o zip do Node.js veio sem o npm")
+            # 3. npm ci: cada pacote e conferido pelo sha512 do package-lock
+            if cancelado():
+                raise _Cancelado()
+            t.etapa(3, "npm ci (integridade conferida pelo package-lock), ~160 MB")
+            if _renderer() is None:
+                _rodar([node, str(npm), "ci", "--no-audit", "--no-fund", "--loglevel=error"],
+                       proj, t, cancelado, "npm ci",
+                       env_extra={"PATH": str(raiz / "node") + os.pathsep + os.environ.get("PATH", "")})
+                if _renderer() is None:
+                    raise RuntimeError("npm terminou mas @remotion/renderer nao esta instalado")
+            # 4. Chrome Headless Shell, pelo proprio Remotion (versao fixada por ele)
+            if cancelado():
+                raise _Cancelado()
+            t.etapa(4, "chrome-headless-shell, ~120 MB")
+            if _chrome() is None:
+                cli = proj / "node_modules" / "@remotion" / "cli" / "remotion-cli.js"
+                _rodar([node, str(cli), "browser", "ensure"], proj, t, cancelado,
+                       "download do Chrome", progresso_de=_progresso_chrome)
+                if _chrome() is None:
+                    raise RuntimeError("o Remotion terminou mas o Chrome Headless Shell nao esta na pasta")
+            # 5. site
+            if cancelado():
+                raise _Cancelado()
+            t.etapa(5, "webpack das composicoes")
+            if not site_atualizado():
+                compilar_site(t, cancelado)
+            # 6. conferencia
+            t.etapa(6, "versoes")
+            v = subprocess.run([node, "--version"], capture_output=True, text=True,
+                               creationflags=caminhos.SEM_JANELA).stdout.strip()
+            if not v.startswith("v"):
+                raise RuntimeError("o Node instalado nao responde")
+            faltam = [k for k, x in pecas().items() if x is None]
+            if faltam:
+                raise RuntimeError("instalacao incompleta: falta %s" % ", ".join(faltam))
+            shutil.rmtree(dl, ignore_errors=True)
+            return {"ok": True, "node": v, "remotion": REMOTION, "pasta": str(raiz),
+                    "tamanho_mb": _tamanho_mb(raiz)}
+        except _Cancelado:
+            raise RuntimeError("instalacao cancelada; o que ja foi baixado fica e e "
+                               "reaproveitado se voce tentar de novo")
+
+    return tarefas.iniciar("remotion", ETAPAS_INSTALACAO, trabalho, "__remotion__")
+
+
+def remover() -> dict:
+    """Desativar e remover: cancela instalacao em curso, apaga a pasta, tira o aceite."""
+    import tarefas
+    for t in tarefas.do_projeto("__remotion__"):
+        tarefas.pedir_cancelamento(t["id"])
+    FILA.limpar()
+    for _ in range(20):
+        if not any(True for _ in tarefas.do_projeto("__remotion__")):
+            break
+        time.sleep(0.25)
+    erro = None
+    if pasta().exists():
+        try:
+            shutil.rmtree(pasta())
+        except OSError as e:
+            erro = str(e)
+    cfg = locais._ler_config()
+    cfg.pop("remotion_aceite", None)
+    locais.CONFIG.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+    return {"ok": erro is None, "erro": erro, "removido": not pasta().exists()}
+
+
+# -------------------------------------------------------------- contador ----
+def contador() -> dict:
+    n = falhas = no_mes = 0
+    seg = 0.0
+    mes = datetime.now().strftime("%Y-%m")
+    try:
+        for linha in REGISTRO.read_text(encoding="utf-8").splitlines():
+            try:
+                d = json.loads(linha)
+            except ValueError:
+                continue
+            if d.get("ok"):
+                n += 1; seg += float(d.get("segundos") or 0)
+                if str(d.get("em", "")).startswith(mes):
+                    no_mes += 1
+            else:
+                falhas += 1
+    except OSError:
+        pass
+    return {"renders": n, "renders_no_mes": no_mes, "falhas": falhas, "segundos": round(seg, 1),
+            "custo_estimado_usd": round(n * 0.01, 2),
+            "aviso": "contagem local; a cobranca, se houver, e da sua conta na Remotion"}
+
+
+def _registrar(linha: dict) -> None:
+    try:
+        REGISTRO.parent.mkdir(parents=True, exist_ok=True)
+        with REGISTRO.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(linha, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
+# ---------------------------------------------------------------- render ----
+def renderizar(tipo: str, props: dict, destino: Path, *, licenca: str | None = None,
+               progresso=None, timeout_s: int = TIMEOUT_RENDER_S) -> dict:
+    comp = TIPOS.get(tipo)
+    if not comp:
+        raise ErroRemotion("tipo de motion '%s' nao existe; use %s" % (tipo, ", ".join(TIPOS)))
+    if not disponivel():
+        raise ErroRemotion(estado()["motivo"], codigo="indisponivel")
+    destino = Path(destino); destino.parent.mkdir(parents=True, exist_ok=True)
+    proj = _projeto()
+    pedido = {"composicao": comp, "props": props, "saida": str(destino).replace("\\", "/"),
+              "site": str(_site()).replace("\\", "/"),
+              "browserExecutable": str(_chrome()).replace("\\", "/"),
+              "licenseKey": (licenca or "").strip() or "free-license",
+              "codec": "vp9", "concurrency": None, "timeoutMs": 60000}
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8",
+                                     dir=str(destino.parent)) as f:
+        f.write(json.dumps(pedido)); arq = f.name
+    env = {**os.environ, "NODE_PATH": str(proj / "node_modules"), "REMOTION_DISABLE_UPDATE_CHECK": "1"}
+    t0 = time.time(); saida_json: dict = {}; erro_txt = ""
+    try:
+        proc = subprocess.Popen([str(_node()), str(proj / "render.cjs"), arq], stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+                                cwd=str(proj), env=env, creationflags=caminhos.SEM_JANELA)
+        try:
+            for linha in proc.stdout:
+                linha = linha.strip()
+                if linha.startswith("progresso ") and progresso:
+                    try:
+                        progresso(float(linha.split()[1]))
+                    except (ValueError, IndexError):
+                        pass
+                elif linha.startswith("{"):
+                    try:
+                        saida_json = json.loads(linha)
+                    except ValueError:
+                        pass
+                if time.time() - t0 > timeout_s:
+                    proc.kill()
+                    raise ErroRemotion("o render do motion passou de %d s e foi interrompido" % timeout_s,
+                                       codigo="timeout")
+            proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            proc.kill(); raise ErroRemotion("o render do motion nao terminou", codigo="timeout")
+        erro_txt = (proc.stderr.read() or "")[-800:]
+    except FileNotFoundError as ex:
+        raise ErroRemotion("nao consegui iniciar o Node do Remotion: %s" % ex, codigo="sem_node")
+    finally:
+        try:
+            os.unlink(arq)
+        except OSError:
+            pass
+    seg = round(time.time() - t0, 1)
+    if not saida_json.get("ok") or not destino.exists():
+        msg = saida_json.get("erro") or erro_txt.strip() or ("Node saiu com codigo %s" % proc.returncode)
+        _registrar({"em": datetime.now().isoformat(timespec="seconds"), "ok": False, "tipo": tipo,
+                    "segundos": seg, "erro": msg[:300]})
+        raise ErroRemotion("o Remotion nao conseguiu renderizar o %s: %s" % (tipo, msg[:300]),
+                           acao="A exportacao segue sem este efeito.", codigo="render")
+    _registrar({"em": datetime.now().isoformat(timespec="seconds"), "ok": True, "tipo": tipo,
+                "segundos": seg, "quadros": saida_json.get("quadros"), "bytes": saida_json.get("bytes"),
+                "com_licenca": bool((licenca or "").strip())})
+    return {"arquivo": destino.name, "segundos": seg, "quadros": saida_json.get("quadros"),
+            "largura": saida_json.get("largura"), "altura": saida_json.get("altura")}
+
+
+def novo_nome(tipo: str) -> str:
+    return "motion_%s_%s.webm" % (tipo, uuid.uuid4().hex[:6])
+
+
+# ------------------------------------------------------------------ fila ----
+class Fila:
+    """Um render por vez, em thread, sem travar a edicao.
+
+    `ao_terminar(pid, mid, campos)` e quem grava o resultado no project.json
+    (o app injeta, para este modulo nao conhecer o formato do projeto).
+    """
+
+    def __init__(self):
+        self._itens: deque = deque()
+        self._estado: dict[str, dict] = {}
+        self._lock = threading.Lock()
+        self._acorda = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.ao_terminar = None
+
+    def enfileirar(self, pid: str, mid: str, tipo: str, props: dict, destino: Path,
+                   licenca: str | None) -> dict:
+        with self._lock:
+            self._itens.append({"pid": pid, "mid": mid, "tipo": tipo, "props": props,
+                                "destino": Path(destino), "licenca": licenca})
+            self._estado[mid] = {"pid": pid, "estado": "fila", "progresso": 0.0,
+                                 "posicao": len(self._itens)}
+        self._garantir_thread()
+        self._acorda.set()
+        return dict(self._estado[mid])
+
+    def _garantir_thread(self):
+        if self._thread is None or not self._thread.is_alive():
+            self._thread = threading.Thread(target=self._laco, name="remotion-fila", daemon=True)
+            self._thread.start()
+
+    def _laco(self):
+        while True:
+            self._acorda.wait(timeout=2.0)
+            self._acorda.clear()
+            while True:
+                with self._lock:
+                    item = self._itens.popleft() if self._itens else None
+                    for i, x in enumerate(self._itens):
+                        self._estado[x["mid"]]["posicao"] = i + 1
+                if item is None:
+                    break
+                self._renderizar(item)
+
+    def _renderizar(self, item: dict):
+        mid = item["mid"]
+        with self._lock:
+            self._estado[mid].update(estado="renderizando", progresso=0.0, posicao=0)
+
+        def prog(f):
+            with self._lock:
+                self._estado[mid]["progresso"] = f
+        try:
+            # composicoes mudaram (atualizacao do VOX)? recompila antes
+            garantir_site()
+            r = renderizar(item["tipo"], item["props"], item["destino"], licenca=item["licenca"],
+                           progresso=prog)
+            campos = {"estado": "ok", "arquivo": r["arquivo"], "render_s": r["segundos"], "erro": None,
+                      "props": item["props"]}
+        except ErroRemotion as e:
+            campos = {"estado": "falhou", "erro": "%s %s" % (e, e.acao)}
+        except Exception as e:  # nunca mata a thread da fila
+            campos = {"estado": "falhou", "erro": "%s: %s" % (type(e).__name__, e)}
+        with self._lock:
+            self._estado[mid].update(estado=campos["estado"], progresso=1.0, erro=campos.get("erro"))
+        if self.ao_terminar:
+            try:
+                self.ao_terminar(item["pid"], mid, campos)
+            except Exception as e:
+                with self._lock:
+                    self._estado[mid]["erro"] = "gravar resultado: %s" % e
+
+    def situacao(self, mid: str) -> dict | None:
+        with self._lock:
+            d = self._estado.get(mid)
+            return dict(d) if d else None
+
+    def resumo(self) -> dict:
+        with self._lock:
+            return {"na_fila": len(self._itens),
+                    "renderizando": [m for m, d in self._estado.items() if d["estado"] == "renderizando"]}
+
+    def limpar(self):
+        with self._lock:
+            self._itens.clear()
+
+
+FILA = Fila()

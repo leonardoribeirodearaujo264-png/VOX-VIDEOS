@@ -59,6 +59,11 @@ Não há vínculo de código entre os dois.
 | [Pydantic](https://github.com/pydantic/pydantic) | MIT | validação |
 | [httpx](https://github.com/encode/httpx) | BSD-3-Clause | chamadas à API de IA |
 | [keyring](https://github.com/jaraco/keyring) | MIT | cofre de credenciais |
+| [Claude Agent SDK](https://github.com/anthropics/claude-agent-sdk-python) + motor embutido | Termos Comerciais da Anthropic | "Editar com IA" (agente); usa a chave de API do próprio cliente |
+| [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) | MIT | ferramentas do editor servidas ao agente |
+| Remotion 4.0.534, Node.js v24.14.0, Chrome Headless Shell 157 | Remotion License / MIT / BSD-3-Clause | **não vêm com o VOX**: baixados pelo próprio usuário ao ativar "Motion graphics" em Configuração, depois de aceitar a licença — ver `_remotion/LICENCAS.md` |
+| [anyio](https://github.com/agronholm/anyio) | MIT | base assíncrona do agente |
+| [jsonschema](https://github.com/python-jsonschema/jsonschema) | MIT | validação dos esquemas das ferramentas |
 | [React](https://github.com/facebook/react) + [React DOM](https://github.com/facebook/react) | MIT | interface |
 | [Vite](https://github.com/vitejs/vite) | MIT | construção da interface |
 | [Tailwind CSS](https://github.com/tailwindlabs/tailwindcss) | MIT | estilos |

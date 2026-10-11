@@ -107,3 +107,8 @@ _cliente-teste/
 
 # --- registro local de consumo de IA ---
 _uso/
+
+# --- material de referencia e saidas de teste ---
+_referencias/
+test-results/
+playwright-report/

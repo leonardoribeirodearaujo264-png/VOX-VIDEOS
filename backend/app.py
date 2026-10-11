@@ -32,6 +32,7 @@ from fastapi.staticfiles import StaticFiles
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "motor"))
 import caminhos  # noqa: E402
+LOG = logging.getLogger("vox")
 import cofre  # noqa: E402
 import chat as chat_ia  # noqa: E402
 import composicao  # noqa: E402
@@ -40,6 +41,7 @@ import ferramentas  # noqa: E402
 import grafo  # noqa: E402
 import ia  # noqa: E402
 import ia_edicao  # noqa: E402
+import remotion  # noqa: E402
 import layout  # noqa: E402
 import locais  # noqa: E402
 import migracao  # noqa: E402
@@ -300,9 +302,39 @@ def encaixe_padrao(p: dict) -> dict:
     return p
 
 
+_FORA_DA_VERSAO = ("versao", "atualizado_em", "etapas")
+
+
+def _conteudo_editavel(p: dict) -> str:
+    """O projeto sem o que e so registro (versao, data, etapas), para saber
+    se uma gravacao mudou alguma coisa que a pessoa edita."""
+    return json.dumps({k: v for k, v in p.items() if k not in _FORA_DA_VERSAO},
+                      sort_keys=True, ensure_ascii=False)
+
+
 def gravar(pid: str, p: dict) -> dict:
+    """Unica porta de gravacao do project.json.
+
+    `versao` e um inteiro que sobe a cada gravacao que MUDA o conteudo
+    editavel (nao sobe por etapas/atualizado_em). O PATCH da tela manda a
+    versao que ela conhece; se for mais antiga que a do disco, o servidor
+    recusa (409) e a tela recarrega -- e assim uma aba velha, um estado
+    atrasado ou um render que gravou no meio nao apagam o trabalho novo.
+    """
     alinhar_cortes(p)
     encaixe_padrao(p)
+    arq = PROJETOS / pid / "project.json"
+    antigo = None
+    if arq.exists():
+        try:
+            antigo = json.loads(arq.read_text(encoding="utf-8"))
+        except (ValueError, OSError):
+            antigo = None
+    v_disco = int((antigo or {}).get("versao") or 0)
+    if antigo is None or _conteudo_editavel(antigo) != _conteudo_editavel(p):
+        p["versao"] = v_disco + 1
+    else:
+        p["versao"] = v_disco
     p["atualizado_em"] = datetime.now().isoformat(timespec="seconds")
     (proj_dir(pid) / "project.json").write_text(
         json.dumps(p, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -337,6 +369,7 @@ def dados_video(path: Path) -> dict:
 
 
 PROJETO_BASE = {
+    "versao": 0,
     "formato": "9:16",
     "etapas": {"proxy": False, "transcricao": False, "galeria": False,
                "render": False},
@@ -621,9 +654,27 @@ def obter(pid: str):
     return p
 
 
+MOTION_DO_SERVIDOR = ("estado", "arquivo", "erro", "props", "props_pendentes", "arquivo_novo", "render_s")
+
+
 @app.patch("/api/projetos/{pid}")
 async def atualizar(pid: str, patch: dict):
     p = com_padroes(ler(pid))
+    # A tela manda a versao que ela tinha quando fez a mudanca. Mais antiga
+    # que a do disco = alguem gravou no meio (chat, agente, outra aba): o
+    # patch e recusado inteiro e a tela recarrega o estado atual. Sem o
+    # campo (cliente antigo, scripts) continua aceitando.
+    v = patch.pop("versao", None)
+    if v is not None:
+        try:
+            v = int(v)
+        except (TypeError, ValueError):
+            v = None
+    if v is not None and v < int(p.get("versao") or 0):
+        raise HTTPException(409, {
+            "motivo": "versao_antiga", "versao_enviada": v, "versao_gravada": int(p.get("versao") or 0),
+            "mensagem": "o projeto foi gravado por outra parte (chat, agente ou outra aba) depois "
+                        "da sua ultima leitura; a tela recarrega o estado atual"})
 
     def funde(dst: dict, src: dict):
         for k, v in src.items():
@@ -637,7 +688,22 @@ async def atualizar(pid: str, patch: dict):
                 funde(dst[k], v)
             else:
                 dst[k] = v
+    # O que e da fila de render do motion (estado, arquivo, props gravadas,
+    # pendencias) e do SERVIDOR: a tela manda a lista inteira de motion, mas
+    # nunca muda isso de proposito -- e um estado velho na tela nao pode
+    # desfazer um render que terminou ou esta na fila.
+    de_disco = {m.get("id"): m for m in (p.get("motion") or []) if isinstance(m, dict)}
     funde(p, patch)
+    if isinstance(patch.get("motion"), list):
+        for m in p.get("motion") or []:
+            velho = de_disco.get(m.get("id")) if isinstance(m, dict) else None
+            if not velho:
+                continue
+            for k in MOTION_DO_SERVIDOR:
+                if k in velho:
+                    m[k] = velho[k]
+                else:
+                    m.pop(k, None)
     return conferir_etapas(gravar(pid, p))
 
 
@@ -969,6 +1035,50 @@ def galeria(pid: str):
 
 
 # --------------------------------------------------------------- silencio ----
+def cache_rosto(pid: str) -> Path:
+    return derivados(proj_dir(pid)) / "analise" / "rosto.json"
+
+
+def trilha_rosto(pid: str, t=None) -> dict | None:
+    """A trilha de rosto do projeto (motor/rosto.py), com cache. None quando
+    o detector nao pode rodar -- o layout entao supoe a pessoa no meio e
+    diz isso no resultado (`rosto_suposto`)."""
+    import rosto
+    p = com_padroes(ler(pid))
+    d = proj_dir(pid)
+    v = p.get("video") or {}
+    src = d / "source" / (v.get("arquivo") or "")
+    if not src.exists():
+        return None
+    try:
+        return rosto.trilha(src, int(v.get("largura") or 1080), int(v.get("altura") or 1920),
+                            float(v.get("duracao") or 0), cache=cache_rosto(pid),
+                            aofracao=(lambda f: t.progresso_na_etapa(f, "procurando o rosto")) if t else None,
+                            cancelado=cancelador(t) if t is not None else None)
+    except rosto.RostoIndisponivel as e:
+        logging.getLogger("vox").warning("trilha de rosto indisponivel: %s", e)
+        return None
+
+
+@app.get("/api/projetos/{pid}/rosto")
+def rosto_do_projeto(pid: str):
+    """A trilha de rosto (5 amostras/s). Calcula na primeira vez (35 s de
+    video: ~3 s; 30 min: ~2 min) e guarda no derivado. A tela chama ao abrir
+    o projeto, para o layout inteligente e para a conferencia."""
+    exigir_livre_do_tipo(pid, "rosto")
+    cache = cache_rosto(pid)
+    if cache.exists():
+        t = trilha_rosto(pid)
+        return {"trilha": t, "pronto": t is not None}
+
+    def trabalho(t):
+        t.etapa(0, "procurando o rosto")
+        tr = trilha_rosto(pid, t)
+        return {"pronto": tr is not None, "cobertura": (tr or {}).get("cobertura")}
+    return esperar_tarefa(tarefas.iniciar("rosto", ["Detectando o rosto"], trabalho, pid), limite=900) | \
+        {"trilha": trilha_rosto(pid)}
+
+
 def cache_analise(pid: str) -> Path:
     """Onde a analise de silencio deste projeto fica guardada.
 
@@ -1239,8 +1349,12 @@ def exportar(pid: str, opcoes: dict | None = None):
                       "--largura", str(larg), "--altura", str(alt)]
             if m.get("sublinha"):
                 args_m += ["--sublinha", m["sublinha"]]
+            if m.get("instagram"):
+                args_m += ["--instagram"]
             if m.get("x") is not None and m.get("y") is not None:
                 args_m += ["--x", str(float(m["x"])), "--y", str(float(m["y"]))]
+            if m.get("rot"):
+                args_m += ["--rot", str(float(m["rot"]))]
             if tem_logo:
                 args_m += ["--logo", str(d / "midia" / m["logo"])]
             r = motor.ferramenta("watermark", *args_m)
@@ -1311,6 +1425,18 @@ def exportar(pid: str, opcoes: dict | None = None):
         for i_el, el in enumerate(q.get("elementos") or []):
             if not el.get("id"):
                 el["id"] = "el%d" % i_el
+            # Elemento de IMAGEM (manchete, foto baixada pelo agente): o PNG
+            # ja existe em midia/, no tamanho em que foi gerado; o grafo o
+            # redimensiona pela `escala` (fracao da largura). Sem icone.
+            if el.get("arquivo"):
+                f = d / "midia" / el["arquivo"]
+                if not f.exists():
+                    raise RuntimeError(
+                        "o elemento %d aponta para a imagem \"%s\", que nao esta "
+                        "mais na pasta do projeto. Remova-o na aba Elementos."
+                        % (i_el + 1, el["arquivo"]))
+                pngs_el[el["id"]] = f
+                continue
             # Antes: `continue`. Um elemento com icone errado, ou sem icone
             # nenhum (project.json antigo, preset, interpretador de prompt),
             # era descartado CALADO aqui e de novo em grafo.py: o cliente
@@ -1343,11 +1469,16 @@ def exportar(pid: str, opcoes: dict | None = None):
                                        % (el["icone"], (r.stderr or "")[-300:]))
             pngs_el[el["id"]] = f
 
+        q["motion"] = _esperar_motion(pid, q, t)
+        caminhos_motion, avisos = arquivos_motion(q, d)
+        for av in avisos:
+            t.etapa(4, av)
         entradas, vf, _compondo = grafo.montar(
             q, ass, marca_png, blocos, larg, alt, caminho_matte,
             caminho_fundo, cenas_ok, ganho_cm,
             fontsdir=FONTES_DIR,
-            pngs_elementos=pngs_el)
+            pngs_elementos=pngs_el,
+            caminhos_motion=caminhos_motion)
         # Projeto importado antes de o campo existir nao tem audio_inicio.
         # Descobrir agora e guardar: sem ele o corte ignora o atraso da
         # trilha e a fala sai adiantada em relacao a imagem.
@@ -1438,9 +1569,59 @@ def exportar(pid: str, opcoes: dict | None = None):
                               "em": datetime.now().isoformat(timespec="seconds")}
         gravar(pid, q)
         return {"arquivo": "final.mp4", **info, "encoder": escolhido,
-                "pasta": str(saida.parent)}
+                "pasta": str(saida.parent), "avisos": avisos}
 
     return tarefas.iniciar("exportar", etapas, trabalho, pid)
+
+
+ESPERA_MOTION_S = 300
+
+
+def _esperar_motion(pid: str, q: dict, t, limite_s: int = ESPERA_MOTION_S) -> list:
+    """A exportacao espera os motion deste projeto que ainda estao na fila ou
+    renderizando (ate `limite_s`), para o video final ter o que o preview
+    mostra. Devolve a lista `motion` relida do disco."""
+    fim = time.time() + limite_s
+    while True:
+        pend = [m for m in (q.get("motion") or []) if m.get("estado") in ("fila", "renderizando")
+                and remotion.FILA.situacao(m.get("id")) is not None
+                and (remotion.FILA.situacao(m.get("id")) or {}).get("estado") in ("fila", "renderizando")]
+        if not pend or time.time() > fim or tarefas.cancelado(t.id):
+            break
+        t.etapa(4, "esperando o motion %s terminar na fila" % (pend[0].get("tipo") or pend[0].get("id")))
+        time.sleep(1.0)
+        try:
+            q["motion"] = (ler(pid).get("motion") or [])
+        except Exception:
+            break
+    return q.get("motion") or []
+
+
+def arquivos_motion(q: dict, d: Path) -> tuple[dict, list[str]]:
+    """Os WebM dos motion graphics que EXISTEM, e um aviso para cada um que
+    nao existe (render falhou, Remotion ausente, arquivo apagado).
+
+    A regra e a condicao 3 do pedido: se o Node/Chromium do Remotion falhar
+    no computador do cliente, o VOX nao trava -- avisa e exporta sem esses
+    efeitos. Por isso aqui nada levanta erro; quem falta vira texto na barra
+    e no resultado da exportacao.
+    """
+    caminhos_motion: dict = {}
+    avisos: list[str] = []
+    for n, mo in enumerate(q.get("motion") or []):
+        mid = mo.get("id") or ("motion %d" % (n + 1))
+        f = d / "midia" / (mo.get("arquivo") or "")
+        if mo.get("arquivo") and f.exists() and mo.get("estado", "ok") == "ok":
+            caminhos_motion[mo.get("id")] = f
+        else:
+            if mo.get("estado") in ("fila", "renderizando"):
+                motivo = "ainda esta na fila de render; exporte de novo quando terminar"
+            else:
+                motivo = mo.get("erro") or "o render do Remotion nao existe"
+            avisos.append("motion %s (%s, %.1f-%.1fs) ficou de fora: %s"
+                          % (mid, mo.get("tipo") or "?", float(mo.get("t0") or 0),
+                             float(mo.get("t1") or 0), motivo))
+    return caminhos_motion, avisos
 
 
 def aplicar_rotacao_exif(caminho: Path) -> bool:
@@ -1593,7 +1774,8 @@ def previas_versoes(pid: str):
                                  "--pos", m["pos"],
                                  "--tamanho", str(int(m["tamanho"])),
                                  "--opacidade", str(float(m["opacidade"])),
-                                 "--largura", str(lv), "--altura", str(av))
+                                 "--largura", str(lv), "--altura", str(av),
+                                 *(["--instagram"] if m.get("instagram") else []))
                 if not marca_png.exists():
                     marca_png = None
 
@@ -1732,6 +1914,7 @@ def config():
     e = cofre.estado()
     return {**e, "modelo": ia.MODELO_PADRAO, "provedor": ia.Anthropic.nome,
             "consumo": ia.consumo(), "licenca": lic.estado(),
+            "remotion": remotion.estado(),
             "versao": versao.VERSAO}
 
 
@@ -1853,6 +2036,186 @@ def testar_chave():
         return {"ok": True, **ia.testar()}
     except ia.ErroIA as e:
         raise HTTPException(400, "%s %s" % (e, e.acao))
+
+
+# ------------------------------------------------- motion graphics (Remotion)
+@app.get("/api/remotion/estado")
+def remotion_estado():
+    """Aceite, pecas, instalacao em curso, chave (disfarcada), contador e
+    fila. Nunca renderiza nada: um render de teste contaria na licenca."""
+    return remotion.estado()
+
+
+@app.post("/api/remotion/ativar")
+def remotion_ativar(corpo: dict):
+    """Ativar = aceite registrado + download/instalacao como tarefa.
+
+    O aceite vem do checkbox da tela ("li e aceito"); sem ele, 400. A tarefa
+    da progresso por etapa e aceita cancelamento por /api/tarefas/{id}/cancelar
+    como qualquer outra. Repetir depois de falha ou cancelamento reaproveita
+    o que ja foi baixado.
+    """
+    try:
+        return remotion.instalar(bool(corpo.get("aceito")))
+    except remotion.ErroRemotion as e:
+        raise HTTPException(409 if e.codigo == "em_curso" else 400, str(e))
+
+
+@app.delete("/api/remotion")
+def remotion_remover():
+    """Desativar e remover: apaga tudo o que foi baixado e tira o aceite."""
+    r = remotion.remover()
+    if not r["ok"]:
+        raise HTTPException(500, "nao consegui apagar a pasta do Remotion: %s" % r["erro"])
+    return {**r, **remotion.estado()}
+
+
+@app.get("/api/projetos/{pid}/motion")
+def motion_estados(pid: str):
+    """Estado de cada motion do projeto (fila/renderizando/ok/falhou) com o
+    progresso do que esta renderizando. A tela consulta enquanto houver
+    pendente; item em `fila` que a fila nao conhece ficou de uma sessao
+    anterior e e marcado como falho, com o motivo."""
+    p = com_padroes(ler(pid))
+    fora = []
+    mudou = False
+    for m in p.get("motion") or []:
+        sit = remotion.FILA.situacao(m.get("id"))
+        if m.get("estado") in ("fila", "renderizando") and sit is None:
+            m["estado"] = "falhou"
+            m["erro"] = "o VOX foi fechado antes de o render terminar; peca o motion de novo"
+            mudou = True
+        # o project.json so muda no fim; "renderizando" (e o progresso) vem da fila
+        estado_m = m.get("estado")
+        if estado_m in ("fila", "renderizando") and sit and sit.get("estado") in ("fila", "renderizando"):
+            estado_m = sit["estado"]
+        fora.append({"id": m.get("id"), "tipo": m.get("tipo"), "t0": m.get("t0"), "t1": m.get("t1"),
+                     "arquivo": m.get("arquivo"), "estado": estado_m, "erro": m.get("erro"),
+                     "progresso": (sit or {}).get("progresso", 1.0 if m.get("estado") == "ok" else 0.0),
+                     "posicao": (sit or {}).get("posicao", 0)})
+    if mudou:
+        gravar(pid, p)
+    return {"motion": fora, "pendentes": sum(1 for m in fora if m["estado"] in ("fila", "renderizando")),
+            "versao": int(p.get("versao") or 0)}
+
+
+@app.post("/api/projetos/{pid}/motion/{mid}/render")
+def motion_rerender(pid: str, mid: str, corpo: dict | None = None):
+    """Renderiza de novo UM motion com a escala, rotacao e posicao atuais
+    (as alcas da tela). Entra na fila em segundo plano; ate terminar, o
+    preview mostra o WebM anterior com a diferenca aplicada em CSS e a
+    exportacao espera a fila. O arquivo antigo so e trocado quando o novo
+    fica pronto; se o render falhar, o antigo continua valendo."""
+    import cofre
+    corpo = corpo or {}
+    with _TRAVA_MOTION:
+        p = com_padroes(ler(pid))
+        d = proj_dir(pid)
+        m = next((x for x in p.get("motion") or [] if x.get("id") == mid), None)
+        if not m:
+            raise HTTPException(404, "motion %s nao existe neste projeto" % mid)
+        if not remotion.disponivel():
+            raise HTTPException(400, remotion.estado()["motivo"])
+        props = dict(m.get("props") or {})
+        for k in ("escala", "rot", "x", "y"):
+            if corpo.get(k) is not None:
+                m[k] = float(corpo[k])
+            if m.get(k) is not None:
+                props[k] = float(m[k])
+        props["rot"] = max(-180.0, min(180.0, float(props.get("rot") or 0.0)))
+        props["escala"] = max(0.2, min(3.0, float(props.get("escala") or 1.0)))
+        if props == (m.get("props") or {}) and m.get("estado") == "ok" and (d / "midia" / (m.get("arquivo") or "")).exists():
+            gravar(pid, p)
+            return {"ok": True, "igual": True, "motion": m, "versao": p["versao"]}
+        novo = remotion.novo_nome(m.get("tipo") or "titulo")
+        m.update({"estado": "fila", "erro": None, "props_pendentes": props, "arquivo_novo": novo})
+        gravar(pid, p)
+        try:
+            licenca = cofre.chave_remotion()
+        except Exception:
+            licenca = None
+        remotion.FILA.enfileirar(pid, mid, m.get("tipo") or "titulo", props, d / "midia" / novo, licenca)
+        return {"ok": True, "motion": m, "versao": p["versao"]}
+
+
+@app.post("/api/projetos/{pid}/motion")
+def motion_adicionar(pid: str, corpo: dict):
+    """Mesma ferramenta do chat, pela API (tela e smoke test)."""
+    d, ctx = _ctx_chat(pid)
+    try:
+        resumo, patch = ferramentas.executar("adicionar_motion", corpo or {}, ctx)
+    except ferramentas.ErroFerramenta as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "resumo": resumo, "motion": patch.get("motion")}
+
+
+def _motion_terminou(pid: str, mid: str, campos: dict) -> None:
+    """Callback da fila: grava o resultado no project.json, relendo do disco
+    para nao atropelar o que a pessoa editou enquanto o render rodava."""
+    with _TRAVA_MOTION:
+        try:
+            p = com_padroes(ler(pid))
+        except Exception:
+            return
+        for m in p.get("motion") or []:
+            if m.get("id") == mid:
+                antigo = m.get("arquivo")
+                refazendo = bool(m.get("props_pendentes"))
+                if campos.get("estado") == "ok":
+                    m.update({k: v for k, v in campos.items() if k not in ("arquivo", "props")})
+                    if campos.get("arquivo"):
+                        m["arquivo"] = campos["arquivo"]
+                    if campos.get("props"):
+                        m["props"] = campos["props"]
+                        # a posicao/escala/rotacao gravadas no WebM passam a ser as atuais
+                        for k in ("x", "y", "escala", "rot"):
+                            if k in m["props"]:
+                                m[k] = m["props"][k]
+                    if refazendo and antigo and antigo != m.get("arquivo"):
+                        try:
+                            (PROJETOS / pid / "midia" / antigo).unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                elif refazendo and antigo and (PROJETOS / pid / "midia" / antigo).exists():
+                    # o re-render falhou: o anterior continua valendo
+                    m["estado"] = "ok"
+                    m["erro"] = (campos.get("erro") or "o re-render falhou") + " (mantido o render anterior)"
+                else:
+                    m.update({k: v for k, v in campos.items() if k not in ("arquivo", "props")})
+                m.pop("props_pendentes", None)
+                m.pop("arquivo_novo", None)
+                break
+        else:
+            return
+        gravar(pid, p)
+
+
+_TRAVA_MOTION = threading.Lock()
+remotion.FILA.ao_terminar = _motion_terminou
+
+
+@app.post("/api/config/remotion/chave")
+def salvar_chave_remotion(corpo: dict):
+    """Guarda a chave de licenca do Remotion (plano Automators).
+
+    Nao ha como testar a chave sem gastar um render; o remotion.pro nao
+    expoe validacao. Por isso guardamos e dizemos isso na tela: a prova e o
+    render aparecer no painel do remotion.pro.
+    """
+    valor = (corpo.get("chave") or "").strip()
+    if not valor:
+        raise HTTPException(400, "Cole a chave de licenca do Remotion antes de salvar.")
+    try:
+        cofre.guardar_chave_remotion(valor)
+    except cofre.CofreIndisponivel as e:
+        raise HTTPException(500, str(e))
+    return {"ok": True, **remotion.estado()}
+
+
+@app.delete("/api/config/remotion/chave")
+def apagar_chave_remotion():
+    cofre.remover_chave_remotion()
+    return remotion.estado()
 
 
 # ===========================================================================
@@ -1980,9 +2343,37 @@ def _ctx_chat(pid: str):
                     "pessoa pode pedir ajustes." % r.get("id"))
         raise ferramentas.ErroFerramenta("tarefa desconhecida: %s" % nome)
 
+    def rosto_():
+        """Trilha de rosto para o layout inteligente (com cache)."""
+        return trilha_rosto(pid)
+
+    def preset_legenda():
+        """Params do estilo de legenda atual, para estimar a caixa dela."""
+        est = (estado["projeto"].get("legenda") or {}).get("estilo")
+        if not est:
+            return None
+        f = PRESETS_LEG / (str(est) + ".json")
+        if not f.exists():
+            return None
+        try:
+            base = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        base = base.get("params") if isinstance(base.get("params"), dict) else base
+        return {**base, **((estado["projeto"].get("legenda") or {}).get("ajustes") or {})}
+
+    def recarregar():
+        """Rele o project.json do disco. O agente usa ao cancelar: ele volta
+        o arquivo guardado no comeco da rodada e precisa que o `ctx` enxergue
+        o estado restaurado, nao o que ficou em memoria."""
+        estado["projeto"] = com_padroes(ler(pid))
+        return estado["projeto"]
+
     ctx = {"projeto": projeto, "palavras": palavras, "aplicar": aplicar,
            "gravar_palavra": gravar_palavra,
            "marcar_palavra": marcar_palavra, "tarefa": tarefa,
+           "recarregar": recarregar,
+           "rosto": rosto_, "preset_legenda": preset_legenda,
            # a pasta do projeto: as ferramentas precisam dela para medir
            # o audio da fonte e para guardar a pilha de desfazer
            "pasta": d}
@@ -2038,6 +2429,96 @@ def chat_historico(pid: str):
 def chat_limpar(pid: str):
     chat_ia.limpar(proj_dir(pid))
     return {"ok": True}
+
+
+# ===========================================================================
+# Editar com IA (agente).
+#
+# Mesmo `ctx` do chat Rapido, mesmas ferramentas por baixo. O que muda e
+# quem decide: um agente (Claude Agent SDK) que pesquisa, baixa imagem, usa
+# skills e ajudantes, e fala com a tela pelos mesmos eventos SSE. Tudo roda
+# no computador do cliente com a chave de API dele; nunca ha login.
+# ===========================================================================
+from agente import sessao as agente_sessao  # noqa: E402
+from agente import custo as agente_custo  # noqa: E402
+
+
+@app.get("/api/agente/estado")
+def agente_estado():
+    """Sem chave / sem motor: a tela mostra o motivo em vez de travar."""
+    return agente_sessao.estado()
+
+
+@app.get("/api/projetos/{pid}/agente/estimativa")
+def agente_estimativa(pid: str, pedido: str = ""):
+    d, ctx = _ctx_chat(pid)
+    return agente_custo.estimar(ctx["palavras"](), pedido)
+
+
+@app.post("/api/projetos/{pid}/agente")
+async def agente_rodar(pid: str, corpo: dict):
+    """Stream SSE de UMA rodada do agente."""
+    from fastapi.responses import StreamingResponse
+    texto = (corpo.get("texto") or "").strip()
+    if not texto:
+        raise HTTPException(400, "sem texto")
+    d, ctx = _ctx_chat(pid)
+    teto = corpo.get("teto_usd")
+    try:
+        teto = float(teto) if teto is not None else None
+    except (TypeError, ValueError):
+        raise HTTPException(400, "teto_usd invalido")
+    gerador = agente_sessao.correr(pid, d, ctx, texto, float(corpo.get("tempo") or 0),
+                                   teto_usd=teto, modelo=corpo.get("modelo") or None)
+    return StreamingResponse(gerador, media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache",
+                                      "X-Accel-Buffering": "no"})
+
+
+@app.post("/api/projetos/{pid}/agente/cancelar")
+async def agente_cancelar(pid: str):
+    return {"ok": await agente_sessao.cancelar(pid)}
+
+
+@app.post("/api/projetos/{pid}/agente/responder")
+def agente_responder(pid: str, corpo: dict):
+    """A pessoa respondeu a pergunta do agente (AskUserQuestion)."""
+    r = corpo.get("respostas")
+    if not isinstance(r, dict):
+        raise HTTPException(400, "respostas tem de ser um objeto {pergunta: resposta}")
+    if not agente_sessao.responder(pid, r):
+        raise HTTPException(409, "nao ha pergunta aberta nesta rodada")
+    return {"ok": True}
+
+
+@app.get("/api/projetos/{pid}/agente")
+def agente_historico(pid: str):
+    return {"mensagens": agente_sessao.historico(proj_dir(pid))}
+
+
+@app.delete("/api/projetos/{pid}/agente")
+def agente_limpar(pid: str):
+    agente_sessao.limpar(proj_dir(pid))
+    return {"ok": True}
+
+
+@app.get("/api/elementos-3d")
+def elementos_3d():
+    from agente import tres_d
+    return {"elementos": tres_d.catalogo()}
+
+
+@app.get("/api/elementos-3d/{nome}")
+def elemento_3d_arquivo(nome: str):
+    """Os .webm (com alfa) e o .json de um elemento 3D, para o preview tocar
+    a animacao de verdade em vez do poster parado."""
+    from agente import tres_d
+    if "/" in nome or "\\" in nome or ".." in nome or not nome.endswith((".webm", ".json")):
+        raise HTTPException(404, nome)
+    f = tres_d.PASTA / nome
+    if not f.exists():
+        raise HTTPException(404, nome)
+    return FileResponse(f)
 
 
 @app.post("/api/projetos/{pid}/prompt")

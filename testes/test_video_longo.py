@@ -360,34 +360,61 @@ def test_pendente_diz_quanto_falta(tmp_path):
     assert p["blocos"] == 4 and p["prontos"] == 1 and p["fracao"] == 0.25
 
 
+class _PcmFalso:
+    """Duble do Popen do ffmpeg: devolve PCM s16le mono 16 kHz com um
+    silencio de 1,0 a 2,5 s dentro de 4 s de "som"."""
+
+    def __init__(self, *a, **k):
+        import numpy as np
+        hz = 16000
+        sinal = (np.ones(hz * 4) * 8000).astype(np.int16)
+        sinal[int(1.0 * hz):int(2.5 * hz)] = 0
+        self._dados = sinal.tobytes()
+        self._pos = 0
+        self.returncode = 0
+        import io
+        self.stdout = self
+
+    def read(self, n):
+        b = self._dados[self._pos:self._pos + n]; self._pos += n
+        return b
+
+    def wait(self, timeout=None):
+        return 0
+
+    def poll(self):
+        return 0
+
+    def kill(self):
+        pass
+
+
 def test_silencios_usa_o_cache_e_nao_roda_o_ffmpeg_de_novo(tmp_path, monkeypatch):
-    """93 segundos por analise num video de 30 min: repetir isso e caro."""
+    """O audio e decodificado UMA vez por arquivo (envelope de picos em
+    cache); qualquer limiar ou minimo depois disso sai sem ffmpeg. Antes,
+    cada combinacao de parametros era uma passada inteira pelo arquivo:
+    8 a 13 min num video de 30 min, tres vezes numa rodada do agente."""
     import motor
 
     src = tmp_path / "v.mp4"
     src.write_bytes(b"nao e video, o ffmpeg nao vai ser chamado")
-    cache = tmp_path / "analise.json"
-
+    cache = tmp_path / "analise" / "silencios.json"
     chamou = {"n": 0}
 
-    class R:
-        returncode = 0
-        stderr = "[silencedetect] silence_start: 1.0\nsilence_end: 2.5"
-        stdout = ""
-
-    def falso(*a, **k):
+    def popen(*a, **k):
         chamou["n"] += 1
-        return R()
-
-    monkeypatch.setattr(motor, "ff_ao_vivo", falso)
-    primeiro = motor.silencios(src, -32.0, 0.8, cache=cache)
-    segundo = motor.silencios(src, -32.0, 0.8, cache=cache)
+        return _PcmFalso()
+    monkeypatch.setattr(motor.subprocess, "Popen", popen)
+    primeiro = motor.silencios(src, -32.0, 0.8, duracao=4.0, cache=cache)
+    segundo = motor.silencios(src, -32.0, 0.8, duracao=4.0, cache=cache)
     assert primeiro == segundo == [[1.0, 2.5]]
     assert chamou["n"] == 1, "nao aproveitou o cache"
+    assert (cache.parent / "envelope.npz").exists()
 
-    # parametro diferente: tem de medir de novo
-    motor.silencios(src, -40.0, 0.8, cache=cache)
-    assert chamou["n"] == 2
+    # parametro diferente: NAO decodifica de novo -- e a razao de existir o envelope
+    assert motor.silencios(src, -40.0, 0.8, duracao=4.0, cache=cache) == [[1.0, 2.5]]
+    assert motor.silencios(src, -32.0, 2.0, duracao=4.0, cache=cache) == []     # minimo maior que o silencio
+    assert chamou["n"] == 1
 
 
 def test_cache_de_silencio_morre_quando_o_arquivo_muda(tmp_path, monkeypatch):
@@ -395,19 +422,18 @@ def test_cache_de_silencio_morre_quando_o_arquivo_muda(tmp_path, monkeypatch):
 
     src = tmp_path / "v.mp4"
     src.write_bytes(b"primeiro")
-    cache = tmp_path / "analise.json"
+    cache = tmp_path / "analise" / "silencios.json"
     chamou = {"n": 0}
 
-    class R:
-        returncode = 0
-        stderr = "silence_start: 1.0\nsilence_end: 2.0"
-        stdout = ""
-
-    monkeypatch.setattr(motor, "ff_ao_vivo",
-                        lambda *a, **k: (chamou.__setitem__("n", chamou["n"] + 1), R())[1])
-    motor.silencios(src, -32.0, 0.8, cache=cache)
-    src.write_bytes(b"outro video completamente diferente")
-    motor.silencios(src, -32.0, 0.8, cache=cache)
+    def popen(*a, **k):
+        chamou["n"] += 1
+        return _PcmFalso()
+    monkeypatch.setattr(motor.subprocess, "Popen", popen)
+    motor.silencios(src, -32.0, 0.8, duracao=4.0, cache=cache)
+    import os, time
+    src.write_bytes(b"outro video completamente diferente, maior")
+    os.utime(src, (time.time() + 5, time.time() + 5))
+    motor.silencios(src, -32.0, 0.8, duracao=4.0, cache=cache)
     assert chamou["n"] == 2, "serviu cache de outro arquivo"
 
 

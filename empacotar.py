@@ -44,6 +44,15 @@ NOME = "VOX-Videos"
 # O que o cliente precisa receber. Caminho relativo a raiz.
 INCLUIR = [
     "backend", "motor", "presets", "_fontes", "_elementos/icones",
+    # Editar com IA: elementos 3D (webm com alfa + json da face) e a pasta
+    # do agente (prompt, skills com licenca conferida, LICENCAS.md)
+    "_elementos/3d", "_agente",
+    # Motion graphics (Remotion): o VOX NAO distribui o Remotion. Vai so o
+    # NOSSO codigo (composicoes, package.json + lock, scripts); Node, pacotes
+    # do Remotion e Chrome sao baixados pelo usuario ao ativar (remotion.py).
+    "_remotion/src", "_remotion/public", "_remotion/package.json",
+    "_remotion/package-lock.json", "_remotion/bundle.mjs", "_remotion/render.cjs",
+    "_remotion/remotion.config.ts", "_remotion/tsconfig.json", "_remotion/LICENCAS.md",
     "frontend/dist",
     "vox.pyw",
     "INSTALAR.bat", "START-VOX-VIDEOS.bat", "STOP-VOX-VIDEOS.bat",
@@ -75,7 +84,9 @@ JAMAIS = {
 # forma de quebrar a propria instalacao.
 SEM_USO = {
     "rembg", "scipy", "scipy.libs", "skimage", "numba", "llvmlite",
-    "networkx", "pymatting", "pooch", "jsonschema",
+    "networkx", "pymatting", "pooch",
+    # `jsonschema` SAIU desta lista em 10/10/2026: o mcp (Claude Agent SDK)
+    # o importa na carga. Com ele cortado, "Editar com IA" morria no import.
     "gradio", "gradio_client", "aiohttp", "watchdog",
     # NAO acrescente `click` nem `tqdm` aqui. Eles parecem dependencia de
     # CLI do rembg, e nao sao: o uvicorn importa `click` no topo do
@@ -265,6 +276,21 @@ def conferir(destino: Path, permitir_exemplo: bool = False) -> None:
     if list(destino.rglob("isnet-general-use*")):
         erros.append("isnet-general-use entrou no pacote (nada o usa)")
 
+    # Editar com IA: o motor do agente tem de viajar junto (o cliente nao
+    # instala nada), e nada que o cliente ve pode chamar o produto de
+    # terceiro pelo nome -- a marca permitida e "powered by Claude".
+    if sp.exists():
+        exe = sp / "claude_agent_sdk" / "_bundled" / "claude.exe"
+        if not exe.exists():
+            erros.append("o motor do Editar com IA (claude_agent_sdk/_bundled/claude.exe) "
+                         "nao entrou no pacote")
+        for dep in ("claude_agent_sdk", "mcp", "jsonschema", "anyio"):
+            if not (sp / dep).exists():
+                erros.append("dependencia do Editar com IA faltando: " + dep)
+    erros += conferir_skills(destino / "_agente")
+    erros += conferir_marca(destino)
+    erros += conferir_remotion(destino / "_remotion")
+
     # O segredo de exemplo nao pode sair daqui: com ele, qualquer pessoa
     # que leia o codigo emite a propria chave.
     lic = destino / "backend" / "licenca.py"
@@ -278,6 +304,108 @@ def conferir(destino: Path, permitir_exemplo: bool = False) -> None:
             print("      ERRO: %s" % e)
         raise SystemExit("pacote abortado")
     print("      ok")
+
+
+# Licencas que permitem redistribuir a skill dentro de um produto vendido.
+# CC-BY-SA, GPL e AGPL ficam FORA de proposito: herdariam a licenca ou
+# obrigariam a abrir o codigo do editor.
+LICENCAS_OK = {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC",
+               "CC0-1.0", "CC-BY-4.0", "Unlicense"}
+
+
+def _licenca_da_skill(pasta: Path) -> str | None:
+    """`license:` do cabecalho YAML do SKILL.md, ou o nome no arquivo LICENSE."""
+    sk = pasta / "SKILL.md"
+    if sk.exists():
+        t = sk.read_text(encoding="utf-8", errors="ignore")
+        if t.startswith("---"):
+            cab = t.split("---", 2)[1]
+            for linha in cab.splitlines():
+                if linha.strip().lower().startswith("license:"):
+                    return linha.split(":", 1)[1].strip().strip("\"'")
+    for nome in ("LICENSE", "LICENSE.md", "LICENSE.txt", "LICENCA", "LICENCA.md"):
+        f = pasta / nome
+        if f.exists():
+            t = f.read_text(encoding="utf-8", errors="ignore")[:600].lower()
+            if "mit license" in t:
+                return "MIT"
+            if "apache license" in t and "2.0" in t:
+                return "Apache-2.0"
+            if "bsd" in t and "redistribution" in t:
+                return "BSD-3-Clause" if "neither the name" in t else "BSD-2-Clause"
+            if "isc license" in t:
+                return "ISC"
+            if "cc0" in t or "creativecommons.org/publicdomain/zero" in t:
+                return "CC0-1.0"
+            if "unlicense" in t:
+                return "Unlicense"
+            return "desconhecida"
+    return None
+
+
+def conferir_skills(pasta_agente: Path) -> list[str]:
+    """FALHA o pacote se alguma skill nao tem licenca redistribuivel.
+
+    E aqui que o pedido "confira a licenca de cada uma antes de incluir" vira
+    barreira, e nao lembrete: uma skill copiada do GitHub sem LICENSE e
+    'todos os direitos reservados', e nao pode viajar no instalador.
+    """
+    erros = []
+    skills = pasta_agente / ".claude" / "skills"
+    if not skills.exists():
+        return erros
+    for d in sorted(skills.iterdir()):
+        if not d.is_dir():
+            continue
+        if not (d / "SKILL.md").exists():
+            erros.append("skill %s sem SKILL.md" % d.name)
+            continue
+        lic = _licenca_da_skill(d)
+        if lic is None:
+            erros.append("skill %s SEM licenca: acrescente `license:` no SKILL.md ou um "
+                         "arquivo LICENSE (ver _agente/LICENCAS.md)" % d.name)
+        elif lic not in LICENCAS_OK:
+            erros.append("skill %s com licenca '%s', que nao permite redistribuir no "
+                         "instalador (aceitas: %s)" % (d.name, lic, ", ".join(sorted(LICENCAS_OK))))
+    return erros
+
+
+def conferir_remotion(pasta: Path) -> list[str]:
+    """O VOX nao distribui o Remotion: Node, pacotes, Chrome e site compilado
+    NAO podem estar no pacote. O nosso codigo (que o usuario compila ao
+    ativar) tem de estar."""
+    erros = []
+    for rel, nome in (("node", "Node.js"), ("runtime", "runtime do Remotion"), ("chrome", "Chrome Headless Shell"),
+                      ("site", "site compilado do Remotion"), ("node_modules", "node_modules do Remotion")):
+        if (pasta / rel).exists():
+            erros.append("o VOX nao distribui o Remotion, mas %s entrou no pacote (_remotion/%s)" % (nome, rel))
+    for rel in ("src", "package.json", "package-lock.json", "bundle.mjs", "render.cjs"):
+        if not (pasta / rel).exists():
+            erros.append("Remotion: falta o nosso %s em _remotion/ (o usuario compila a partir dele)" % rel)
+    return erros
+
+
+def conferir_marca(destino: Path) -> list[str]:
+    """Nada que o cliente ve pode dizer "Claude Code". O que e permitido e
+    "powered by Claude". O SDK em si (site-packages) fica de fora da busca:
+    e codigo do fornecedor, nao texto nosso."""
+    erros = []
+    alvos = [destino / "frontend" / "dist", destino / "backend", destino / "_agente",
+             destino / "README.md", destino / "TERMOS.md"]
+    for raiz in alvos:
+        if not raiz.exists():
+            continue
+        arquivos = [raiz] if raiz.is_file() else [
+            f for f in raiz.rglob("*") if f.suffix in (".js", ".html", ".py", ".md", ".txt", ".json")]
+        for f in arquivos:
+            try:
+                t = f.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            if "Claude Code" in t:
+                erros.append("texto 'Claude Code' em %s (use 'powered by Claude')"
+                             % f.relative_to(destino))
+    return erros
 
 
 def injetar_segredo(destino: Path, permitir_exemplo: bool) -> None:

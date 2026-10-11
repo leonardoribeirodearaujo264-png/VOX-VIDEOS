@@ -99,8 +99,26 @@ def _larg(d: ImageDraw.ImageDraw, txt: str, f) -> int:
     return int(d.textlength(txt, font=f))
 
 
+def desenhar_instagram(d: ImageDraw.ImageDraw, x: int, cy: int, g: int, cor) -> None:
+    """Glifo simplificado de camera (quadrado arredondado, circulo, ponto),
+    desenhado por nos: nao e a logo oficial da Meta. As proporcoes sao as
+    MESMAS do <svg> do preview (frontend/src/componentes/Preview.jsx):
+    viewBox 100, moldura 4.5..95.5 raio 28 traco 9, circulo r 23, ponto
+    (72, 28) r 7."""
+    k = g / 100.0
+    tr = max(2, int(round(9 * k)))
+    top = cy - g // 2
+    d.rounded_rectangle((x + 4.5 * k, top + 4.5 * k, x + 95.5 * k, top + 95.5 * k),
+                        radius=int(28 * k), outline=cor, width=tr)
+    d.ellipse((x + 50 * k - 23 * k, top + 50 * k - 23 * k, x + 50 * k + 23 * k, top + 50 * k + 23 * k),
+              outline=cor, width=tr)
+    d.ellipse((x + 72 * k - 7 * k, top + 28 * k - 7 * k, x + 72 * k + 7 * k, top + 28 * k + 7 * k),
+              fill=cor)
+
+
 def montar_chip(estilo: str, arroba: str, size: int, cor: str, cor_fundo: str,
-                fonte: str, logo: Path | None, sublinha: str) -> Image.Image:
+                fonte: str, logo: Path | None, sublinha: str,
+                instagram: bool = False) -> Image.Image:
     """Desenha so a marca, num canvas justo. O posicionamento vem depois."""
     rgb_t, rgb_f = _rgb(cor), _rgb(cor_fundo)
     nome_fonte = fonte
@@ -116,6 +134,9 @@ def montar_chip(estilo: str, arroba: str, size: int, cor: str, cor_fundo: str,
 
     ic = None
     ic_w = 0
+    # glifo do Instagram, opcional, antes do texto (mesmo tamanho da letra)
+    glifo = int(size * 1.0) if (instagram and estilo != "logo") else 0
+    glifo_gap = int(size * 0.32) if glifo else 0
     if estilo == "logo" and logo and logo.exists():
         ic = Image.open(logo).convert("RGBA")
         r = (size * 1.35) / ic.height
@@ -129,7 +150,7 @@ def montar_chip(estilo: str, arroba: str, size: int, cor: str, cor_fundo: str,
     ponto = int(size * 0.34) if estilo == "selo" else 0
     ponto_gap = int(size * 0.34) if ponto else 0
 
-    corpo_w = ic_w + max(tw, sw) + ponto + ponto_gap
+    corpo_w = ic_w + max(tw, sw) + ponto + ponto_gap + glifo + glifo_gap
     pw = corpo_w + pad_x * 2
     ph = th + pad_y * 2 + (int(size * 0.72) if fs else 0)
     if estilo == "barra":
@@ -163,6 +184,10 @@ def montar_chip(estilo: str, arroba: str, size: int, cor: str, cor_fundo: str,
         img.alpha_composite(ic, (x, oy + (ph - ic.height) // 2))
         x += ic_w
 
+    if glifo:
+        desenhar_instagram(d, x, centro_y, glifo, (*rgb_t, 255))
+        x += glifo + glifo_gap
+
     # ---- texto ----
     if estilo == "neon":
         brilho = Image.new("RGBA", img.size, (0, 0, 0, 0))
@@ -194,7 +219,7 @@ def montar_chip(estilo: str, arroba: str, size: int, cor: str, cor_fundo: str,
 
 
 def posicionar(chip: Image.Image, pos: str, opac: float,
-               x: float | None = None, y: float | None = None):
+               x: float | None = None, y: float | None = None, rot: float = 0.0):
     """Coloca o chip no canvas.
 
     Dois modos: por canto (os quatro presets) ou por coordenada livre, quando
@@ -208,6 +233,10 @@ def posicionar(chip: Image.Image, pos: str, opac: float,
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     chip = chip.copy()
     chip.putalpha(chip.getchannel("A").point(lambda a: int(a * opac)))
+    if abs(float(rot or 0)) > 0.01:
+        # girado em torno do proprio centro, como o preview (CSS rotate);
+        # sentido horario positivo, igual ao `rot` das outras camadas
+        chip = chip.rotate(-float(rot), expand=True, resample=Image.BICUBIC)
     pw, ph = chip.size
 
     if x is not None and y is not None:
@@ -237,6 +266,7 @@ def main() -> None:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--arroba", default="")
     ap.add_argument("--estilo", default="pilula", choices=sorted(ESTILOS))
+    ap.add_argument("--rot", type=float, default=0.0, help="rotacao em graus (horario)")
     ap.add_argument("--pos", default="sup-esq",
                     choices=["sup-esq", "sup-dir", "inf-esq", "inf-dir"])
     ap.add_argument("--tamanho", type=int, default=34)
@@ -246,6 +276,8 @@ def main() -> None:
     ap.add_argument("--fonte", default="Montserrat ExtraBold")
     ap.add_argument("--sublinha", default="")
     ap.add_argument("--logo", type=Path, default=None)
+    ap.add_argument("--instagram", action="store_true",
+                    help="glifo simplificado de camera antes do @ (desenho nosso)")
     ap.add_argument("--x", type=float, default=None,
                     help="centro do chip, fracao da largura (ignora --pos)")
     ap.add_argument("--y", type=float, default=None,
@@ -271,8 +303,8 @@ def main() -> None:
         raise SystemExit("sem --arroba nao ha o que escrever")
 
     chip = montar_chip(estilo, a.arroba, a.tamanho, a.cor, a.cor_fundo,
-                       a.fonte, a.logo, a.sublinha)
-    img, caixa = posicionar(chip, a.pos, a.opacidade, a.x, a.y)
+                       a.fonte, a.logo, a.sublinha, instagram=a.instagram)
+    img, caixa = posicionar(chip, a.pos, a.opacidade, a.x, a.y, rot=a.rot)
     a.out.parent.mkdir(parents=True, exist_ok=True)
     img.save(a.out)
 

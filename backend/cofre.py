@@ -106,6 +106,27 @@ def disfarce(valor: str | None = None) -> str | None:
     return "%s...%s" % (prefixo, v[-4:])
 
 
+# ------------------------------------------------------ licenca Remotion ----
+CONTA_REMOTION = "remotion_license_key"
+
+
+def chave_remotion() -> str | None:
+    """Chave de licenca do Remotion (plano Automators): vai no `licenseKey`
+    do render para o remotion.pro contar os renders. So o backend le."""
+    return _ler(CONTA_REMOTION)
+
+
+def guardar_chave_remotion(valor: str) -> None:
+    valor = (valor or "").strip()
+    if not valor:
+        raise ValueError("chave vazia")
+    _gravar(CONTA_REMOTION, valor)
+
+
+def remover_chave_remotion() -> bool:
+    return _remover(CONTA_REMOTION)
+
+
 # -------------------------------------------------------------- licenca ----
 def licenca() -> str | None:
     return _ler(CONTA_LICENCA)

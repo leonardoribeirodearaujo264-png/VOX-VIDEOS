@@ -82,6 +82,11 @@ FORMATOS = {
 }
 
 
+# Palavras que ainda cabem numa leitura inteira da transcricao (~10 min de
+# fala). Acima disso, `ler_transcricao` exige t0/t1.
+LIMITE_PALAVRAS = 1500
+
+
 class ErroFerramenta(RuntimeError):
     """Erro que volta PARA O MODELO corrigir, sem derrubar o editor."""
 
@@ -97,8 +102,13 @@ def _catalogo() -> list[dict]:
         {
             "nome": "ler_transcricao", "onde": "backend",
             "desc": "Le a transcricao do video com tempo por palavra. "
-                    "Use antes de decidir cortes ou de colocar elementos.",
-            "args": {"type": "object", "properties": {}},
+                    "Use antes de decidir cortes ou de colocar elementos. "
+                    "Em video longo (mais de ~10 min) leia POR TRECHO, "
+                    "passando t0 e t1 em segundos (ate ~7 min por vez): a "
+                    "transcricao inteira nao cabe numa resposta.",
+            "args": {"type": "object", "properties": {
+                "t0": {"type": "number", "description": "inicio do trecho, em segundos"},
+                "t1": {"type": "number", "description": "fim do trecho, em segundos"}}},
         },
         {
             "nome": "ler_timeline", "onde": "backend",
@@ -165,15 +175,20 @@ def _catalogo() -> list[dict]:
         {
             "nome": "adicionar_elemento", "onde": "backend",
             "desc": "Poe um icone grafico na tela entre dois instantes. "
-                    "x e y sao o centro, em fracao da tela; y=0 e o topo. "
-                    "Evite o meio (rosto) e a parte de baixo (legenda).",
+                    "x e y (centro, fracao da tela; y=0 e o topo) sao OPCIONAIS: "
+                    "sem eles o layout inteligente escolhe o lugar livre (acima da "
+                    "cabeca, ao lado do rosto, terco de cima) usando a trilha de "
+                    "rosto; com eles, a posicao e respeitada se nao tapar rosto/"
+                    "legenda, senao e movida (o retorno diz para onde).",
             "args": {"type": "object", "properties": {
                 "icone": {"type": "string", "enum": icones},
                 "t0": {"type": "number"}, "t1": {"type": "number"},
                 "x": {"type": "number", "minimum": 0, "maximum": 1},
                 "y": {"type": "number", "minimum": 0, "maximum": 1},
                 "cor": {"type": "string", "description": "hex RRGGBB"},
-                "tamanho": {"type": "integer", "minimum": 40, "maximum": 500}},
+                "tamanho": {"type": "integer", "minimum": 40, "maximum": 500},
+                "forcar_posicao": {"type": "boolean", "description": "true so quando a pessoa mandou "
+                                   "por exatamente em x,y mesmo tapando rosto/legenda"}},
                 "required": ["icone", "t0", "t1"]},
         },
         {
@@ -319,6 +334,44 @@ def _catalogo() -> list[dict]:
                 "id": {"type": "string"}}, "required": ["id"]},
         },
 
+        # --------------------------------------------- motion graphics ----
+        {
+            "nome": "adicionar_motion", "onde": "backend",
+            "desc": "Motion graphics animado (Remotion) por cima do video, entre t0 "
+                    "e t1. tipos: 'titulo' (texto grande com entrada pop/subir/"
+                    "digitar; args texto, subtexto, entrada), 'lower_third' "
+                    "(nome + cargo deslizando da lateral; args nome, cargo), "
+                    "'contador' (numero que sobe; args de, ate, prefixo, sufixo, "
+                    "legenda) e 'card' (caixa com titulo, texto e rodape/fonte). "
+                    "x,y = centro em fracao da tela. O render entra numa FILA em "
+                    "segundo plano (3 s de animacao levam ~20 s) e aparece na "
+                    "timeline quando termina; conta como 1 render na licenca do "
+                    "Remotion da pessoa. Nao espere por ele: siga editando.",
+            "args": {"type": "object", "properties": {
+                "tipo": {"type": "string", "enum": ["titulo", "lower_third", "contador", "card"]},
+                "t0": {"type": "number"}, "t1": {"type": "number"},
+                "texto": {"type": "string"}, "subtexto": {"type": "string"},
+                "entrada": {"type": "string", "enum": ["pop", "subir", "digitar"]},
+                "nome": {"type": "string"}, "cargo": {"type": "string"},
+                "de": {"type": "number"}, "ate": {"type": "number"},
+                "prefixo": {"type": "string"}, "sufixo": {"type": "string"},
+                "legenda": {"type": "string"}, "titulo": {"type": "string"},
+                "rodape": {"type": "string"},
+                "x": {"type": "number", "minimum": 0, "maximum": 1},
+                "y": {"type": "number", "minimum": 0, "maximum": 1},
+                "forcar_posicao": {"type": "boolean"},
+                "cor": {"type": "string", "description": "hex RRGGBB"},
+                "cor_destaque": {"type": "string", "description": "hex RRGGBB"},
+                "escala": {"type": "number", "minimum": 0.3, "maximum": 2.5}},
+                "required": ["tipo", "t0", "t1"]},
+        },
+        {
+            "nome": "remover_motion", "onde": "backend",
+            "desc": "Remove um motion graphics pelo id (ver ler_timeline).",
+            "args": {"type": "object", "properties": {"id": {"type": "string"}},
+                     "required": ["id"]},
+        },
+
         # -------------------------------------------------------- desfazer --
         {
             "nome": "desfazer", "onde": "backend",
@@ -385,7 +438,17 @@ def catalogo() -> list[dict]:
     global CATALOGO
     if CATALOGO is None:
         CATALOGO = _catalogo()
-    return CATALOGO
+    # Motion graphics (Remotion) e opcional e instalado pelo usuario: sem ele
+    # ativado, as ferramentas nem aparecem para o modelo -- oferecer um efeito
+    # que nao existe seria uma promessa falsa na conversa.
+    try:
+        import remotion
+        tem_motion = remotion.disponivel()
+    except Exception:
+        tem_motion = False
+    if tem_motion:
+        return CATALOGO
+    return [x for x in CATALOGO if x["nome"] not in ("adicionar_motion", "remover_motion")]
 
 
 def para_api() -> list[dict]:
@@ -621,9 +684,167 @@ def _mudou(a: dict, b: dict) -> list[str]:
 # desfazer. Uma leitura nao pode empilhar: se `ler_timeline` gravasse o
 # estado atual no topo da pilha depois de um corte feito no navegador, o
 # desfazer pularia esse corte e voltaria dois passos.
+def ocupadas_em(p: dict, t0: float, t1: float, ignorar: str | None = None,
+                larg: int = 1080, alt: int = 1920) -> list[list[float]]:
+    """Caixas [x,y,w,h] (fracao) das camadas que estao na tela em algum
+    instante de [t0,t1] -- icones, imagens, 3D e motion. Para o layout
+    inteligente nao sobrepor camadas."""
+    fora = []
+    def cruza(a, b):
+        return not (float(b) <= t0 or float(a) >= t1)
+    for e in p.get("elementos") or []:
+        if e.get("id") == ignorar or not cruza(e.get("t0", 0), e.get("t1", 0)):
+            continue
+        if e.get("arquivo"):
+            w = float(e.get("escala", 0.8)); h = w * 0.36 * (larg / alt)   # cartao: ~1000x360
+        else:
+            w = float(e.get("tamanho", 180)) / larg; h = float(e.get("tamanho", 180)) / alt
+        fora.append([float(e.get("x", 0.5)) - w / 2, float(e.get("y", 0.3)) - h / 2, w, h])
+    for e in p.get("elementos3d") or []:
+        if e.get("id") == ignorar or not cruza(e.get("t0", 0), e.get("t1", 0)):
+            continue
+        w = float(e.get("escala", 0.42)); h = w * (larg / alt)
+        fora.append([float(e.get("x", 0.5)) - w / 2, float(e.get("y", 0.32)) - h / 2, w, h])
+    for m in p.get("motion") or []:
+        if m.get("id") == ignorar or not cruza(m.get("t0", 0), m.get("t1", 0)):
+            continue
+        pr = m.get("props") or {}
+        tipo = m.get("tipo")
+        w, h = {"titulo": (0.9, 0.18), "lower_third": (0.6, 0.12), "contador": (0.7, 0.2),
+                "card": (float(pr.get("largura_frac", 0.86)), 0.22)}.get(tipo, (0.6, 0.15))
+        fora.append([float(m.get("x", pr.get("x", 0.5))) - w / 2, float(m.get("y", pr.get("y", 0.3))) - h / 2, w, h])
+    return fora
+
+
+def posicionar(ctx: dict, p: dict, t0: float, t1: float, w: float, h: float,
+               preferido=None, forcar: bool = False, ignorar: str | None = None) -> dict:
+    """Layout inteligente para uma camada nova de w x h (fracao), entre t0 e
+    t1: rosto (trilha, se houver), legenda, areas seguras e as outras
+    camadas. Devolve o dict de arranjo.encaixar + `nota` em portugues para
+    a resposta do modelo."""
+    import arranjo
+    import rosto as _rosto
+    larg, alt = {"16:9": (1920, 1080), "1:1": (1080, 1080)}.get(p.get("formato") or "9:16", (1080, 1920))
+    trilha = None
+    try:
+        trilha = ctx["rosto"]() if ctx.get("rosto") else None
+    except Exception:
+        trilha = None
+    # margem de 4%: a uniao de 3-5 s de rosto que se mexe ja e generosa; com
+    # 8% nao sobrava "acima da cabeca" em 9:16 e tudo ia para o lado
+    caixa_rosto = _rosto.uniao(trilha, t0, t1, margem=0.04) if trilha else None
+    preset = None
+    try:
+        preset = ctx["preset_legenda"]() if ctx.get("preset_legenda") else None
+    except Exception:
+        preset = None
+    legenda = arranjo.caixa_legenda(preset, (larg, alt)) if (p.get("legenda") or {}).get("ativa", True) else None
+    r = arranjo.encaixar(w, h, tela=(larg, alt), rosto=caixa_rosto, legenda=legenda,
+                         ocupadas=ocupadas_em(p, t0, t1, ignorar, larg, alt),
+                         preferido=preferido, forcar=forcar)
+    notas = []
+    if r.get("rosto_suposto"):
+        notas.append("sem trilha de rosto: supus a pessoa no meio")
+    if r["modo"] == "reduzido":
+        notas.append("reduzido a %d%% para nao tapar o rosto nem a legenda" % int(r["escala"] * 100))
+    elif r["modo"] == "sem_espaco":
+        notas.append("NAO ha espaco livre nesse trecho: ficou no terco de cima, reduzido; "
+                     "considere um destaque breve (1,5-3 s) ou outro trecho")
+    elif r["regiao"] != "preferido" and preferido:
+        notas.append("a posicao pedida tapava o rosto/legenda; movi para %s" % r["regiao"])
+    r["nota"] = "; ".join(notas)
+    return r
+
+
+def _adicionar_motion(args: dict, p: dict, dur: float, ctx: dict) -> tuple[str, dict]:
+    """Renderiza o motion com o Remotion e grava o item em `motion`.
+
+    O render acontece AQUI, sincrono, porque o item so existe se o arquivo
+    existe: um motion sem WebM e um efeito que a pessoa ve na timeline e
+    nao sai no video. Se o Remotion falhar, a ferramenta devolve o erro em
+    portugues e NADA e gravado -- o modelo escolhe outro caminho.
+    """
+    import cofre
+    import remotion
+    tipo = str(args.get("tipo") or "")
+    if tipo not in remotion.TIPOS:
+        raise ErroFerramenta("tipo de motion '%s' nao existe; use %s" % (tipo, ", ".join(remotion.TIPOS)))
+    t0 = _faixa(args.get("t0"), 0, dur or 1e6)
+    t1 = _faixa(args.get("t1"), 0, dur or 1e6)
+    if t0 is None or t1 is None or t1 - t0 < 1.0:
+        raise ErroFerramenta("tempos invalidos: t0=%r t1=%r. O motion precisa durar pelo menos "
+                             "1 s e caber nos %.1fs do video." % (t0, t1, dur))
+    if t1 - t0 > 30:
+        raise ErroFerramenta("motion de %.0f s e longo demais (maximo 30 s): divida em dois." % (t1 - t0))
+    larg, alt = {"16:9": (1920, 1080), "1:1": (1080, 1080)}.get(p.get("formato") or "9:16", (1080, 1920))
+    fps = int(float((p.get("video") or {}).get("fps") or 30)) or 30
+    fps = min(60, max(24, fps))
+    y_padrao = {"lower_third": 0.86, "card": 0.5}.get(tipo, 0.3)
+    tam_mo = {"titulo": (0.9, 0.18), "lower_third": (0.6, 0.12), "contador": (0.7, 0.2),
+              "card": (0.86, 0.22)}[tipo]
+    pref = (args.get("x"), args.get("y"))
+    pref = (float(pref[0]), float(pref[1])) if all(isinstance(v, (int, float)) for v in pref) else None
+    if tipo == "lower_third" and pref is None:
+        pref = (0.5, y_padrao)          # lower third vive embaixo por definicao
+    arr = posicionar(ctx, p, t0, t1, tam_mo[0], tam_mo[1], preferido=pref,
+                     forcar=bool(args.get("forcar_posicao")) or tipo == "lower_third")
+    props = {"largura": larg, "altura": alt, "segundos": round(t1 - t0, 3), "fps": fps,
+             "x": arr["x"], "y": arr["y"],
+             "cor": _hex(args.get("cor"), "FFFFFF"),
+             "corDestaque": _hex(args.get("cor_destaque"), "FFD400"),
+             "escala": _faixa(args.get("escala"), 0.3, 2.5, float, 1.0),
+             "rot": 0.0}
+    if tipo == "titulo":
+        texto = str(args.get("texto") or "").strip()
+        if not texto:
+            raise ErroFerramenta("titulo precisa de `texto`")
+        props.update(texto=texto[:60], subtexto=str(args.get("subtexto") or "")[:60],
+                     entrada=args.get("entrada") if args.get("entrada") in ("pop", "subir", "digitar") else "pop")
+    elif tipo == "lower_third":
+        nome_ = str(args.get("nome") or args.get("texto") or "").strip()
+        if not nome_:
+            raise ErroFerramenta("lower_third precisa de `nome`")
+        props.update(nome=nome_[:40], cargo=str(args.get("cargo") or args.get("subtexto") or "")[:50])
+    elif tipo == "contador":
+        try:
+            de, ate = float(args.get("de", 0)), float(args.get("ate"))
+        except (TypeError, ValueError):
+            raise ErroFerramenta("contador precisa de `ate` (e opcionalmente `de`) numericos")
+        props.update(de=de, ate=ate, prefixo=str(args.get("prefixo") or "")[:12],
+                     sufixo=str(args.get("sufixo") or "")[:24], legenda=str(args.get("legenda") or "")[:60],
+                     decimais=0 if float(ate).is_integer() and float(de).is_integer() else 1)
+    elif tipo == "card":
+        texto = str(args.get("texto") or "").strip()
+        if not texto:
+            raise ErroFerramenta("card precisa de `texto`")
+        props.update(texto=texto[:220], titulo=str(args.get("titulo") or "")[:40],
+                     rodape=str(args.get("rodape") or args.get("subtexto") or "")[:60])
+    if not remotion.disponivel():
+        raise ErroFerramenta("%s Use adicionar_elemento ou cartao_manchete no lugar."
+                             % remotion.estado()["motivo"])
+    pasta = ctx["pasta"]
+    nome_arq = remotion.novo_nome(tipo)
+    usados = [int(m.group(1)) for e in (p.get("motion") or [])
+              if (m := re.match(r"mo(\d+)$", str(e.get("id") or "")))]
+    novo = {"id": "mo%d" % ((max(usados) + 1) if usados else 1), "tipo": tipo,
+            "t0": round(t0, 2), "t1": round(t1, 2), "arquivo": nome_arq, "estado": "fila",
+            "props": props, "x": arr["x"], "y": arr["y"], "erro": None}
+    patch = {"motion": (p.get("motion") or []) + [novo]}
+    ctx["aplicar"](patch)
+    # a fila grava `ok`/`falhou` no project.json quando terminar (app.py)
+    pid = str(p.get("id") or pasta.name)
+    sit = remotion.FILA.enfileirar(pid, novo["id"], tipo, props, pasta / "midia" / nome_arq,
+                                   cofre.chave_remotion())
+    return ("motion %s de %.1fs a %.1fs em (%.2f, %.2f)%s; entrou na fila de render (posicao %d) e "
+            "aparece na timeline quando terminar" % (tipo, t0, t1, arr["x"], arr["y"],
+                                                    (" -- " + arr["nota"]) if arr["nota"] else "",
+                                                    sit.get("posicao", 1)), patch)
+
+
 MUTAM = frozenset((
     "aplicar_estilo_legenda", "editar_texto_legenda", "destacar_palavra",
     "adicionar_elemento", "remover_elemento", "definir_formato",
+    "adicionar_motion", "remover_motion",
     "trocar_fundo", "aplicar_marca_dagua", "configurar_audio",
     "configurar_zoom", "zoom_em_trecho", "cortar_silencios",
     "remover_trecho", "editar_automaticamente", "escolher_versao",
@@ -657,6 +878,30 @@ def _executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
             raise ErroFerramenta(
                 "Este video ainda nao foi transcrito. Peca a transcricao "
                 "antes de decidir cortes.")
+        # Trecho: num video de 30 min a transcricao tem ~4 000 palavras e
+        # ~200 kB em JSON -- nao cabe no resultado de uma ferramenta, e o
+        # modelo recebia um corte truncado sem aviso (medido em 10/10/2026
+        # com o agente: os ajudantes "nao conseguiram abrir"). Sem t0/t1 a
+        # leitura inteira vale ate LIMITE_PALAVRAS; acima disso, pede o
+        # trecho em vez de devolver algo que nao chega inteiro.
+        t0 = args.get("t0"); t1 = args.get("t1")
+        if t0 is not None or t1 is not None:
+            try:
+                a = float(t0 if t0 is not None else 0)
+                b = float(t1 if t1 is not None else dur or 1e9)
+            except (TypeError, ValueError):
+                raise ErroFerramenta("t0 e t1 tem de ser numeros, em segundos")
+            if b <= a:
+                raise ErroFerramenta("t1 tem de ser maior que t0")
+            sel = [(i, w) for i, w in enumerate(pal)
+                   if float(w.get("end") or 0) > a and float(w.get("start") or 0) < b]
+        else:
+            if len(pal) > LIMITE_PALAVRAS:
+                raise ErroFerramenta(
+                    "a transcricao tem %d palavras (%.0f min): leia por trecho, "
+                    "passando t0 e t1 em segundos, ate ~7 min por chamada."
+                    % (len(pal), dur / 60.0))
+            sel = list(enumerate(pal))
         return (json.dumps([
             {"i": i, "t": w.get("text"),
              "ini": round(float(w.get("start") or 0), 2),
@@ -664,7 +909,7 @@ def _executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
              # so aparece quando esta ligado: linha a mais em 100% das
              # palavras seria token gasto para dizer "false"
              **({"destacada": True} if w.get("destaque") else {})}
-            for i, w in enumerate(pal)], ensure_ascii=False), {})
+            for i, w in sel], ensure_ascii=False), {})
 
     if nome == "ler_timeline":
         return (json.dumps({
@@ -675,6 +920,9 @@ def _executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
             "elementos": [{"id": e.get("id"), "icone": e.get("icone"),
                            "t0": e.get("t0"), "t1": e.get("t1")}
                           for e in (p.get("elementos") or [])],
+            "motion": [{"id": m.get("id"), "tipo": m.get("tipo"), "t0": m.get("t0"),
+                        "t1": m.get("t1"), "estado": m.get("estado")}
+                       for m in (p.get("motion") or [])],
             "fundo": (p.get("fundo") or {}).get("modo"),
             "marca": p.get("marca") or {},
             "auto": p.get("auto") or {},
@@ -772,16 +1020,36 @@ def _executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
         # id apagaria o errado. Pega o maior ja usado e soma 1.
         usados = [int(m.group(1)) for e in (p.get("elementos") or [])
                   if (m := re.match(r"ia(\d+)$", str(e.get("id") or "")))]
+        tam = _faixa(args.get("tamanho"), 40, 500, int, 180)
+        larg_t = {"16:9": 1920, "1:1": 1080}.get(p.get("formato") or "9:16", 1080)
+        alt_t = {"16:9": 1080, "1:1": 1080}.get(p.get("formato") or "9:16", 1920)
+        pref = (args.get("x"), args.get("y"))
+        pref = (float(pref[0]), float(pref[1])) if all(isinstance(v, (int, float)) for v in pref) else None
+        arr = posicionar(ctx, p, t0, t1, tam / larg_t, tam / alt_t, preferido=pref,
+                         forcar=bool(args.get("forcar_posicao")))
         novo = {**elementos.ELEMENTO_PADRAO,
                 "id": "ia%d" % ((max(usados) + 1) if usados else 1),
                 "icone": icone, "t0": round(t0, 2), "t1": round(t1, 2),
-                "x": _faixa(args.get("x"), 0.05, 0.95, float, 0.78),
-                "y": _faixa(args.get("y"), 0.05, 0.95, float, 0.22),
+                "x": arr["x"], "y": arr["y"],
                 "cor": _hex(args.get("cor"), "FFE600"),
-                "tamanho": _faixa(args.get("tamanho"), 40, 500, int, 180)}
+                "tamanho": int(round(tam * arr["escala"]))}
         patch = {"elementos": (p.get("elementos") or []) + [novo]}
         ctx["aplicar"](patch)
-        return ("icone %s de %.1fs a %.1fs" % (icone, t0, t1), patch)
+        return ("icone %s de %.1fs a %.1fs em (%.2f, %.2f)%s" % (
+            icone, t0, t1, arr["x"], arr["y"], (" -- " + arr["nota"]) if arr["nota"] else ""), patch)
+
+    if nome == "adicionar_motion":
+        return _adicionar_motion(args, p, dur, ctx)
+
+    if nome == "remover_motion":
+        mid = args.get("id")
+        atuais = p.get("motion") or []
+        if not any(m.get("id") == mid for m in atuais):
+            raise ErroFerramenta("nao ha motion com id '%s'. Os que existem: %s"
+                                 % (mid, ", ".join(str(m.get("id")) for m in atuais) or "nenhum"))
+        patch = {"motion": [m for m in atuais if m.get("id") != mid]}
+        ctx["aplicar"](patch)
+        return ("motion %s removido" % mid, patch)
 
     if nome == "remover_elemento":
         eid = args.get("id")

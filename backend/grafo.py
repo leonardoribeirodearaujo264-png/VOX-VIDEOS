@@ -24,6 +24,7 @@ from pathlib import Path
 import composicao as C
 import layout as L
 import motor as MT
+import animacao  # noqa: E402
 import tempo as T
 
 TONEMAP = ("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
@@ -105,6 +106,41 @@ def _colocar(origem: str, larg: int, alt: int, escala: float, px: float,
     ]
 
 
+def cadeia_alfa(entrada: str, expr: str, saida: str, n: str) -> list[str]:
+    """Multiplica o alfa de [entrada] por `expr` (expressao geq, tempo em T)
+    quadro a quadro e entrega em [saida].
+
+    Faz isso num plano so: separa o alfa (alphaextract, cinza), aplica a
+    curva com geq=lum e junta de volta (alphamerge). Antes era um geq em
+    r, g, b e a -- quatro expressoes por pixel por quadro -- e na marca,
+    que e um PNG do tamanho da tela, isso custava 80% do render (medido:
+    6 s de video em 151 s; sem o geq da marca, 32 s).
+    """
+    return [
+        "[%s]split[%s_c][%s_a]" % (entrada, n, n),
+        "[%s_a]alphaextract,geq=lum='p(X,Y)*(%s)'[%s_m]" % (n, expr, n),
+        "[%s_c][%s_m]alphamerge[%s]" % (n, n, saida),
+    ]
+
+
+def caixa_opaca(png: Path, margem: int = 2):
+    """Caixa (x, y, w, h) da parte nao transparente de um PNG, com uma
+    margem; None se nao der para ler (ai o chamador usa o quadro inteiro)."""
+    try:
+        from PIL import Image
+        with Image.open(png) as im:
+            if im.mode != "RGBA":
+                return None
+            bb = im.getchannel("A").getbbox()
+            if not bb:
+                return None
+            x0 = max(0, bb[0] - margem); y0 = max(0, bb[1] - margem)
+            x1 = min(im.width, bb[2] + margem); y1 = min(im.height, bb[3] + margem)
+            return (x0, y0, x1 - x0, y1 - y0)
+    except Exception:
+        return None
+
+
 def _janela_na_saida(t0: float, t1: float, blocos, duracao: float):
     """[t0,t1] da FONTE -> [s0,s1] da SAIDA. None se nada daquele trecho sobra.
 
@@ -166,7 +202,8 @@ def montar(q: dict, ass: Path | None, marca: Path | None,
            matte: Path | None, caminho_fundo: Path | None,
            caminhos_cena: dict, ganho_cm: list | None,
            fontsdir: Path | None = None,
-           pngs_elementos: dict | None = None):
+           pngs_elementos: dict | None = None,
+           caminhos_motion: dict | None = None):
     """Devolve (entradas_extra, filter_complex_video, esta_compondo)."""
     v = q["video"]
     auto = q.get("auto") or {}
@@ -418,26 +455,111 @@ def montar(q: dict, ass: Path | None, marca: Path | None,
         # mostrar -- o elemento simplesmente nao aparecia no video.
         entradas.append(["-loop", "1", "-framerate", str(fps), "-i", str(png)])
         i_el = idx; idx += 1
-        d = max(0.05, float(el.get("transicao", 0.25)))
-        # x,y sao o CENTRO do elemento em fracao da tela, igual ao preview
-        px = "(%0.5f*%d)-(w/2)" % (float(el.get("x", 0.5)), larg)
-        py = "(%0.5f*%d)-(h/2)" % (float(el.get("y", 0.3)), alt)
+        # Entrada e saida (motor/animacao.py, gemeo do preview): o mesmo
+        # estado por quadro que o navegador mostra -- deslize, crescer,
+        # revelar, desfoque, flutuacao -- vira expressao de overlay/scale/
+        # crop/geq. Antes so havia fade, e "pop"/"subir" eram ignorados.
+        tipo_cam = "imagem" if el.get("arquivo") else "icone"
+        anim = animacao.normalizar(el, tipo_cam)
+        cx_el, cy_el = float(el.get("x", 0.5)), float(el.get("y", 0.3))
+        ex = animacao.expressoes(anim, t0, t1, larg, alt, cx_el, cy_el)
         op = max(0.0, min(1.0, float(el.get("opacidade", 1.0))))
         cel = ["[%d:v]format=rgba" % i_el]
-        if op < 1.0:
-            cel.append("colorchannelmixer=aa=%.3f" % op)
-        if el.get("entrada", "pop") != "nenhuma":
-            cel.append("fade=t=in:st=0:d=%.2f:alpha=1" % d)
-            cel.append("fade=t=out:st=%.2f:d=%.2f:alpha=1"
-                       % (max(0.0, (t1 - t0) - d), d))
-        cel.append("setpts=PTS-STARTPTS+%.3f/TB" % t0)
-        partes.append(",".join(cel) + "[el%d]" % n)
+        if el.get("arquivo"):
+            # imagem de midia/: cabe em `escala` da largura da tela
+            cel.append("scale=%d:-1" % max(16, int(round(
+                max(0.05, min(1.0, float(el.get("escala", 0.8)))) * larg))))
+        rot = float(el.get("rot") or 0)
+        if abs(rot) > 0.01:
+            # fillcolor none mantem o fundo transparente; ow/oh crescem
+            # para o canto girado nao ser cortado
+            cel.append("rotate=a=%.5f:c=none:ow='rotw(%.5f)':oh='roth(%.5f)'"
+                       % (rot * 3.14159265 / 180.0, rot * 3.14159265 / 180.0, rot * 3.14159265 / 180.0))
+        # alfa por quadro ANTES do scale por quadro (ver animacao.expressoes)
+        partes.append(",".join(cel) + "[elp%d]" % n)
+        partes += cadeia_alfa("elp%d" % n, "%.3f*(%s)" % (op, ex["alpha_geq"]), "ela%d" % n, "el%d" % n)
+        cel = ["[ela%d]" % n + ",".join(ex["pre"] + ["setpts=PTS-STARTPTS+%.3f/TB" % t0])]
+        partes.append(cel[0] + "[el%d]" % n)
         # shortest=1: a entrada do elemento e infinita por causa do -loop 1,
         # e sem isto o render nao terminava -- quem define o fim e o video.
         partes.append("[%s][el%d]overlay=x='%s':y='%s':shortest=1:"
                       "enable='between(t,%.3f,%.3f)'[comel%d]"
-                      % (corrente, n, px, py, t0, t1, n))
+                      % (corrente, n, ex["x"], ex["y"], t0, t1, n))
         corrente = "comel%d" % n
+
+    # ---------- elementos 3D: tres .webm com alfa + texto na face ----------
+    # Entrada, parado (em loop) e saida, em sequencia, no tempo da SAIDA. O
+    # texto (a data, por exemplo) e desenhado por drawtext SO durante o
+    # parado, quando a face esta de frente e a geometria e conhecida (ver
+    # agente/tres_d.py e o .json de cada elemento).
+    for n, el in enumerate(q.get("elementos3d") or []):
+        from agente import tres_d
+        quem = el.get("id") or ("3d%d" % n)
+        try:
+            d3 = tres_d.ler(str(el.get("elemento") or ""))
+        except ValueError as e:
+            raise RuntimeError("o elemento 3D \"%s\": %s" % (quem, e))
+        t0, t1 = float(el.get("t0", 0)), float(el.get("t1", 0))
+        if t1 <= t0:
+            raise RuntimeError("o elemento 3D \"%s\" entra em %.2fs e sai em %.2fs: "
+                               "nao ha tempo para ele aparecer." % (quem, t0, t1))
+        janela = _janela_na_saida(t0, t1, blocos, dur_fonte)
+        if janela is None:
+            raise RuntimeError("o elemento 3D \"%s\" esta inteiro dentro de um trecho "
+                               "que o corte remove. Mova-o para um trecho que fica." % quem)
+        tres = tres_d.entradas_ffmpeg(d3, tres_d.voltas_do_parado(d3, janela))
+        entradas += tres
+        i_e, i_p, i_s = idx, idx + 1, idx + 2
+        idx += 3
+        partes += tres_d.filtros(el, d3, janela, larg, alt, i_e, i_p, i_s, corrente,
+                                 "com3d%d" % n, n, escapar_caminho(tres_d.FONTE_TEXTO))
+        corrente = "com3d%d" % n
+
+    # ---------- motion graphics (Remotion): WebM com alfa, quadro inteiro ----
+    # Cada item e um clipe transparente do tamanho da tela, renderizado pelo
+    # Remotion (backend/remotion.py). Entra como o 3D: `-c:v libvpx-vp9` na
+    # entrada (o decodificador nativo descarta o alfa), overlay em 0:0 no
+    # tempo da SAIDA. Item sem arquivo (render falhou ou Remotion ausente)
+    # e PULADO aqui de proposito: quem avisa e a exportacao (app.py), que
+    # lista os efeitos que ficaram de fora -- o video sai mesmo assim.
+    for n, mo in enumerate(q.get("motion") or []):
+        cam = (caminhos_motion or {}).get(mo.get("id"))
+        if cam is None:
+            continue
+        t0, t1 = float(mo.get("t0", 0)), float(mo.get("t1", 0))
+        if t1 <= t0:
+            raise RuntimeError("o motion \"%s\" entra em %.2fs e sai em %.2fs: nao ha tempo "
+                               "para ele aparecer." % (mo.get("id") or n, t0, t1))
+        janela = _janela_na_saida(t0, t1, blocos, dur_fonte)
+        if janela is None:
+            raise RuntimeError("o motion \"%s\" esta inteiro dentro de um trecho que o corte "
+                               "remove. Mova-o para um trecho que fica." % (mo.get("id") or n))
+        s0, s1 = janela
+        entradas.append(["-c:v", "libvpx-vp9", "-i", str(cam)])
+        i_mo = idx; idx += 1
+        # O WebM e do tamanho da tela com o conteudo centrado em props.x/y.
+        # Mover o motion depois do render = deslocar o quadro inteiro pela
+        # diferenca (sem re-render, sem contar outro render na licenca).
+        props = mo.get("props") or {}
+        dx = (float(mo.get("x", props.get("x", 0.5))) - float(props.get("x", 0.5))) * larg
+        dy = (float(mo.get("y", props.get("y", 0.3))) - float(props.get("y", 0.3))) * alt
+        anim = animacao.normalizar(mo, "motion")
+        cad = ["[%d:v]format=rgba" % i_mo, "scale=%d:%d" % (larg, alt)]
+        if anim["entrada"]["tipo"] != "nenhuma" or anim["saida"]["tipo"] != "nenhuma":
+            ex = animacao.expressoes(anim, s0, s1, larg, alt, 0.5, 0.5)
+            cad.append("geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*(%s)'" % ex["alpha_geq"])
+            cad += ex["pre"]
+            # ex["x"] e "centro - w/2 + deslize"; com w = largura da tela isso
+            # da 0 + deslize. Soma-se o deslocamento da posicao livre.
+            xo = "(%s)+%.3f" % (ex["x"], dx)
+            yo = "(%s)+%.3f" % (ex["y"], dy)
+        else:
+            xo, yo = "%.3f" % dx, "%.3f" % dy
+        cad.append("setpts=PTS-STARTPTS+%.3f/TB" % s0)
+        partes.append(",".join(cad) + "[mo%d]" % n)
+        partes.append("[%s][mo%d]overlay=x='%s':y='%s':enable='between(t,%.3f,%.3f)'[commo%d]"
+                      % (corrente, n, xo, yo, s0, s1, n))
+        corrente = "commo%d" % n
 
     # ---------- legenda e marca, sempre por cima ----------
     # fontsdir: as fontes do editor vivem em _fontes/ e NAO estao instaladas
@@ -456,12 +578,49 @@ def montar(q: dict, ass: Path | None, marca: Path | None,
         if fontsdir:
             cadeia += ":fontsdir=%s" % escapar_caminho(fontsdir)
     if marca is not None:
-        entradas.append(["-i", str(marca)])
+        entradas.append(["-loop", "1", "-framerate", str(fps), "-i", str(marca)])
         i_m = idx; idx += 1
         if cadeia:
             partes.append("[%s]%s[telado]" % (corrente, cadeia))
             corrente = "telado"
-        partes.append("[%s][%d:v]overlay=0:0,%s[v]" % (corrente, i_m, SETPARAMS))
+        # A marca pode ficar o tempo todo ou so em trechos (tempo da FONTE,
+        # convertidos para a saida), e tem entrada/saida como as outras
+        # camadas. O PNG e do tamanho da tela com o chip ja posicionado (e
+        # girado) pelo watermark.py: a animacao desloca/esmaece o quadro.
+        mq = q.get("marca") or {}
+        trechos_m = [tr for tr in (mq.get("trechos") or []) if isinstance(tr, (list, tuple)) and len(tr) == 2]
+        janelas_m = []
+        for a_m, b_m in (trechos_m or [[0.0, dur_fonte]]):
+            jm = _janela_na_saida(float(a_m), float(b_m), blocos, dur_fonte) if trechos_m else \
+                (0.0, sum(b - a for a, b in T.trechos(blocos, dur_fonte)) if blocos else dur_fonte)
+            if jm is not None and jm[1] - jm[0] > 0.05:
+                janelas_m.append(jm)
+        if not janelas_m:
+            partes.append("[%s]%s[v]" % (corrente, SETPARAMS))
+        else:
+            anim_m = animacao.normalizar(mq, "marca")
+            # O PNG e do tamanho da tela com o chip ja no lugar: recortar ao
+            # chip antes dos filtros por quadro (2 milhoes de pixels -> uns
+            # 50 mil) e compensar o recorte na posicao do overlay.
+            cx_m, cy_m = 0, 0
+            caixa_m = caixa_opaca(marca)
+            cad_m = ["[%d:v]format=rgba" % i_m]
+            if caixa_m:
+                cx_m, cy_m, cw_m, ch_m = caixa_m
+                cad_m.append("crop=%d:%d:%d:%d" % (cw_m, ch_m, cx_m, cy_m))
+            partes.append(",".join(cad_m) + "[marca_p]")
+            # alfa: soma das janelas, cada uma com a sua curva de entrada/saida
+            alfas = []
+            for (s0m, s1m) in janelas_m:
+                exm = animacao.expressoes(anim_m, s0m, s1m, larg, alt, 0.5, 0.5)
+                alfas.append("between(T,%.3f,%.3f)*(%s)" % (s0m, s1m, exm["alpha_geq"]))
+            partes += cadeia_alfa("marca_p", "min(1,%s)" % "+".join(alfas), "marca_a", "mq")
+            ex0 = animacao.expressoes(anim_m, janelas_m[0][0], janelas_m[0][1], larg, alt, 0.5, 0.5)
+            dxm = ex0["x"].replace("%.3f-w/2+" % (0.5 * larg), "")
+            dym = ex0["y"].replace("%.3f-h/2+" % (0.5 * alt), "")
+            enable_m = "+".join("between(t,%.3f,%.3f)" % jm for jm in janelas_m)
+            partes.append("[%s][marca_a]overlay=x='%d+%s':y='%d+%s':shortest=1:enable='%s',%s[v]"
+                          % (corrente, cx_m, dxm, cy_m, dym, enable_m, SETPARAMS))
     elif cadeia:
         partes.append("[%s]%s,%s[v]" % (corrente, cadeia, SETPARAMS))
     else:

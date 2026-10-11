@@ -364,6 +364,104 @@ def _impressao_arquivo(src: Path) -> dict:
         return {"tamanho": 0, "mtime": 0}
 
 
+# ------------------------------------------------------- envelope de audio ----
+# Passo do envelope: 10 ms. O silencedetect decide por AMOSTRA; aqui a decisao
+# e por janela de 10 ms com o PICO absoluto da janela, que e o mais perto do
+# criterio dele sem decodificar duas vezes. Num video de 30 min sao 180 000
+# janelas (720 kB em float32) -- cabe no cache e em memoria.
+ENVELOPE_PASSO_S = 0.010
+ENVELOPE_HZ = 16000
+
+
+def _envelope_audio(src: Path, duracao: float, cache_dir: Path | None,
+                    aofracao=None, cancelado=None):
+    """Pico por janela de 10 ms, em dBFS, decodificando o audio UMA vez.
+
+    E a parte cara (ler o arquivo inteiro). Fica em cache por arquivo, e a
+    partir dela qualquer limiar e qualquer minimo saem em milissegundos.
+    Medido em 10/10/2026: o agente chamou `cortar_silencios` TRES vezes com
+    limiares diferentes num video de 30 min, e cada vez eram 8 a 13 min de
+    silencedetect do zero -- 30 dos 36 min da rodada.
+    """
+    import numpy as np
+    chave = {"impressao": _impressao_arquivo(src), "passo": ENVELOPE_PASSO_S,
+             "hz": ENVELOPE_HZ, "formato": 1}
+    arq = (cache_dir / "envelope.npz") if cache_dir is not None else None
+    if arq is not None and arq.exists():
+        try:
+            with np.load(arq, allow_pickle=False) as z:
+                if json.loads(str(z["chave"])) == chave:
+                    return z["db"]
+        except (OSError, ValueError, KeyError):
+            pass
+    janela = int(ENVELOPE_HZ * ENVELOPE_PASSO_S)
+    esperado = int(max(1.0, duracao) * ENVELOPE_HZ) * 2
+    proc = subprocess.Popen(
+        [caminhos.ffmpeg_exe(), "-v", "error", "-i", str(src), "-vn", "-ac", "1",
+         "-ar", str(ENVELOPE_HZ), "-f", "s16le", "-"],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=ENV,
+        creationflags=caminhos.SEM_JANELA)
+    picos: list = []
+    sobra = b""
+    lido = 0
+    try:
+        while True:
+            if cancelado and cancelado():
+                proc.kill()
+                raise Cancelado("analise de audio cancelada")
+            b = proc.stdout.read(1 << 20)
+            if not b:
+                break
+            lido += len(b)
+            dados = sobra + b
+            n = (len(dados) // (janela * 2)) * (janela * 2)
+            if n:
+                am = np.frombuffer(dados[:n], dtype=np.int16).reshape(-1, janela)
+                picos.append(np.abs(am.astype(np.int32)).max(axis=1))
+            sobra = dados[n:]
+            if aofracao and esperado:
+                aofracao(min(0.99, lido / esperado))
+        if sobra:
+            am = np.frombuffer(sobra[:len(sobra) // 2 * 2], dtype=np.int16)
+            if am.size:
+                picos.append(np.array([np.abs(am.astype(np.int32)).max()]))
+        proc.wait(timeout=60)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+    if proc.returncode not in (0, None) and not picos:
+        raise RuntimeError("nao consegui decodificar o audio de %s" % src.name)
+    pico = np.concatenate(picos).astype(np.float32) if picos else np.zeros(0, np.float32)
+    db = 20.0 * np.log10(np.maximum(pico, 1.0) / 32768.0)
+    if arq is not None:
+        try:
+            arq.parent.mkdir(parents=True, exist_ok=True)
+            tmp = arq.with_suffix(".parte.npz")
+            np.savez(tmp, db=db, chave=np.array(json.dumps(chave)))
+            os.replace(tmp, arq)
+        except OSError:
+            pass
+    return db
+
+
+def _silencios_do_envelope(db, limiar_db: float, minimo_s: float) -> list[list[float]]:
+    """Trechos [ini, fim] onde o pico fica abaixo do limiar por >= minimo_s."""
+    import numpy as np
+    if db is None or len(db) == 0:
+        return []
+    quieto = db < float(limiar_db)
+    # bordas: +1 entra no silencio, -1 sai
+    borda = np.diff(np.concatenate(([0], quieto.astype(np.int8), [0])))
+    inicios = np.flatnonzero(borda == 1)
+    fins = np.flatnonzero(borda == -1)
+    minimo_janelas = max(1, int(round(minimo_s / ENVELOPE_PASSO_S)))
+    fora = []
+    for a, b in zip(inicios, fins):
+        if b - a >= minimo_janelas:
+            fora.append([round(float(a) * ENVELOPE_PASSO_S, 3), round(float(b) * ENVELOPE_PASSO_S, 3)])
+    return fora
+
+
 def silencios(src: Path, limiar_db: float = -32.0, minimo_s: float = 0.8,
               duracao: float = 0.0, aofracao=None, cancelado=None,
               cache: Path | None = None) -> list[list[float]]:
@@ -393,16 +491,13 @@ def silencios(src: Path, limiar_db: float = -32.0, minimo_s: float = 0.8,
         except (OSError, ValueError, KeyError, TypeError):
             pass
 
-    r = ff_ao_vivo(["-i", str(src), "-af",
-                    "silencedetect=noise=%ddB:d=%.2f"
-                    % (int(limiar_db), minimo_s),
-                    "-f", "null", "-"],
-                   duracao=duracao, aofracao=aofracao, cancelado=cancelado,
-                   timeout=1800)
-    if r.returncode != 0:
-        raise RuntimeError("analise de silencio falhou: "
-                           + (r.stderr or "")[-700:])
-    fora = _ler_silencios(r.stderr)
+    # Desde 11/10/2026: o audio e decodificado UMA vez para um envelope de
+    # picos (10 ms) que fica em cache ao lado deste arquivo; a deteccao para
+    # qualquer limiar/minimo e um passo em numpy. Antes, cada combinacao de
+    # parametros era uma passada inteira do silencedetect pelo arquivo.
+    db = _envelope_audio(src, duracao, cache.parent if cache is not None else None,
+                         aofracao=aofracao, cancelado=cancelado)
+    fora = _silencios_do_envelope(db, limiar_db, minimo_s)
 
     if cache is not None:
         try:

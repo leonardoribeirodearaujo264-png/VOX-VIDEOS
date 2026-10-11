@@ -5,7 +5,12 @@ async function j(url, opc) {
   if (!r.ok) {
     let m = r.statusText;
     try { m = (await r.json()).detail || m; } catch { /* corpo nao-json */ }
-    throw new Error(m);
+    // o detail pode ser um objeto (409 de versao antiga): a mensagem vai no
+    // texto e o objeto inteiro em `detail`, para quem souber tratar
+    const e = new Error(typeof m === "string" ? m : (m?.mensagem || JSON.stringify(m)));
+    e.status = r.status;
+    e.detail = m;
+    throw e;
   }
   const ct = r.headers.get("content-type") || "";
   return ct.includes("json") ? r.json() : r.text();
@@ -32,6 +37,13 @@ export const api = {
     headers: { "content-type": "application/json" },
     body: JSON.stringify(patch),
   }),
+  // a mesma gravacao, mas que sobrevive ao fechamento da pagina (keepalive):
+  // usada quando a pessoa recarrega/fecha com uma gravacao pendente
+  salvarKeepalive: (id, patch) => fetch(`${base}/api/projetos/${id}`, {
+    method: "PATCH", keepalive: true,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(patch),
+  }).catch(() => {}),
   apagar: (id) => j(`/api/projetos/${id}`, { method: "DELETE" }),
   proxy: (id, refazer = false) =>
     j(`/api/projetos/${id}/proxy?refazer=${refazer}`, { method: "POST" }),
@@ -76,6 +88,23 @@ export const api = {
     body: JSON.stringify({ chave }),
   }),
   removerChave: () => j("/api/config/chave", { method: "DELETE" }),
+  remotionEstado: () => j("/api/remotion/estado"),
+  remotionAtivar: () => j("/api/remotion/ativar", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ aceito: true }),
+  }),
+  remotionRemover: () => j("/api/remotion", { method: "DELETE" }),
+  cancelarTarefa: (tid) => j(`/api/tarefas/${tid}/cancelar`, { method: "POST" }),
+  motionEstados: (id) => j(`/api/projetos/${id}/motion`),
+  motionRender: (id, mid, corpo = {}) => j(`/api/projetos/${id}/motion/${mid}/render`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(corpo),
+  }),
+  elemento3dUrl: (nome) => `/api/elementos-3d/${encodeURIComponent(nome)}`,
+  salvarChaveRemotion: (chave) => j("/api/config/remotion/chave", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chave }),
+  }),
+  removerChaveRemotion: () => j("/api/config/remotion/chave", { method: "DELETE" }),
   testarChave: () => j("/api/config/testar", { method: "POST" }),
 
   // --- edicao automatica por IA ---
@@ -91,6 +120,20 @@ export const api = {
   // direto no PainelChat. Aqui so o historico e a limpeza.
   chatHistorico: (id) => j(`/api/projetos/${id}/chat`),
   chatLimpar: (id) => j(`/api/projetos/${id}/chat`, { method: "DELETE" }),
+
+  // --- Editar com IA (agente) ---
+  // O POST da rodada tambem e SSE, lido direto em EditarComIA.
+  agenteEstado: () => j("/api/agente/estado"),
+  agenteEstimativa: (id, pedido = "") =>
+    j(`/api/projetos/${id}/agente/estimativa?pedido=${encodeURIComponent(pedido)}`),
+  agenteHistorico: (id) => j(`/api/projetos/${id}/agente`),
+  agenteLimpar: (id) => j(`/api/projetos/${id}/agente`, { method: "DELETE" }),
+  agenteResponder: (id, respostas) => j(`/api/projetos/${id}/agente/responder`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ respostas }),
+  }),
+  elementos3d: () => j("/api/elementos-3d"),
+  rosto: (id) => j(`/api/projetos/${id}/rosto`),
 
   versoes: (id) => j(`/api/projetos/${id}/versoes`),
   gerarPrevias: (id) =>
