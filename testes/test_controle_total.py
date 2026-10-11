@@ -359,3 +359,86 @@ def test_ferramentas_novas_estao_no_catalogo_e_no_mcp(tmp_path):
     png = tmp_path / "x.png"; png.write_bytes(b"\x89PNG\r\n\x1a\n")
     c = chat.conteudo_resultado("ok", str(png))
     assert c[0]["type"] == "text" and c[1]["type"] == "image" and c[1]["source"]["media_type"] == "image/png"
+
+
+# ============================================================ etapa 3 ======
+def test_modelo_com_abertura_regras_e_padroes_do_motion(tmp_path, monkeypatch):
+    import locais
+    import remotion
+    monkeypatch.setattr(locais, "DADOS", tmp_path / "Config")
+    ctx = Ctx(tmp_path)
+    rodar(ctx, "aplicar_modelo", {"nome": "Notícia Urgente"})
+    p = ctx.p
+    ab = [e for e in p["elementos"] if e.get("origem") == "abertura"]
+    assert len(ab) == 1 and ab[0]["t0"] == 0.0 and ab[0]["t1"] == 2.5 and ab[0]["travado"] is True
+    assert (tmp_path / "midia" / ab[0]["arquivo"]).exists()
+    assert "URGENTE" in p["regras_modelo"] and p["cadencia"]["max_simultaneos"] == 2
+    assert p["motion_padrao"]["titulo"]["fonte"] == "Anton"
+    # aplicar de novo nao duplica a faixa
+    rodar(ctx, "aplicar_modelo", {"nome": "noticia-urgente"})
+    assert len([e for e in ctx.p["elementos"] if e.get("origem") == "abertura"]) == 1
+    # ler_timeline leva o modelo e as regras para o agente
+    tl = json.loads(rodar(ctx, "ler_timeline", {})[0])
+    assert tl["modelo"] == "noticia-urgente" and "faixa URGENTE" in tl["regras_modelo"]
+    # motion novo nasce com as cores do tema e a fonte/entrada do modelo
+    monkeypatch.setattr(remotion, "disponivel", lambda: True)
+    fila = []
+    monkeypatch.setattr(remotion.FILA, "enfileirar", lambda pid, mid, tipo, props, destino, lic: fila.append(props) or {"posicao": 1})
+    import cofre
+    monkeypatch.setattr(cofre, "chave_remotion", lambda: None)
+    rodar(ctx, "adicionar_motion", {"tipo": "titulo", "texto": "SAIDINHA", "t0": 10, "t1": 13})
+    assert fila[0]["corDestaque"] == "FF2B2B" and fila[0]["fonte"] == "Anton" and fila[0]["entrada"] == "pop"
+    rodar(ctx, "adicionar_motion", {"tipo": "checklist", "t0": 14, "t1": 18, "titulo": "O que fiz",
+                                    "itens": [{"texto": "zoom", "t": 0.3}, {"texto": "legenda", "t": 1.2}]})
+    assert fila[1]["itens"] == [{"texto": "zoom", "t": 0.3}, {"texto": "legenda", "t": 1.2}]
+    # minimalista: sem elementos (cadencia 0) e sem abertura; o modelo anterior sai
+    rodar(ctx, "aplicar_modelo", {"nome": "minimalista"})
+    assert not [e for e in ctx.p["elementos"] if e.get("origem") == "abertura"]
+    assert ctx.p["cadencia"]["max_simultaneos"] == 0
+
+
+def test_todos_os_modelos_do_vox_carregam_e_apontam_para_estilos_existentes():
+    import caminhos
+    lista = modelos.listar()
+    ids = {m["id"] for m in lista}
+    assert {"juridico-premium", "noticia-urgente", "reels-dinamico", "minimalista", "explicativo",
+            "ref1-estudio-roxo", "ref2-cartao-bege", "ref3-serif-editorial", "ref4-painel-terracota"} <= ids
+    for m in lista:
+        assert (caminhos.PRESETS_LEGENDA / (m["legenda"] + ".json")).exists(), m["id"]
+        assert m["tema"].get("cor_destaque") and m["regras"]
+
+
+def test_acima_da_cabeca_sem_espaco_vai_para_o_lado(tmp_path):
+    ctx = Ctx(tmp_path)
+    # rosto alto demais para caber algo em cima: so sobra o lado
+    ctx.rosto = {"amostras_por_s": 5, "caixas": [[0.3, 0.05, 0.4, 0.30]] * 100, "cobertura": 1.0}
+    texto, _ = rodar(ctx, "ajustar_camada", {"id": "ia1", "posicao": "acima_da_cabeca"})
+    el = ctx.p["elementos"][0]
+    assert "lado" in texto          # o layout ja prefere o lado (ou a regra de fallback levou para la)
+    assert el["x"] < 0.3 - 0.04 or el["x"] > 0.7 + 0.04
+    assert 0.10 <= el["y"] <= 0.45
+
+
+def test_rotas_de_modelos(tmp_path, monkeypatch):
+    import app as backend
+    import locais
+    monkeypatch.setattr(locais, "DADOS", tmp_path / "Config")
+    projetos = tmp_path / "Projetos"; projetos.mkdir()
+    monkeypatch.setattr(backend, "PROJETOS", projetos)
+    d = projetos / "p1"; (d / "midia").mkdir(parents=True); (d / "captions").mkdir(); (d / "source").mkdir()
+    p = projeto_base(); p["id"] = "p1"
+    (d / "project.json").write_text(json.dumps(p), encoding="utf-8")
+    from starlette.testclient import TestClient
+    c = TestClient(backend.app, raise_server_exceptions=False)
+    r = c.get("/api/modelos")
+    assert r.status_code == 200 and any(m["id"] == "noticia-urgente" for m in r.json()["modelos"])
+    r = c.post("/api/projetos/p1/modelos/aplicar", json={"nome": "Reels Dinâmico"})
+    assert r.status_code == 200 and r.json()["projeto"]["modelo"] == "reels-dinamico"
+    assert r.json()["projeto"]["legenda"]["estilo"] == "04-pop"
+    r = c.post("/api/modelos", json={"pid": "p1", "nome": "Meu teste"})
+    assert r.status_code == 200 and r.json()["id"] == "meu-teste"
+    assert any(m["id"] == "meu-teste" and m["origem"] == "meu" for m in c.get("/api/modelos").json()["modelos"])
+    assert c.delete("/api/modelos/noticia-urgente").status_code == 400
+    assert c.delete("/api/modelos/meu-teste").status_code == 200
+    assert not any(m["id"] == "meu-teste" for m in c.get("/api/modelos").json()["modelos"])
+    assert c.post("/api/projetos/p1/modelos/aplicar", json={"nome": "nao-existe"}).status_code == 400

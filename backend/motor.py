@@ -665,6 +665,88 @@ def expressao_zoom(p: dict, blocos: list[list[float]] | None) -> str:
     return "min(1+%s,1.45)" % ("+".join(termos))
 
 
+# "Zoom com tremor" (referencia 4): nos trechos com `tremor: true` o centro
+# do enquadramento balanca um pouco -- senos de frequencias diferentes em x
+# e y, amplitude pequena. Nao e aleatorio: e funcao do tempo, entao o
+# preview (frontend/src/zoom.js) e o render dao o mesmo deslocamento.
+TREMOR_AMPL = 0.012          # fracao da largura/altura
+TREMOR_FX, TREMOR_FY = 41.0, 29.0
+
+
+def expressoes_tremor(p: dict, blocos: list[list[float]] | None) -> tuple[str, str]:
+    """(dx, dy) em FRACAO da largura/altura, no tempo da saida (`it`);
+    ("", "") quando nenhum trecho tem tremor."""
+    auto = p.get("auto") or {}
+    dur = max(1.0, float((p.get("video") or {}).get("duracao") or 1))
+    mantidos = blocos if blocos else []
+    tx, ty = [], []
+    for z in (auto.get("zoom_trechos") or []):
+        if not isinstance(z, dict) or not z.get("tremor"):
+            continue
+        try:
+            t0, t1 = float(z.get("t0")), float(z.get("t1"))
+        except (TypeError, ValueError):
+            continue
+        for a, b in tempo.trechos(mantidos, dur):
+            lo, hi = max(a, t0), min(b, t1)
+            if hi - lo < 0.05:
+                continue
+            sa = tempo.fonte_para_saida(lo, mantidos, dur)
+            sb = tempo.fonte_para_saida(hi, mantidos, dur)
+            if sa is None or sb is None or sb - sa < 0.05:
+                continue
+            tx.append("between(it,%.3f,%.3f)*%.4f*sin(it*%.1f)" % (sa, sb, TREMOR_AMPL, TREMOR_FX))
+            ty.append("between(it,%.3f,%.3f)*%.4f*cos(it*%.1f)" % (sa, sb, TREMOR_AMPL, TREMOR_FY))
+    if not tx:
+        return "", ""
+    return "(%s)" % "+".join(tx), "(%s)" % "+".join(ty)
+
+
+def filtro_zoompan(p: dict, blocos, larg: int, alt: int, fps) -> str:
+    """O zoompan inteiro (z + tremor), ou "" sem zoom. Um so lugar para os
+    dois pipelines (motor.construir_filtros e grafo.montar)."""
+    z_expr = expressao_zoom(p, blocos)
+    if not z_expr:
+        return ""
+    dx, dy = expressoes_tremor(p, blocos)
+    x = "iw/2-(iw/zoom/2)" + (("+%s*iw" % dx) if dx else "")
+    y = "ih/2-(ih/zoom/2)" + (("+%s*ih" % dy) if dy else "")
+    return "zoompan=z='%s':d=1:x='%s':y='%s':s=%dx%d:fps=%s" % (z_expr, x, y, larg, alt, fps)
+
+
+def janelas_pb(p: dict, blocos) -> list[tuple[float, float]]:
+    """Trechos em preto e branco (`auto.pb_trechos`, tempo da fonte) no
+    tempo da SAIDA."""
+    auto = p.get("auto") or {}
+    dur = max(1.0, float((p.get("video") or {}).get("duracao") or 1))
+    mantidos = blocos if blocos else []
+    fora = []
+    for tr in (auto.get("pb_trechos") or []):
+        if not (isinstance(tr, (list, tuple)) and len(tr) == 2):
+            continue
+        try:
+            t0, t1 = float(tr[0]), float(tr[1])
+        except (TypeError, ValueError):
+            continue
+        for a, b in tempo.trechos(mantidos, dur):
+            lo, hi = max(a, t0), min(b, t1)
+            if hi - lo < 0.05:
+                continue
+            sa = tempo.fonte_para_saida(lo, mantidos, dur)
+            sb = tempo.fonte_para_saida(hi, mantidos, dur)
+            if sa is not None and sb is not None and sb - sa >= 0.05:
+                fora.append((round(sa, 3), round(sb, 3)))
+    return fora
+
+
+def filtro_pb(p: dict, blocos) -> str:
+    """`hue=s=0` so nos trechos em preto e branco; "" sem nenhum."""
+    jan = janelas_pb(p, blocos)
+    if not jan:
+        return ""
+    return "hue=s=0:enable='%s'" % "+".join("between(t,%.3f,%.3f)" % j for j in jan)
+
+
 # ----------------------------------------------------------------- render ----
 def construir_filtros(p: dict, caps: dict, ass: Path | None,
                       marca: Path | None, blocos: list[list[float]] | None,
@@ -689,13 +771,13 @@ def construir_filtros(p: dict, caps: dict, ass: Path | None,
     partes.append("scale=%d:%d:force_original_aspect_ratio=increase" % (larg, alt))
     partes.append("crop=%d:%d" % (larg, alt))
 
-    z_expr = expressao_zoom(p, blocos)
-    if z_expr:
+    zp = filtro_zoompan(p, blocos, larg, alt, v.get("fps") or 30)
+    if zp:
         # zoompan e nao crop: crop so aceita x/y variaveis no tempo, nao w/h.
-        partes.append(
-            "zoompan=z='%s':d=1:"
-            "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%s"
-            % (z_expr, larg, alt, v.get("fps") or 30))
+        partes.append(zp)
+    pb = filtro_pb(p, blocos)
+    if pb:
+        partes.append(pb)
 
     if ass is not None:
         # `ass=` (e nao `subtitles=`) com nome relativo, rodando com cwd na

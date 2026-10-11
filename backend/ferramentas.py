@@ -270,8 +270,21 @@ def _catalogo() -> list[dict]:
                 "t0": {"type": "number"}, "t1": {"type": "number"},
                 "intensidade": {"type": "number",
                                 "minimum": 1.0, "maximum": 1.3},
+                "tremor": {"type": "boolean",
+                           "description": "zoom com tremor (balanco curto do enquadramento, "
+                                          "como nos reels de impacto)"},
                 "limpar": {"type": "boolean",
                            "description": "apaga os zooms por trecho"}}},
+        },
+        {
+            "nome": "trecho_preto_e_branco", "onde": "backend",
+            "desc": "Deixa o VIDEO em preto e branco entre dois instantes (tempo da "
+                    "transcricao); legenda, @ e elementos continuam em cor. Chame uma "
+                    "vez por trecho; `limpar=true` apaga todos. Use com parcimonia: "
+                    "um trecho curto de enfase (flashback, 'antes').",
+            "args": {"type": "object", "properties": {
+                "t0": {"type": "number"}, "t1": {"type": "number"},
+                "limpar": {"type": "boolean"}}},
         },
 
         # --------------------------------------------------------- corte --
@@ -342,6 +355,7 @@ def _catalogo() -> list[dict]:
                     "e t1. tipos: 'titulo' (texto grande com entrada pop/subir/"
                     "digitar; args texto, subtexto, entrada), 'lower_third' "
                     "(nome + cargo deslizando da lateral; args nome, cargo), "
+                    "'checklist' (itens que acendem um a um; args itens=[{texto,t}], titulo), "
                     "'contador' (numero que sobe; args de, ate, prefixo, sufixo, "
                     "legenda) e 'card' (caixa com titulo, texto e rodape/fonte). "
                     "x,y = centro em fracao da tela. O render entra numa FILA em "
@@ -349,7 +363,11 @@ def _catalogo() -> list[dict]:
                     "timeline quando termina; conta como 1 render na licenca do "
                     "Remotion da pessoa. Nao espere por ele: siga editando.",
             "args": {"type": "object", "properties": {
-                "tipo": {"type": "string", "enum": ["titulo", "lower_third", "contador", "card"]},
+                "tipo": {"type": "string", "enum": ["titulo", "lower_third", "contador", "card", "checklist"]},
+                "itens": {"type": "array", "description": "checklist: [{texto, t}] -- t em segundos "
+                          "desde o inicio do motion, quando o item acende",
+                          "items": {"type": "object", "properties": {
+                              "texto": {"type": "string"}, "t": {"type": "number"}}}},
                 "t0": {"type": "number"}, "t1": {"type": "number"},
                 "texto": {"type": "string"}, "subtexto": {"type": "string"},
                 "entrada": {"type": "string", "enum": ["pop", "subir", "digitar"]},
@@ -827,7 +845,7 @@ def ocupadas_em(p: dict, t0: float, t1: float, ignorar: str | None = None,
             continue
         pr = m.get("props") or {}
         tipo = m.get("tipo")
-        w, h = {"titulo": (0.9, 0.18), "lower_third": (0.6, 0.12), "contador": (0.7, 0.2),
+        w, h = {"titulo": (0.9, 0.18), "lower_third": (0.6, 0.12), "contador": (0.7, 0.2), "checklist": (0.8, 0.32),
                 "card": (float(pr.get("largura_frac", 0.86)), 0.22)}.get(tipo, (0.6, 0.15))
         fora.append([float(m.get("x", pr.get("x", 0.5))) - w / 2, float(m.get("y", pr.get("y", 0.3))) - h / 2, w, h])
     return fora
@@ -898,7 +916,7 @@ def _adicionar_motion(args: dict, p: dict, dur: float, ctx: dict) -> tuple[str, 
     fps = min(60, max(24, fps))
     y_padrao = {"lower_third": 0.86, "card": 0.5}.get(tipo, 0.3)
     tam_mo = {"titulo": (0.9, 0.18), "lower_third": (0.6, 0.12), "contador": (0.7, 0.2),
-              "card": (0.86, 0.22)}[tipo]
+              "card": (0.86, 0.22), "checklist": (0.8, 0.32)}[tipo]
     pref = (args.get("x"), args.get("y"))
     pref = (float(pref[0]), float(pref[1])) if all(isinstance(v, (int, float)) for v in pref) else None
     if tipo == "lower_third" and pref is None:
@@ -907,21 +925,40 @@ def _adicionar_motion(args: dict, p: dict, dur: float, ctx: dict) -> tuple[str, 
                      forcar=bool(args.get("forcar_posicao")) or tipo == "lower_third")
     props = {"largura": larg, "altura": alt, "segundos": round(t1 - t0, 3), "fps": fps,
              "x": arr["x"], "y": arr["y"],
-             "cor": _hex(args.get("cor"), "FFFFFF"),
-             "corDestaque": _hex(args.get("cor_destaque"), "FFD400"),
+             # padroes do tema/modelo aplicado: cores e fonte da identidade
+             "cor": _hex(args.get("cor"), _hex((p.get("tema") or {}).get("cor"), "FFFFFF")),
+             "corDestaque": _hex(args.get("cor_destaque"), _hex((p.get("tema") or {}).get("cor_destaque"), "FFD400")),
+             "fonte": str(args.get("fonte") or ((p.get("motion_padrao") or {}).get(tipo) or {}).get("fonte")
+                          or (p.get("tema") or {}).get("fonte") or "Montserrat ExtraBold"),
              "escala": _faixa(args.get("escala"), 0.3, 2.5, float, 1.0),
              "rot": 0.0}
+    for k_, v_ in (((p.get("motion_padrao") or {}).get(tipo) or {}).items()):
+        if k_ not in ("fonte", "entrada") and isinstance(v_, (str, int, float, bool)) and k_ not in props:
+            props[k_] = v_
     if tipo == "titulo":
         texto = str(args.get("texto") or "").strip()
         if not texto:
             raise ErroFerramenta("titulo precisa de `texto`")
         props.update(texto=texto[:60], subtexto=str(args.get("subtexto") or "")[:60],
-                     entrada=args.get("entrada") if args.get("entrada") in ("pop", "subir", "digitar") else "pop")
+                     entrada=args.get("entrada") if args.get("entrada") in ("pop", "subir", "digitar")
+                     else (((p.get("motion_padrao") or {}).get("titulo") or {}).get("entrada") or "pop"))
     elif tipo == "lower_third":
         nome_ = str(args.get("nome") or args.get("texto") or "").strip()
         if not nome_:
             raise ErroFerramenta("lower_third precisa de `nome`")
         props.update(nome=nome_[:40], cargo=str(args.get("cargo") or args.get("subtexto") or "")[:50])
+    elif tipo == "checklist":
+        itens = []
+        for it in (args.get("itens") or []):
+            if isinstance(it, dict) and str(it.get("texto") or "").strip():
+                try:
+                    t_ = max(0.0, float(it.get("t") or 0))
+                except (TypeError, ValueError):
+                    t_ = 0.0
+                itens.append({"texto": str(it["texto"]).strip()[:40], "t": round(min(t_, t1 - t0), 2)})
+        if not itens:
+            raise ErroFerramenta("checklist precisa de `itens`: [{texto, t}], t em segundos desde o inicio")
+        props.update(itens=itens[:8], titulo=str(args.get("titulo") or "")[:30])
     elif tipo == "contador":
         try:
             de, ate = float(args.get("de", 0)), float(args.get("ate"))
@@ -963,7 +1000,7 @@ MUTAM = frozenset((
     "adicionar_elemento", "remover_elemento", "definir_formato",
     "adicionar_motion", "remover_motion",
     "trocar_fundo", "aplicar_marca_dagua", "configurar_audio",
-    "configurar_zoom", "zoom_em_trecho", "cortar_silencios",
+    "configurar_zoom", "zoom_em_trecho", "trecho_preto_e_branco", "cortar_silencios",
     "remover_trecho", "editar_automaticamente", "escolher_versao",
     "ajustar_camada", "apagar_camada", "duplicar_camada", "limpar_camadas",
     "aplicar_modelo",
@@ -1076,6 +1113,9 @@ def _executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
             "marca": p.get("marca") or {},
             "auto": p.get("auto") or {},
             "transcrito": bool(ctx["palavras"]()),
+            "modelo": p.get("modelo"),
+            "regras_modelo": p.get("regras_modelo") or "",
+            "cadencia": p.get("cadencia") or {},
         }, ensure_ascii=False), {})
 
     if nome == "listar_estilos":
@@ -1306,6 +1346,8 @@ def _executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
         k = _faixa(args.get("intensidade"), 1.0, 1.3, float, 1.12)
         novo = {"t0": round(t0, 2), "t1": round(t1, 2),
                 "intensidade": round(k, 3)}
+        if args.get("tremor"):
+            novo["tremor"] = True
         # Sobreposicao viraria duas expressoes disputando o mesmo instante no
         # zoompan, e a primeira ganharia calada. Recusar e mais honesto.
         for z in atuais:
@@ -1318,8 +1360,25 @@ def _executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
         lista = sorted(atuais + [novo], key=lambda z: float(z.get("t0", 0)))
         patch = {"auto": {"zoom_trechos": lista}}
         ctx["aplicar"](patch)
-        return ("zoom de %.0f%% de %s a %s"
-                % ((k - 1) * 100, mmss(t0), mmss(t1)), patch)
+        return ("zoom de %.0f%%%s de %s a %s"
+                % ((k - 1) * 100, " com tremor" if novo.get("tremor") else "", mmss(t0), mmss(t1)), patch)
+
+    if nome == "trecho_preto_e_branco":
+        atuais = [t for t in ((p.get("auto") or {}).get("pb_trechos") or [])
+                  if isinstance(t, (list, tuple)) and len(t) == 2]
+        if args.get("limpar"):
+            patch = {"auto": {"pb_trechos": []}}
+            ctx["aplicar"](patch)
+            return ("%d trecho(s) em preto e branco apagados" % len(atuais), patch)
+        t0 = _faixa(args.get("t0"), 0, dur or 1e6)
+        t1 = _faixa(args.get("t1"), 0, dur or 1e6)
+        if t0 is None or t1 is None or t1 - t0 < 0.3:
+            raise ErroFerramenta("tempos invalidos: t0=%r t1=%r (minimo 0,3 s, dentro dos %.1fs do video)"
+                                 % (args.get("t0"), args.get("t1"), dur))
+        lista = sorted([[float(a), float(b)] for a, b in atuais] + [[round(t0, 2), round(t1, 2)]])
+        patch = {"auto": {"pb_trechos": lista}}
+        ctx["aplicar"](patch)
+        return ("preto e branco de %s a %s" % (mmss(t0), mmss(t1)), patch)
 
     # ------------------------------------------------------------ corte ---
     if nome == "cortar_silencios":
@@ -1457,7 +1516,7 @@ def _executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
                 return (json.dumps(modelos.listar(), ensure_ascii=False), {})
             if nome == "aplicar_modelo":
                 md = modelos.achar(str(args.get("nome") or ""))
-                resumo, patch = modelos.aplicar(p, md)
+                resumo, patch = modelos.aplicar(p, md, Path(ctx["pasta"]) if ctx.get("pasta") else None)
                 ctx["aplicar"](patch)
                 return (resumo, patch)
             if nome == "salvar_modelo":

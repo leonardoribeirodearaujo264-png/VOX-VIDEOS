@@ -767,3 +767,63 @@ coletado pelo pytest; gasta dinheiro) copia o "Vídeo saidinha" para
 `_tmp/base_comandos`, roda cada comando pela mesma rodada da tela e grava
 project.json antes/depois, quadros compostos antes/depois e o custo em
 `_tmp/base_comandos/relatorio/relatorio.md`.
+
+
+## Modelos de edição, referências e os recursos novos da legenda (2026-10-11, Etapa 3)
+
+**Modelos** (`backend/modelos.py`, JSON em `presets/modelos/` e
+`<base>/Config/modelos/`): além de legenda/@/tema/fundo/zoom/animações, um
+modelo traz `regras` (texto que o agente lê em `ler_timeline` como
+`regras_modelo`), `cadencia` (`elementos_a_cada_s`, `max_simultaneos`),
+`motion_padrao` (fonte/entrada/corCaixa… por tipo de motion; vira padrão de
+`adicionar_motion` junto com as cores do `tema`), `abertura` (faixa gerada
+por `noticia.desenhar_faixa`, elemento de imagem com `origem: "abertura"`,
+trocada a cada aplicação e removida por modelo sem abertura), `referencia`
+e `miniatura` (fundo, palavras e título da galeria). Nove modelos: os 5 da
+spec (Jurídico Premium, Notícia Urgente, Reels Dinâmico, Minimalista,
+Explicativo) e os 4 das referências (`ref1-estudio-roxo`, `ref2-cartao-bege`,
+`ref3-serif-editorial`, `ref4-painel-terracota`), cada um com um preset de
+legenda próprio (`presets/legendas/13..16`). Rotas: `GET /api/modelos`,
+`POST /api/projetos/{pid}/modelos/aplicar` (devolve o projeto gravado; a
+tela adota inteiro, sem PATCH de volta), `POST /api/modelos`,
+`DELETE /api/modelos/{id}`. Galeria: `GaleriaModelos.jsx` (aba Modelos),
+miniatura animada desenhada pelo mesmo motor da legenda do preview, com a
+palavra ativa andando num intervalo global.
+
+**Legenda, quatro recursos das referências** (`caption_styles.py` ↔
+`legenda.js`, `estiloPalavra` recebe `futura`): `acumular` (a palavra
+ainda não falada não entra no diálogo: o bloco cresce palavra a palavra),
+`fantasma` (em vez de sumir fica com `\alpha&HA6&`, 35% visível),
+`destaque_negrito` (destaque por PESO: fonte base regular e `\b1` na ativa e
+na palavra-chave; o libass engrossa a Inter variável, o navegador usa o peso
+700 da mesma fonte) e `caixa_destaque` (com `caixa_bloco`, a palavra ativa
+ganha `\3c` na cor de destaque com texto escuro: a pílula). Medido em
+11/10/2026: o libass desenha a caixa opaca (BorderStyle 3) por LINHA e por
+TRECHO de cor — não existe caixa por palavra com vão entre as palavras; a
+"caixa preta justa por palavra" da ref2 é a caixa de bloco com 1–3 palavras.
+`Instrument Serif Italic` entrou no mapa de fontes (o CSS a serve como
+`font-style: italic` da família).
+
+**Zoom no preview, tremor e preto e branco** (`motor.filtro_zoompan`,
+`filtro_pb`, `expressoes_tremor` ↔ `frontend/src/zoom.js`): o preview passou
+a aplicar o zoom (global e por trecho) no `<video>` com a mesma conta do
+zoompan, no tempo da saída; `zoom_em_trecho` aceita `tremor: true` (senos
+41/29 rad/s, amplitude 1,2% do quadro, em `x`/`y` do zoompan e em
+`translate` no preview); `trecho_preto_e_branco` grava `auto.pb_trechos` e
+vira `hue=s=0:enable=…` na pessoa (legenda, @ e elementos continuam em cor)
+e `filter: grayscale(1)` no preview. Os dois pipelines (export e caminho
+simples) usam as mesmas funções.
+
+**Checklist** (`_remotion/src/Checklist.tsx`): itens já na tela, apagados,
+acendendo com check na cor de destaque no instante `t` de cada um;
+`adicionar_motion` tipo `checklist` com `itens=[{texto,t}]`.
+
+**Layout, decisão da cliente**: `ajustar_camada` com `posicao:
+acima_da_cabeca` que não cabe tenta o lado do rosto com a largura que couber
+(≥ 55% da pedida) antes de aceitar a redução, e o prompt proíbe forçar para
+dentro das faixas seguras.
+
+**Lado a lado**: `testes/modelos_lado_a_lado.py` aplica cada modelo numa
+cópia do Saidinha (ícone + manchete de exemplo na cor do tema), compõe dois
+quadros e monta uma folha com o quadro da referência; saída em
+`_relatorios/modelos-<data>/`.

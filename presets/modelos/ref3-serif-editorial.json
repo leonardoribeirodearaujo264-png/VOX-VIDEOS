@@ -1,0 +1,82 @@
+{
+ "nome": "Serif Editorial",
+ "descricao": "Referência 3: ritmo muito rápido, frase-chave em serif itálica caixa alta, legenda pequena com destaque por peso, cartões creme com acento laranja.",
+ "referencia": "ref3",
+ "legenda": {
+  "estilo": "15-serif-editorial",
+  "ajustes": {}
+ },
+ "marca": {
+  "estilo": "texto",
+  "cor": "FFFFFF",
+  "opacidade": 0.6,
+  "tamanho": 28,
+  "fonte": "Inter"
+ },
+ "tema": {
+  "cor": "FFFFFF",
+  "cor_destaque": "E8623A",
+  "fonte": "Inter"
+ },
+ "fundo": {
+  "modo": "nenhum"
+ },
+ "auto": {
+  "zoom_dinamico": false,
+  "remover_silencios": true,
+  "silencio_minimo": 0.3
+ },
+ "animacao": {
+  "icone": {
+   "entrada": {
+    "tipo": "crescer",
+    "dur": 0.25,
+    "ease": "rebote"
+   },
+   "saida": {
+    "tipo": "aparecer",
+    "dur": 0.2,
+    "ease": "linear"
+   }
+  },
+  "imagem": {
+   "entrada": {
+    "tipo": "crescer",
+    "dur": 0.3,
+    "ease": "rebote"
+   },
+   "saida": {
+    "tipo": "aparecer",
+    "dur": 0.2,
+    "ease": "linear"
+   }
+  }
+ },
+ "motion_padrao": {
+  "titulo": {
+   "fonte": "Instrument Serif",
+   "entrada": "digitar"
+  },
+  "card": {
+   "corCaixa": "F2EDE4"
+  },
+  "checklist": {
+   "corCaixa": "F2EDE4",
+   "cor": "1A1516"
+  }
+ },
+ "cadencia": {
+  "elementos_a_cada_s": 2,
+  "max_simultaneos": 2
+ },
+ "regras": "Ritmo muito rápido: algo novo a cada 1,2-2 s; a frase-chave de cada trecho vai em serif itálica CAIXA ALTA grande (motion titulo com fonte Instrument Serif, entrada digitar, texto em maiúsculas) em y 0,85; legenda pequena com destaque por peso (já vem do estilo); cartões creme com acento laranja, checklist com check verde, contador de estrelas; cortes agressivos (silêncios ≥ 0,3 s).",
+ "miniatura": {
+  "fundo": "#1b1033",
+  "palavras": [
+   "puxa",
+   "B-roll,"
+  ],
+  "titulo": "EDITOR"
+ },
+ "recolorir": true
+}

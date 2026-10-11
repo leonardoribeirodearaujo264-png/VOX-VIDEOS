@@ -242,6 +242,21 @@ def gerar(p: dict, words: list[dict], inicio: float) -> str:
                      % (ts(max(g0, inicio)), ts(g1 + 0.05), " ".join(partes)))
             continue
 
+        # Os quatro jeitos das referencias (2026-10-11):
+        #  acumular: a palavra ainda nao falada NAO aparece (o bloco cresce
+        #    palavra a palavra, como nos reels de referencia);
+        #  fantasma: em vez de sumir, a palavra futura fica apagada (alpha);
+        #  destaque_negrito: o destaque e por PESO (\b1), nao por cor --
+        #    a fonte base e regular (Inter) e o libass engrossa a ativa;
+        #  caixa_destaque: com caixa de bloco (BorderStyle 3), a palavra
+        #    ativa ganha a caixa na cor de destaque e texto escuro (pilula).
+        #    O libass desenha a caixa por TRECHO de cor (medido: \3c num
+        #    trecho pinta so aquele pedaco), e e isso que faz a pilula.
+        acumular = bool(p.get("acumular"))
+        fantasma = bool(p.get("fantasma"))
+        negrito = bool(p.get("destaque_negrito"))
+        pilula = bool(p.get("caixa_destaque")) and bstyle == 3
+        alpha_fantasma = "\\alpha&H%02X&" % int(p.get("fantasma_alpha", 0xA6))
         for j, w in enumerate(g):
             ini = max(w["start"], inicio) if j == 0 else w["start"]
             fim = w["end"] if j < len(g) - 1 else g1 + 0.06
@@ -249,11 +264,16 @@ def gerar(p: dict, words: list[dict], inicio: float) -> str:
                 continue
             partes = []
             for k, x in enumerate(g):
+                if k > j and acumular and not fantasma:
+                    continue
                 t = (x["text"] or "").strip()
                 if p["maiusculas"]:
                     t = t.upper()
                 t = t.replace("{", "(").replace("}", ")")
                 reforco = reforco_destaque(x, p)
+                if k > j and fantasma:
+                    partes.append("{%s}%s{\\alpha&H00&}" % (alpha_fantasma, t))
+                    continue
                 # Rotacao "aleatoria" por palavra: derivada do indice, nunca
                 # de random(). Cada palavra ativa reemite o bloco inteiro, e um
                 # angulo sorteado de novo a cada dialogo faria o texto tremer.
@@ -264,6 +284,12 @@ def gerar(p: dict, words: list[dict], inicio: float) -> str:
                 if k == j:
                     esc = p["intensidade"] + reforco
                     tags = "\\c%s%s" % (dest, giro)
+                    if negrito:
+                        tags += "\\b1"
+                    if pilula:
+                        tags += "\\3c%s\\c%s" % (
+                            rgb_ass(p["cor_destaque"], int(p.get("caixa_alpha", 40))),
+                            rgb_ass(p.get("caixa_destaque_texto", "141414")))
                     if p.get("destaque_fonte"):
                         tags += "\\fn%s" % p["destaque_fonte"]
                     if p.get("destaque_italico"):
@@ -313,6 +339,10 @@ def gerar(p: dict, words: list[dict], inicio: float) -> str:
                                     max(4, p["contorno_px"]), ms,
                                     max(2, p["contorno_px"] - 2)))
                     fecha = "\\c%s\\fscx100\\fscy100\\blur0" % prim
+                    if negrito:
+                        fecha += "\\b0"
+                    if pilula:
+                        fecha += "\\3c%s" % contorno
                     if p.get("destaque_fonte"):
                         fecha += "\\fn%s" % p["fonte"]
                     if p.get("destaque_italico"):
@@ -323,7 +353,8 @@ def gerar(p: dict, words: list[dict], inicio: float) -> str:
                         fecha += "\\3c%s\\bord%d" % (borda_normal, p["contorno_px"])
                     partes.append("{%s}%s{%s}" % (tags, t, fecha))
                 elif reforco:
-                    partes.append("{\\c%s%s}%s{\\c%s}" % (dest, giro, t, prim))
+                    partes.append("{\\c%s%s%s}%s{\\c%s%s}" % (dest, giro, "\\b1" if negrito else "", t, prim,
+                                                            "\\b0" if negrito else ""))
                 elif p["animacao"] == "alternada" and k % 2 == 1:
                     # linhas/palavras alternando entre a cor base e a de
                     # destaque, independente de qual esta sendo falada
@@ -355,7 +386,12 @@ def gerar(p: dict, words: list[dict], inicio: float) -> str:
 def carregar(preset: Path, sobrepor: list[str]) -> dict:
     p = json.loads(preset.read_text(encoding="utf-8"))
     # campos que nem todo preset declara, mas que a interface pode ajustar
-    OPCIONAIS = {"desloc_x_pct": 0.0, "caixa_bloco": False, "caixa_alpha": 40}
+    OPCIONAIS = {"desloc_x_pct": 0.0, "caixa_bloco": False, "caixa_alpha": 40,
+                 "acumular": False, "fantasma": False, "fantasma_alpha": 166,
+                 "destaque_negrito": False, "caixa_destaque": False,
+                 "caixa_destaque_texto": "141414", "destaque_fonte": "",
+                 "destaque_italico": False, "destaque_tamanho_pct": 100,
+                 "giro_graus": 0.0, "travado": False}
     for kv in sobrepor:
         k, _, v = kv.partition("=")
         if k not in p:

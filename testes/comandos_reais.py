@@ -145,8 +145,61 @@ async def rodar_comando(app, sessao, ferramentas, i: int, cmd: str) -> dict:
     }
 
 
-def escrever_relatorio(resultados: list[dict]) -> None:
-    linhas = ["# Os 10 comandos com a API real — %s\n" % time.strftime("%Y-%m-%d %H:%M"),
+def rodar_comando_chat(app, chat_ia, ferramentas, i: int, cmd: str) -> dict:
+    """O mesmo comando pelo chat RAPIDO (Messages API direta), para comparar
+    com o Editar com IA. Ferramentas 'do navegador' nao sao executadas aqui
+    (o runner nao e o navegador): ficam registradas como pendentes."""
+    d, ctx = app._ctx_chat(PID)
+    pj = d / "project.json"
+    antes = json.loads(pj.read_text(encoding="utf-8"))
+    (REL / ("chat_c%02d_antes.json" % i)).write_text(json.dumps(antes, ensure_ascii=False, indent=1), encoding="utf-8")
+    eventos, texto = [], ""
+    t0 = time.time()
+    for linha in chat_ia.conversar(pasta=d, projeto_fn=ctx["projeto"], palavras_fn=ctx["palavras"], tempo=0.0,
+                                   texto=cmd, resultados=None, ctx=ctx, rodada="chat-%d-%d" % (i, int(t0))):
+        try:
+            ev = json.loads(linha[len("data: "):].strip())
+        except ValueError:
+            continue
+        eventos.append(ev)
+        if ev.get("tipo") == "texto":
+            texto += ev.get("delta", "")
+    seg = time.time() - t0
+    depois = json.loads(pj.read_text(encoding="utf-8"))
+    (REL / ("chat_c%02d_depois.json" % i)).write_text(json.dumps(depois, ensure_ascii=False, indent=1), encoding="utf-8")
+    mudou = ferramentas._mudou(ferramentas._estado(antes), ferramentas._estado(depois))
+    quadros = []
+    for t in instantes_mexidos(antes, depois):
+        par = {"t": t}
+        try:
+            pj.write_text(json.dumps(antes, ensure_ascii=False), encoding="utf-8")
+            q = app.quadro_composto(PID, t)
+            par["antes"] = shutil.copy(q, REL / ("chat_c%02d_antes_%05.2f%s" % (i, t, q.suffix)))
+        except Exception as e:
+            par["antes_erro"] = str(e)[:200]
+        finally:
+            pj.write_text(json.dumps(depois, ensure_ascii=False, indent=2), encoding="utf-8")
+        try:
+            q = app.quadro_composto(PID, t)
+            par["depois"] = shutil.copy(q, REL / ("chat_c%02d_depois_%05.2f%s" % (i, t, q.suffix)))
+        except Exception as e:
+            par["depois_erro"] = str(e)[:200]
+        quadros.append(par)
+    fim = next((e for e in eventos if e.get("tipo") == "fim"), {})
+    return {
+        "n": i, "comando": cmd, "modo": "chat", "segundos": round(seg, 1), "texto": texto.strip(),
+        "acoes": [{"ferramenta": e.get("ferramenta"), "args": e.get("args"), "resumo": e.get("resumo")}
+                  for e in eventos if e.get("tipo") == "acao"],
+        "avisos": [e.get("texto") for e in eventos if e.get("tipo") == "aviso"],
+        "erros": [e.get("texto") for e in eventos if e.get("tipo") == "erro"],
+        "perguntas": [e.get("pedidos") for e in eventos if e.get("tipo") == "aguardando_navegador"],
+        "uso": fim.get("uso"), "mudou": mudou, "quadros": quadros,
+    }
+
+
+def escrever_relatorio(resultados: list[dict], arquivo: str = "relatorio.md",
+                       titulo: str = "Os 10 comandos com a API real") -> None:
+    linhas = ["# %s — %s\n" % (titulo, time.strftime("%Y-%m-%d %H:%M")),
               "Projeto: copia de `%s` (Video saidinha) em `%s`.\n" % (PID, BASE)]
     # o SDK devolve o custo ACUMULADO da conversa retomada: o total e o
     # ultimo valor, e o custo de cada comando e a diferenca para o anterior
@@ -176,8 +229,9 @@ def escrever_relatorio(resultados: list[dict]) -> None:
                 q["t"], Path(q.get("antes", q.get("antes_erro", "?"))).name, Path(q.get("depois", q.get("depois_erro", "?"))).name))
         linhas.append("- resposta: %s" % (r["texto"] or "(sem texto)"))
     linhas.append("\n**Custo total: US$ %.2f**\n" % total)
-    (REL / "relatorio.md").write_text("\n".join(linhas), encoding="utf-8")
-    (REL / "resultados.json").write_text(json.dumps(resultados, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    (REL / arquivo).write_text("\n".join(linhas), encoding="utf-8")
+    (REL / arquivo.replace(".md", ".json")).write_text(json.dumps(resultados, ensure_ascii=False, indent=1, default=str),
+                                                        encoding="utf-8")
 
 
 def main() -> None:
@@ -185,26 +239,31 @@ def main() -> None:
     ap.add_argument("--so", default="", help="numeros dos comandos, ex.: 1,2,5")
     ap.add_argument("--continuar", action="store_true", help="nao recria a base")
     ap.add_argument("--relatorio", action="store_true", help="so reescreve o relatorio a partir de resultados.json")
+    ap.add_argument("--chat", action="store_true", help="roda pelo chat Rapido em vez do Editar com IA")
     a = ap.parse_args()
     if a.relatorio:
-        escrever_relatorio(json.loads((REL / "resultados.json").read_text(encoding="utf-8")))
+        escrever_relatorio(json.loads((REL / "relatorio.json").read_text(encoding="utf-8")))
         print("relatorio reescrito")
         return
     preparar_base(limpar=not a.continuar)
     os.environ["VOX_DIR_BASE"] = str(BASE)
     sys.path.insert(0, str(RAIZ / "backend")); sys.path.insert(0, str(RAIZ / "motor"))
     import app  # noqa: E402
+    import chat as chat_ia  # noqa: E402
     import ferramentas  # noqa: E402
     from agente import sessao  # noqa: E402
     quais = [int(x) for x in a.so.split(",") if x.strip()] or list(range(1, len(COMANDOS) + 1))
     resultados = []
-    if (REL / "resultados.json").exists() and a.continuar:
-        resultados = json.loads((REL / "resultados.json").read_text(encoding="utf-8"))
+    arquivo = "chat_relatorio.md" if a.chat else "relatorio.md"
+    titulo = "Os comandos pelo chat Rapido com a API real" if a.chat else "Os 10 comandos com a API real"
+    if (REL / arquivo.replace(".md", ".json")).exists() and a.continuar:
+        resultados = json.loads((REL / arquivo.replace(".md", ".json")).read_text(encoding="utf-8"))
         resultados = [r for r in resultados if r["n"] not in quais]
     for i in quais:
         cmd = COMANDOS[i - 1]
         print("\n=== %d. %s" % (i, cmd), flush=True)
-        r = asyncio.run(rodar_comando(app, sessao, ferramentas, i, cmd))
+        r = rodar_comando_chat(app, chat_ia, ferramentas, i, cmd) if a.chat else \
+            asyncio.run(rodar_comando(app, sessao, ferramentas, i, cmd))
         print("   %.0f s | US$ %.2f | acoes %d | mudou %s" % (r["segundos"], float((r.get("uso") or {}).get("custo_usd") or 0),
                                                          len(r["acoes"]), ", ".join(r["mudou"]) or "nada"), flush=True)
         print("   resposta: %s" % r["texto"][:300], flush=True)
@@ -212,8 +271,8 @@ def main() -> None:
             print("   ERRO:", er, flush=True)
         resultados.append(r)
         resultados.sort(key=lambda x: x["n"])
-        escrever_relatorio(resultados)
-    print("\nrelatorio em", REL / "relatorio.md")
+        escrever_relatorio(resultados, arquivo, titulo)
+    print("\nrelatorio em", REL / arquivo)
 
 
 if __name__ == "__main__":

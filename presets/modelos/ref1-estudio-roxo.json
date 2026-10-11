@@ -1,0 +1,76 @@
+{
+ "nome": "Estúdio Roxo",
+ "descricao": "Referência 1: título grande no topo desde o primeiro segundo, legenda em caixa baixa acumulando com fantasma, acento lilás, um elemento por vez ao lado do rosto, cortes secos.",
+ "referencia": "ref1",
+ "legenda": {
+  "estilo": "13-estudio-roxo",
+  "ajustes": {}
+ },
+ "marca": {
+  "estilo": "texto",
+  "cor": "FFFFFF",
+  "opacidade": 0.6,
+  "tamanho": 28,
+  "fonte": "Poppins"
+ },
+ "tema": {
+  "cor": "FFFFFF",
+  "cor_destaque": "9C8CF5",
+  "fonte": "Poppins Bold"
+ },
+ "fundo": {
+  "modo": "nenhum"
+ },
+ "auto": {
+  "zoom_dinamico": false,
+  "remover_silencios": true,
+  "silencio_minimo": 0.4
+ },
+ "animacao": {
+  "icone": {
+   "entrada": {
+    "tipo": "deslizar_dir",
+    "dur": 0.3,
+    "ease": "suave"
+   },
+   "saida": {
+    "tipo": "aparecer",
+    "dur": 0.2,
+    "ease": "linear"
+   }
+  },
+  "imagem": {
+   "entrada": {
+    "tipo": "deslizar_dir",
+    "dur": 0.3,
+    "ease": "suave"
+   },
+   "saida": {
+    "tipo": "aparecer",
+    "dur": 0.2,
+    "ease": "linear"
+   }
+  }
+ },
+ "motion_padrao": {
+  "titulo": {
+   "fonte": "Bebas Neue",
+   "entrada": "subir"
+  }
+ },
+ "cadencia": {
+  "elementos_a_cada_s": 3,
+  "max_simultaneos": 1
+ },
+ "regras": "Título grande no topo (Bebas Neue, 1-2 linhas, segunda linha na cor de destaque lilás) já no primeiro segundo, trocando a cada 2-5 s; legenda em caixa baixa acumulando palavra por palavra com fantasma (já vem do estilo); um elemento por vez, ao lado do rosto (card, imagem), a cada 2-4 s, entrando da direita; cortes secos, sem zoom; paleta escura roxa/lilás.",
+ "miniatura": {
+  "fundo": "#120b1f",
+  "palavras": [
+   "que",
+   "você",
+   "salvou"
+  ],
+  "titulo": "EDIÇÃO"
+ },
+ "recolorir": true
+}

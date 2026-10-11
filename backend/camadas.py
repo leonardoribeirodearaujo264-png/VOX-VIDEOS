@@ -29,7 +29,7 @@ import rosto as _rosto
 
 TELAS = {"9:16": (1080, 1920), "16:9": (1920, 1080), "1:1": (1080, 1080)}
 TAM_MOTION = {"titulo": (0.9, 0.18), "lower_third": (0.6, 0.12), "contador": (0.7, 0.2),
-              "card": (0.86, 0.22)}
+              "card": (0.86, 0.22), "checklist": (0.8, 0.32)}
 
 # Nomes de cor em portugues que a pessoa usa falando ("dourado", "vermelho").
 CORES = {
@@ -381,6 +381,30 @@ def resolver_posicao(p: dict, ctx: dict, nome: str, w: float, h: float, t0: floa
     raise ErroCamada("posicao '%s' nao existe; use uma de: %s" % (nome, ", ".join(POSICOES)))
 
 
+def _cabe_ao_lado(p: dict, ctx: dict, w: float, h: float, t0: float, t1: float, posicionar, ignorar: str):
+    """O lado do rosto com a largura que couber (>= 55% da pedida); None se
+    nem assim couber."""
+    larg, alt = tela(p)
+    trilha = _trilha(ctx)
+    rosto = _rosto.uniao(trilha, t0, t1, margem=0.04) if trilha else [0.3, 0.18, 0.4, 0.3]
+    m = arranjo.MARGEM_LATERAL
+    esq = rosto[0] - m - 0.02
+    dir_ = 1 - (rosto[0] + rosto[2]) - m - 0.02
+    livre = max(esq, dir_)
+    if livre < w * 0.55:
+        return None
+    w2 = min(w, livre)
+    h2 = h * (w2 / w)
+    cy = rosto[1] + rosto[3] / 2
+    cx = (1 - m - w2 / 2) if dir_ >= esq else (m + w2 / 2)
+    arr = posicionar(ctx, p, t0, t1, w2, h2, preferido=(cx, cy), ignorar=ignorar)
+    if arr["modo"] in ("sem_espaco",):
+        return None
+    arr["escala"] = round(arr.get("escala", 1.0) * (w2 / w), 4)
+    arr["regiao"] = "lado"
+    return arr
+
+
 # ============================================================ ajustar =======
 def _anim(v, atual) -> dict:
     """Normaliza {tipo, dur, ease} vindo do modelo (tipo pode vir sozinho)."""
@@ -509,13 +533,28 @@ def ajustar(p: dict, ctx: dict, args: dict, posicionar) -> tuple[str, dict]:
         else:
             arr = posicionar(ctx, p, a, b, w, h, preferido=(px, py), forcar=forcar or tipo == "marca",
                              ignorar=_id(tipo, cam))
+            if args.get("posicao") == "acima_da_cabeca" and arr["modo"] in ("reduzido", "sem_espaco") and not forcar:
+                # Decisao da cliente (2026-10-11): quando nao cabe acima da
+                # cabeca, o lado do rosto vem ANTES de reduzir e de forcar na
+                # faixa de cima. Tenta o lado com a largura que couber ali
+                # (ate 55% da pedida); so se nem isso couber, fica a resposta
+                # do layout -- e nunca dentro da area segura.
+                lado = _cabe_ao_lado(p, ctx, w, h, a, b, posicionar, _id(tipo, cam))
+                if lado is not None:
+                    arr = lado
+                    notas.append("nao coube acima da cabeca: foi para o lado do rosto")
             novo["x"], novo["y"] = arr["x"], arr["y"]
             if tipo == "marca":
                 novo["pos"] = novo.get("pos") or "sup-esq"
             if arr.get("nota") and not (tipo == "marca"):
                 notas.append(arr["nota"])
-            if tipo in ("elemento",) and arr["modo"] == "reduzido" and not novo.get("arquivo"):
-                novo["tamanho"] = int(round(float(novo.get("tamanho") or 180) * arr["escala"]))
+            if tipo == "elemento" and arr.get("escala", 1.0) < 0.999 and (arr["modo"] == "reduzido" or arr.get("regiao") == "lado"):
+                if novo.get("arquivo"):
+                    novo["escala"] = round(float(novo.get("escala") or 0.8) * arr["escala"], 4)
+                else:
+                    novo["tamanho"] = int(round(float(novo.get("tamanho") or 180) * arr["escala"]))
+            elif tipo == "3d" and arr.get("regiao") == "lado" and arr.get("escala", 1.0) < 0.999:
+                novo["escala"] = round(float(novo.get("escala") or 0.42) * arr["escala"], 4)
             mudou.append("posicao (%.2f, %.2f)" % (novo["x"], novo["y"]))
 
     # -------------------------------------------------------------- cor etc --

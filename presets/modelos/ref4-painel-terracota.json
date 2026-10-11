@@ -1,0 +1,82 @@
+{
+ "nome": "Painel Terracota",
+ "descricao": "Referência 4: títulos tipográficos grandes, contadores, ícones um a um, trecho em preto e branco, zoom com tremor, checklist que acende; legenda pequena com palavra-chave em serif itálica laranja.",
+ "referencia": "ref4",
+ "legenda": {
+  "estilo": "16-painel-terracota",
+  "ajustes": {}
+ },
+ "marca": {
+  "estilo": "texto",
+  "cor": "F4EBDD",
+  "opacidade": 0.6,
+  "tamanho": 26,
+  "fonte": "Inter"
+ },
+ "tema": {
+  "cor": "F4EBDD",
+  "cor_destaque": "E8623A",
+  "fonte": "Poppins Black"
+ },
+ "fundo": {
+  "modo": "nenhum"
+ },
+ "auto": {
+  "zoom_dinamico": false,
+  "remover_silencios": true,
+  "silencio_minimo": 0.5
+ },
+ "animacao": {
+  "icone": {
+   "entrada": {
+    "tipo": "crescer",
+    "dur": 0.3,
+    "ease": "rebote"
+   },
+   "saida": {
+    "tipo": "aparecer",
+    "dur": 0.2,
+    "ease": "linear"
+   }
+  },
+  "imagem": {
+   "entrada": {
+    "tipo": "crescer",
+    "dur": 0.3,
+    "ease": "rebote"
+   },
+   "saida": {
+    "tipo": "aparecer",
+    "dur": 0.2,
+    "ease": "linear"
+   }
+  }
+ },
+ "motion_padrao": {
+  "titulo": {
+   "fonte": "Poppins Black",
+   "entrada": "pop"
+  },
+  "checklist": {
+   "corCaixa": "121212"
+  },
+  "card": {
+   "corCaixa": "121212"
+  }
+ },
+ "cadencia": {
+  "elementos_a_cada_s": 2.5,
+  "max_simultaneos": 2
+ },
+ "regras": "Títulos tipográficos grandes no topo (Poppins Black; a palavra-chave pode ir em serif itálica laranja num segundo título), contadores (capítulo 1→23, 92%→100%), ícones entrando um a um, um trecho curto em preto e branco quando a fala é sobre 'antes'/'história' (trecho_preto_e_branco), zoom com tremor nas ênfases (zoom_em_trecho com tremor=true), checklist que acende para listas; paleta escura terracota/creme.",
+ "miniatura": {
+  "fundo": "#141210",
+  "palavras": [
+   "que",
+   "isso",
+   "aqui"
+  ],
+  "titulo": "calma."
+ },
+ "recolorir": true
+}

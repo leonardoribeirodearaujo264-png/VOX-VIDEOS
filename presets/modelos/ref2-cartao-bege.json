@@ -1,0 +1,83 @@
+{
+ "nome": "Cartão Bege",
+ "descricao": "Referência 2: cartões e prints creme com destaque laranja a cada 2 s, legenda em caixa preta acumulando, contadores grandes, a pessoa quase nunca sozinha.",
+ "referencia": "ref2",
+ "legenda": {
+  "estilo": "14-cartao-bege",
+  "ajustes": {}
+ },
+ "marca": {
+  "estilo": "pilula",
+  "cor": "FFFFFF",
+  "cor_fundo": "1A1516",
+  "opacidade": 0.85,
+  "tamanho": 30,
+  "fonte": "Poppins"
+ },
+ "tema": {
+  "cor": "1A1516",
+  "cor_destaque": "F5A623",
+  "fonte": "Poppins Bold"
+ },
+ "fundo": {
+  "modo": "nenhum"
+ },
+ "auto": {
+  "zoom_dinamico": false,
+  "remover_silencios": true,
+  "silencio_minimo": 0.4
+ },
+ "animacao": {
+  "icone": {
+   "entrada": {
+    "tipo": "crescer",
+    "dur": 0.3,
+    "ease": "rebote"
+   },
+   "saida": {
+    "tipo": "aparecer",
+    "dur": 0.2,
+    "ease": "linear"
+   }
+  },
+  "imagem": {
+   "entrada": {
+    "tipo": "crescer",
+    "dur": 0.3,
+    "ease": "rebote"
+   },
+   "saida": {
+    "tipo": "aparecer",
+    "dur": 0.2,
+    "ease": "linear"
+   }
+  }
+ },
+ "motion_padrao": {
+  "titulo": {
+   "fonte": "Poppins Bold",
+   "entrada": "pop"
+  },
+  "card": {
+   "corCaixa": "EDE8DF"
+  },
+  "contador": {
+   "corDestaque": "E8792B"
+  }
+ },
+ "cadencia": {
+  "elementos_a_cada_s": 2,
+  "max_simultaneos": 2
+ },
+ "regras": "Cartões e prints creme (card com corCaixa EDE8DF e texto escuro) no terço de cima, algo novo a cada 1,6-2 s; cada print ganha um destaque laranja (ícone ou pílula) 1-2 s depois de entrar; contadores laranja grandes para números; legenda em caixa preta logo acima da cabeça ou embaixo; a pessoa quase nunca fica sozinha mais de 2 s; sem zoom.",
+ "miniatura": {
+  "fundo": "#ede8df",
+  "palavras": [
+   "o",
+   "Claude",
+   "agora"
+  ],
+  "titulo": "+2.000"
+ },
+ "recolorir": true
+}

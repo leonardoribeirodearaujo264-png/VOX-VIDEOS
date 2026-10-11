@@ -107,6 +107,9 @@ _PROPRIAS = {
     "Poppins": "Poppins-Bold.ttf", "Poppins Black": "Poppins-Black.ttf",
     "Poppins ExtraBold": "Poppins-ExtraBold.ttf",
     "Instrument Serif": "InstrumentSerif.ttf",
+    # a italica de verdade (o libass acha pela familia + \i1; o CSS pela
+    # regra font-style abaixo)
+    "Instrument Serif Italic": "InstrumentSerif-Italic.ttf",
     "Montserrat ExtraBold": "Montserrat-ExtraBold.ttf",
 }
 _DO_SISTEMA = {
@@ -552,10 +555,11 @@ def fontes_css():
     regras = []
     for nome, caminho in FONTES.items():
         if caminho.exists():
+            familia, estilo = (nome[:-7], "italic") if nome.endswith(" Italic") else (nome, "normal")
             regras.append(
-                "@font-face{font-family:'%s';src:url('/api/fonte/%s') "
+                "@font-face{font-family:'%s';font-style:%s;src:url('/api/fonte/%s') "
                 "format('truetype');font-display:swap;}"
-                % (nome, nome.replace(" ", "%20")))
+                % (familia, estilo, nome.replace(" ", "%20")))
     return Response("\n".join(regras), media_type="text/css")
 
 
@@ -2724,6 +2728,54 @@ def listar_presets():
         except Exception:
             continue
     return out
+
+
+@app.get("/api/modelos")
+def modelos_listar():
+    """Modelos de edicao: os do VOX (presets/modelos) e os da pessoa."""
+    import modelos
+    return {"modelos": modelos.listar()}
+
+
+@app.post("/api/projetos/{pid}/modelos/aplicar")
+def modelos_aplicar(pid: str, corpo: dict):
+    """Aplica um modelo pelo nome/id -- a mesma ferramenta do chat. Devolve o
+    projeto gravado (a tela adota inteiro, sem PATCH de volta)."""
+    d, ctx = _ctx_chat(pid)
+    try:
+        resumo, patch = ferramentas.executar("aplicar_modelo", {"nome": str((corpo or {}).get("nome") or "")}, ctx)
+    except ferramentas.ErroFerramenta as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "resumo": resumo, "patch": patch, "projeto": conferir_etapas(ctx["projeto"]())}
+
+
+@app.post("/api/modelos")
+def modelos_salvar(corpo: dict):
+    """Salva a edicao atual de um projeto como modelo da pessoa."""
+    import modelos
+    pid = str((corpo or {}).get("pid") or "")
+    nome = str((corpo or {}).get("nome") or "").strip()
+    if not pid or not nome:
+        raise HTTPException(400, "informe pid e nome")
+    p = com_padroes(ler(pid))
+    try:
+        d = modelos.salvar(p, nome, str((corpo or {}).get("descricao") or ""))
+    except modelos.ErroModelo as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "id": d["id"], "nome": d["nome"]}
+
+
+@app.delete("/api/modelos/{mid}")
+def modelos_apagar(mid: str):
+    import modelos
+    try:
+        md = modelos.achar(mid)
+    except modelos.ErroModelo as e:
+        raise HTTPException(404, str(e))
+    if md.get("origem") != "meu":
+        raise HTTPException(400, "modelo do VOX nao pode ser apagado")
+    modelos.remover(md["id"])
+    return {"ok": True}
 
 
 @app.post("/api/presets")

@@ -1,0 +1,75 @@
+{
+ "nome": "Minimalista",
+ "descricao": "Só legenda e @, sem ícones, animações suaves.",
+ "legenda": {
+  "estilo": "07-minimal",
+  "ajustes": {}
+ },
+ "marca": {
+  "estilo": "texto",
+  "cor": "FFFFFF",
+  "opacidade": 0.7,
+  "tamanho": 30,
+  "fonte": "Inter"
+ },
+ "tema": {
+  "cor": "FFFFFF",
+  "cor_destaque": "FFFFFF",
+  "fonte": "Inter"
+ },
+ "fundo": {
+  "modo": "nenhum"
+ },
+ "auto": {
+  "zoom_dinamico": false,
+  "remover_silencios": true,
+  "silencio_minimo": 0.8
+ },
+ "animacao": {
+  "icone": {
+   "entrada": {
+    "tipo": "aparecer",
+    "dur": 0.5,
+    "ease": "suave"
+   },
+   "saida": {
+    "tipo": "aparecer",
+    "dur": 0.4,
+    "ease": "suave"
+   }
+  },
+  "imagem": {
+   "entrada": {
+    "tipo": "aparecer",
+    "dur": 0.5,
+    "ease": "suave"
+   },
+   "saida": {
+    "tipo": "aparecer",
+    "dur": 0.4,
+    "ease": "suave"
+   }
+  }
+ },
+ "motion_padrao": {
+  "titulo": {
+   "fonte": "Inter",
+   "entrada": "subir"
+  }
+ },
+ "cadencia": {
+  "elementos_a_cada_s": 999,
+  "max_simultaneos": 0
+ },
+ "regras": "Só legenda e @: NÃO insira ícones, manchetes, motion nem 3D, a não ser que a pessoa peça explicitamente. Animações suaves (aparecer). Sem zoom.",
+ "miniatura": {
+  "fundo": "#1a1a1a",
+  "palavras": [
+   "menos",
+   "é",
+   "mais"
+  ],
+  "titulo": ""
+ },
+ "recolorir": false
+}

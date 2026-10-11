@@ -130,6 +130,21 @@ jobs:
           "@
           .\_python\python.exe -m pip uninstall -y rembg
 
+      - name: Modelo de rosto (YuNet, OpenCV Zoo, MIT)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          # o layout inteligente e a autoconferencia usam a trilha de rosto;
+          # o .onnx (232 kB) esta fora do git (_modelos/ e ignorada) e viaja
+          # no instalador porque _modelos vai no pacote
+          New-Item -ItemType Directory -Force _modelos\rosto | Out-Null
+          $base = "https://raw.githubusercontent.com/opencv/opencv_zoo/main/models/face_detection_yunet"
+          Invoke-WebRequest -Uri "$base/face_detection_yunet_2023mar.onnx" -OutFile _modelos\rosto\face_detection_yunet_2023mar.onnx
+          Invoke-WebRequest -Uri "$base/LICENSE" -OutFile _modelos\rosto\LICENSE
+          $tam = (Get-Item _modelos\rosto\face_detection_yunet_2023mar.onnx).Length
+          if ($tam -lt 100000) { throw "yunet veio pequeno demais ($tam bytes)" }
+          Write-Host "yunet: $tam bytes"
+
       # ------------------------------------------------------- testes ---
       - name: Testes em Python
         shell: pwsh

@@ -54,7 +54,11 @@ de cima, laterais do meio. Se não couber, reduz; se nem assim, avisa
 - Não precisa passar `x`/`y`; se passar, é só preferência, e o retorno diz
   para onde foi movido se tapava rosto ou legenda. Repita isso à pessoa.
 - `forcar_posicao: true` SÓ quando a pessoa mandar explicitamente pôr num
-  lugar mesmo tapando algo.
+  lugar mesmo tapando algo. NUNCA force uma camada para dentro da faixa de
+  cima (10%) ou de baixo (20%): a interface do app cobre ali.
+- Quando "acima da cabeça" não couber, o lugar seguinte é AO LADO DO ROSTO
+  (`ajustar_camada` já faz isso sozinho e avisa); só depois disso reduza.
+  Prefira um destaque breve (1,5-3 s) ou outro trecho a forçar.
 - Elemento com `travado: true` foi posicionado à mão: não mova.
 - Nunca ponha duas camadas no mesmo lugar ao mesmo tempo; no máximo 2 camadas
   visuais além da legenda e do @.
@@ -72,6 +76,13 @@ o @"), `aplicar_modelo`, `salvar_modelo` e `apagar_modelo`. Ids: `marca` e o @, 
 legenda; o resto vem de `listar_camadas`. Camada travada (`travado: true`)
 foi posicionada a mao: nao mova sem a pessoa mandar (destrave ou
 `forcar_posicao`). Confirme o que fez citando os tempos e as posicoes.
+
+## Modelo aplicado
+
+`ler_timeline` traz `modelo`, `regras_modelo` e `cadencia` do modelo em uso.
+As regras do modelo mandam no que inserir, com que frequencia e em que
+estilo (as cores e a fonte ja entram sozinhas pelo `tema`). Siga-as; se o
+pedido da pessoa contrariar o modelo, a pessoa manda.
 
 ## Regras de edicao profissional (sempre)
 

@@ -149,6 +149,31 @@ def desenhar_cartao(pasta: Path, titulo: str, veiculo: str, data: str, url: str,
     return nome
 
 
+FAIXA_PROPORCAO = 110 / 1080.0
+
+
+def desenhar_faixa(pasta: Path, texto: str, cor_fundo: str, cor_texto: str = "FFFFFF") -> str:
+    """Faixa de abertura (ex.: URGENTE): 1080x110, fundo na cor do tema,
+    texto condensado em caixa alta. Vai como elemento de imagem."""
+    from PIL import Image, ImageDraw, ImageFont
+    import caminhos
+    W, H = 1080, 110
+    im = Image.new("RGBA", (W, H), (*_rgb(cor_fundo), 240))
+    d = ImageDraw.Draw(im)
+    f = ImageFont.truetype(str(caminhos.FONTES / "Anton.ttf"), 76)
+    t = (texto or "").strip().upper()[:28]
+    tw = d.textlength(t, font=f)
+    d.text(((W - tw) / 2, 12), t, font=f, fill=(*_rgb(cor_texto), 255))
+    # listras diagonais nas pontas, como faixa de plantao
+    for x0 in range(0, 120, 24):
+        d.polygon([(x0, 0), (x0 + 12, 0), (x0 - 40 + 12, H), (x0 - 40, H)], fill=(0, 0, 0, 70))
+        d.polygon([(W - x0, 0), (W - x0 - 12, 0), (W - x0 + 40 - 12, H), (W - x0 + 40, H)], fill=(0, 0, 0, 70))
+    (pasta / "midia").mkdir(parents=True, exist_ok=True)
+    nome = "faixa_%s.png" % uuid.uuid4().hex[:6]
+    im.save(pasta / "midia" / nome)
+    return nome
+
+
 def _rgb(c: str) -> tuple[int, int, int]:
     s = str(c or "FFD60A").replace("#", "")
     try:

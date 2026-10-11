@@ -105,6 +105,8 @@ export function estilosDoPreset(p, escala, larg = LARG) {
     lineHeight: 1.18,
     letterSpacing: `${e(p.espacamento || 0)}px`,
     textTransform: p.maiusculas ? "uppercase" : "none",
+    // destaque por peso: a fonte base e regular (Inter) e so a ativa engrossa
+    fontWeight: p.destaque_negrito ? 400 : undefined,
     color: hex(p.cor),
     pointerEvents: "none",
     userSelect: "none",
@@ -148,10 +150,16 @@ export function reforcoDestaque(p, { chave, manual }) {
 
 /** Estilo da palavra: ativa, chave ou normal. `progresso` (0..1) so e usado
  *  pelo karaoke. */
-export function estiloPalavra(p, escala, { ativa, chave, manual, progresso, indice }) {
+export function estiloPalavra(p, escala, { ativa, chave, manual, progresso, indice, futura }) {
   const e = (n) => n * escala;
   const s = {};
   const reforco = reforcoDestaque(p, { chave, manual });
+  // palavra ainda nao falada: some (acumular) ou fica fantasma (alpha) --
+  // GEMEO do caption_styles: alpha ASS 0xA6 = 35% visivel
+  if (futura && (p.acumular || p.fantasma)) {
+    if (p.fantasma) return { opacity: 1 - (p.fantasma_alpha ?? 166) / 255 };
+    return { display: "none" };
+  }
   if (p.animacao === "karaoke") {
     // \kf do ASS: preenche da cor secundaria para a primaria conforme a fala.
     const pct = Math.round(Math.max(0, Math.min(1, progresso ?? 0)) * 100);
@@ -171,14 +179,25 @@ export function estiloPalavra(p, escala, { ativa, chave, manual, progresso, indi
     s.display = "inline-block";
   }
   if (!ativa) {
-    if (reforco) s.color = hex(p.cor_destaque);
-    else if (p.animacao === "alternada" && indice % 2 === 1) {
+    if (reforco) {
+      s.color = hex(p.cor_destaque);
+      if (p.destaque_negrito) s.fontWeight = 800;
+    } else if (p.animacao === "alternada" && indice % 2 === 1) {
       s.color = hex(p.cor_destaque);
     }
     return s;
   }
   s.color = hex(p.cor_destaque);
   s.display = "inline-block";
+  if (p.destaque_negrito) s.fontWeight = 800;
+  if (p.caixa_destaque && p.caixa_bloco) {
+    // pilula: a caixa do trecho ativo na cor de destaque, texto escuro
+    // (BorderStyle 3 + \3c no ASS); cantos retos como o libass desenha
+    s.background = hexParaRgba(p.cor_destaque, 1 - (p.caixa_alpha ?? 40) / 255);
+    s.color = hex(p.caixa_destaque_texto || "141414");
+    s.padding = `0 ${e(p.contorno_px || 6)}px`;
+    s.margin = `0 -${e(p.contorno_px || 6)}px`;
+  }
   if (p.destaque_fonte) s.fontFamily = `'${p.destaque_fonte}', serif`;
   if (p.destaque_italico) s.fontStyle = "italic";
   if (p.destaque_tamanho_pct && p.destaque_tamanho_pct !== 100) {

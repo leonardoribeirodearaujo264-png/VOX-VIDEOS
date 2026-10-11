@@ -261,6 +261,7 @@ ROTULOS = {
     "listar_estilos": "escolhendo o estilo de legenda",
     "listar_elementos": "procurando elementos gráficos",
     "aplicar_estilo_legenda": "trocando o estilo da legenda",
+    "trecho_preto_e_branco": "deixando um trecho em preto e branco",
     "listar_camadas": "conferindo o que esta na tela",
     "trilha_rosto": "conferindo onde esta o rosto",
     "ajustar_camada": "ajustando uma camada",

@@ -4,6 +4,7 @@ import {Titulo, tituloSchema} from './Titulo';
 import {LowerThird, lowerThirdSchema} from './LowerThird';
 import {Contador, contadorSchema} from './Contador';
 import {Card, cardSchema} from './Card';
+import {Checklist, checklistSchema} from './Checklist';
 import {carregarFontes} from './fontes';
 
 // Quadro e duração vêm das props (calculateMetadata), para a MESMA
@@ -58,5 +59,8 @@ export const RemotionRoot: React.FC = () => (
     <Composition id="Card" component={com(Card)} schema={cardSchema}
       defaultProps={cardSchema.parse({y: 0.5})} calculateMetadata={metadados}
       width={1080} height={1920} fps={30} durationInFrames={120} />
+    <Composition id="Checklist" component={com(Checklist)} schema={checklistSchema}
+      defaultProps={checklistSchema.parse({y: 0.5})} calculateMetadata={metadados}
+      width={1080} height={1920} fps={30} durationInFrames={150} />
   </>
 );

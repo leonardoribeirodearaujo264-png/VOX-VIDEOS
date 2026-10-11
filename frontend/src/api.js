@@ -149,6 +149,14 @@ export const api = {
 
   tarefa: (tid) => j(`/api/tarefas/${tid}`),
 
+  modelos: () => j("/api/modelos"),
+  aplicarModelo: (id, nome) => j(`/api/projetos/${id}/modelos/aplicar`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ nome }),
+  }),
+  salvarModelo: (pid, nome, descricao = "") => j("/api/modelos", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pid, nome, descricao }),
+  }),
+  apagarModelo: (mid) => j(`/api/modelos/${encodeURIComponent(mid)}`, { method: "DELETE" }),
   presets: () => j("/api/presets"),
   salvarPreset: (corpo) => j("/api/presets", {
     method: "POST",

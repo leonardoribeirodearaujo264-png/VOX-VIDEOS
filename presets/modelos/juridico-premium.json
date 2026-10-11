@@ -1,0 +1,78 @@
+{
+ "nome": "Jurídico Premium",
+ "descricao": "Legenda limpa com destaque dourado, @ discreto, poucos ícones jurídicos, títulos sóbrios palavra por palavra, zoom lento, cortes só nos silêncios longos.",
+ "legenda": {
+  "estilo": "08-juridico-premium",
+  "ajustes": {
+   "cor_destaque": "D4AF37"
+  }
+ },
+ "marca": {
+  "estilo": "texto",
+  "cor": "FFFFFF",
+  "opacidade": 0.65,
+  "tamanho": 28,
+  "fonte": "Montserrat ExtraBold"
+ },
+ "tema": {
+  "cor": "FFFFFF",
+  "cor_destaque": "D4AF37",
+  "fonte": "Montserrat ExtraBold"
+ },
+ "fundo": {
+  "modo": "nenhum"
+ },
+ "auto": {
+  "zoom_dinamico": true,
+  "zoom_intensidade": 1.04,
+  "remover_silencios": true,
+  "silencio_minimo": 0.8
+ },
+ "animacao": {
+  "icone": {
+   "entrada": {
+    "tipo": "aparecer",
+    "dur": 0.4,
+    "ease": "suave"
+   },
+   "saida": {
+    "tipo": "aparecer",
+    "dur": 0.3,
+    "ease": "suave"
+   }
+  },
+  "imagem": {
+   "entrada": {
+    "tipo": "deslizar_cima",
+    "dur": 0.45,
+    "ease": "suave"
+   },
+   "saida": {
+    "tipo": "aparecer",
+    "dur": 0.3,
+    "ease": "suave"
+   }
+  }
+ },
+ "motion_padrao": {
+  "titulo": {
+   "fonte": "Montserrat ExtraBold",
+   "entrada": "digitar"
+  }
+ },
+ "cadencia": {
+  "elementos_a_cada_s": 9,
+  "max_simultaneos": 1
+ },
+ "regras": "Sobriedade: no máximo 1 ícone jurídico a cada 8-10 s (balança, martelo, tribunal), nunca dois ao mesmo tempo; títulos palavra por palavra (entrada digitar) só nas frases-chave; zoom lento no vídeo inteiro, sem zoom em trecho; cortes só nos silêncios longos (≥ 0,8 s); nada de manchetes gritantes nem faixa.",
+ "miniatura": {
+  "fundo": "#0f0e0c",
+  "palavras": [
+   "o",
+   "seu",
+   "direito"
+  ],
+  "titulo": "DIREITO"
+ },
+ "recolorir": true
+}

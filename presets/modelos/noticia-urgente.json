@@ -1,14 +1,86 @@
 {
  "nome": "Notícia Urgente",
- "descricao": "Jornalístico e direto: legenda de impacto com destaque vermelho, @ em barra, manchetes com faixa vermelha e zoom leve nas ênfases.",
- "legenda": {"estilo": "01-reels-impacto", "ajustes": {"cor_destaque": "FF2B2B", "y_pct": 74}},
- "marca": {"estilo": "barra", "cor": "FFFFFF", "cor_fundo": "B3121F", "fonte": "Montserrat ExtraBold", "opacidade": 0.9},
- "tema": {"cor": "FFFFFF", "cor_destaque": "FF2B2B", "fonte": "Montserrat ExtraBold"},
- "fundo": {"modo": "nenhum"},
- "auto": {"zoom_dinamico": true, "zoom_intensidade": 1.06},
+ "descricao": "Manchetes reais com fonte, faixa URGENTE no começo, legenda grande com destaque vermelho, zoom rápido nas palavras fortes, ritmo acelerado.",
+ "legenda": {
+  "estilo": "01-reels-impacto",
+  "ajustes": {
+   "cor_destaque": "FF2B2B",
+   "y_pct": 74
+  }
+ },
+ "marca": {
+  "estilo": "barra",
+  "cor": "FFFFFF",
+  "cor_fundo": "B3121F",
+  "fonte": "Montserrat ExtraBold",
+  "opacidade": 0.9
+ },
+ "tema": {
+  "cor": "FFFFFF",
+  "cor_destaque": "FF2B2B",
+  "fonte": "Montserrat ExtraBold"
+ },
+ "fundo": {
+  "modo": "nenhum"
+ },
+ "auto": {
+  "zoom_dinamico": true,
+  "zoom_intensidade": 1.06,
+  "remover_silencios": true,
+  "silencio_minimo": 0.5
+ },
  "animacao": {
-  "icone": {"entrada": {"tipo": "crescer", "dur": 0.35, "ease": "rebote"}, "saida": {"tipo": "encolher", "dur": 0.3, "ease": "suave"}},
-  "imagem": {"entrada": {"tipo": "deslizar_cima", "dur": 0.45, "ease": "suave"}, "saida": {"tipo": "deslizar_cima", "dur": 0.35, "ease": "suave"}}
+  "icone": {
+   "entrada": {
+    "tipo": "crescer",
+    "dur": 0.35,
+    "ease": "rebote"
+   },
+   "saida": {
+    "tipo": "encolher",
+    "dur": 0.3,
+    "ease": "suave"
+   }
+  },
+  "imagem": {
+   "entrada": {
+    "tipo": "deslizar_cima",
+    "dur": 0.45,
+    "ease": "suave"
+   },
+   "saida": {
+    "tipo": "deslizar_cima",
+    "dur": 0.35,
+    "ease": "suave"
+   }
+  }
+ },
+ "motion_padrao": {
+  "titulo": {
+   "fonte": "Anton",
+   "entrada": "pop"
+  }
+ },
+ "abertura": {
+  "tipo": "faixa",
+  "texto": "URGENTE",
+  "t0": 0.0,
+  "t1": 2.5,
+  "y": 0.13
+ },
+ "cadencia": {
+  "elementos_a_cada_s": 3,
+  "max_simultaneos": 2
+ },
+ "regras": "Manchetes REAIS com fonte conferida (cartao_manchete) nas falas sobre o fato; faixa URGENTE nos primeiros 2,5 s (já entra com o modelo); zoom em trecho (1.12) nas palavras fortes; ritmo acelerado: algo novo a cada 3-4 s; destaque vermelho; títulos curtos em Anton.",
+ "miniatura": {
+  "fundo": "#141216",
+  "palavras": [
+   "SAIDINHA",
+   "LIBERA",
+   "PRESOS"
+  ],
+  "titulo": "URGENTE"
  },
  "recolorir": true
 }

@@ -13,6 +13,7 @@ import {
 } from "../legenda.js";
 import Palco from "./Palco.jsx";
 import { cantoMarca, estiloMarca } from "../marca.js";
+import { estadoZoom, estiloZoom } from "../zoom.js";
 import { caixaLegenda, presetDaCaixa } from "../legenda.js";
 
 const FORMATOS = { "9:16": 9 / 16, "16:9": 16 / 9, "1:1": 1 };
@@ -287,7 +288,7 @@ export default function Preview({
       {/* palco */}
       <div ref={palco} className="relative grid min-h-0 flex-1 place-items-center overflow-hidden p-3"
         onMouseDown={() => aoSelecionar(null)}>
-        <div className="relative shadow-[0_0_0_1px_rgba(255,255,255,.07),0_18px_60px_rgba(0,0,0,.6)]"
+        <div className="relative overflow-hidden shadow-[0_0_0_1px_rgba(255,255,255,.07),0_18px_60px_rgba(0,0,0,.6)]"
           style={{ width: cx.l, height: cx.a }}>
           {urlVideo ? (
             <>
@@ -298,7 +299,10 @@ export default function Preview({
                   o filter_complex usa. Com object-cover fixo, uma gravacao
                   vertical indo para 16:9 aparecia cortada aqui e inteira no
                   MP4 -- ou o contrario, sem nada que explicasse. */}
+              {/* zoom (global e por trecho, com tremor) e preto e branco:
+                  as mesmas contas do zoompan/hue do render (zoom.js) */}
               <video ref={guardarVideo} src={urlVideo} playsInline preload="auto"
+                style={estiloZoom(estadoZoom(projeto, tempoAtual))}
                 className={`h-full w-full bg-black ${
                   modoDoQuadro(projeto?.video?.largura, projeto?.video?.altura,
                     baseL, baseA, compondo) === "contain"
@@ -346,7 +350,7 @@ export default function Preview({
                   <span key={i}
                     style={estiloPalavra(preset, escala, {
                       ativa: i === ativo, chave: ehChave(w.text), manual: !!w.destaque, progresso: prog,
-                      indice: i,
+                      indice: i, futura: i > ativo,
                     })}>
                     {w.text}{i < bloco.palavras.length - 1 ? " " : ""}
                   </span>
@@ -705,7 +709,7 @@ function TresDAnimado({ el, t, tocando, cheio = false }) {
 }
 
 
-export const TAM_MOTION = { titulo: [0.9, 0.18], lower_third: [0.6, 0.12], contador: [0.7, 0.2], card: [0.86, 0.22] };
+export const TAM_MOTION = { titulo: [0.9, 0.18], lower_third: [0.6, 0.12], contador: [0.7, 0.2], card: [0.86, 0.22], checklist: [0.8, 0.32] };
 
 function semTransform(css) {
   // para camadas que ja posicionam por `translate` (motion): so opacidade/filtro/clip

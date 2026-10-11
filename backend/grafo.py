@@ -265,13 +265,15 @@ def montar(q: dict, ass: Path | None, marca: Path | None,
     # global e zoom por trecho sairiam diferentes nos dois pipelines se cada
     # um montasse a sua, e a diferenca so apareceria em projeto com fundo
     # trocado -- justo o caso mais dificil de notar.
-    z_expr = MT.expressao_zoom(q, blocos)
-    if z_expr:
+    zoom = MT.filtro_zoompan(q, blocos, larg, alt, fps)
+    if zoom:
         # zoompan e nao crop: crop so aceita x/y variaveis no tempo, nao w/h
-        zoom = ("zoompan=z='%s':d=1:"
-                "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%s"
-                % (z_expr, larg, alt, fps))
         base.append(zoom)
+    # trecho em preto e branco (referencia 4): so a pessoa/video dessatura;
+    # legenda, @ e elementos continuam em cor por cima
+    pb = MT.filtro_pb(q, blocos)
+    if pb:
+        base.append(pb)
     partes.append("[0:v]" + ",".join(base) + "[pessoa0]")
 
     if not compondo:

@@ -8,6 +8,7 @@ import Preview, { TAM_MOTION } from "./componentes/Preview.jsx";
 import { caixaLegenda as caixaLegendaCamada, presetDaCaixa } from "./legenda.js";
 import Timeline from "./componentes/Timeline.jsx";
 import Galeria from "./componentes/Galeria.jsx";
+import GaleriaModelos from "./componentes/GaleriaModelos.jsx";
 import EditorLegenda from "./componentes/EditorLegenda.jsx";
 import Transcricao from "./componentes/Transcricao.jsx";
 import BarraEtapas from "./componentes/BarraEtapas.jsx";
@@ -33,6 +34,7 @@ const ABAS = [
   // O chat vem primeiro de proposito: e o caminho mais curto para editar.
   // As abas manuais continuam todas ali para quem quiser ajustar na mao.
   { id: "chat", nome: "Rápido", icone: Ic.Faisca },
+  { id: "modelos", nome: "Modelos", icone: Ic.Camada },
   { id: "estilos", nome: "Estilos", icone: Ic.Camada },
   { id: "legendas", nome: "Legendas", icone: Ic.Texto },
   { id: "fundo", nome: "Fundo", icone: Ic.Olho },
@@ -97,6 +99,7 @@ export default function App() {
   const [caps, setCaps] = useState(null);
   const [estilos, setEstilos] = useState([]);
   const [presets, setPresets] = useState([]);
+  const [modelos, setModelos] = useState(null);
   const [lista, setLista] = useState([]);
   const [projeto, setProjeto] = useState(null);
   const [palavras, setPalavras] = useState([]);
@@ -177,6 +180,7 @@ export default function App() {
     }).catch(() => { });
     api.estilos().then(setEstilos).catch(() => { });
     api.presets().then(setPresets).catch(() => { });
+    api.modelos().then((d) => setModelos(d.modelos || [])).catch(() => { });
     api.projetos().then(setLista).catch(() => { });
     api.elementos().then((d) => setCatalogoEl(d.categorias || [])).catch(() => { });
   }, []);
@@ -1081,6 +1085,29 @@ export default function App() {
                           setPresets(await api.presets());
                         }} />
                       </>
+                    )}
+                    {aba === "modelos" && (
+                      <GaleriaModelos modelos={modelos} estilos={estilos} atual={projeto.modelo}
+                        ocupado={ocupado}
+                        aoAplicar={async (m) => {
+                          try {
+                            const r = await api.aplicarModelo(projeto.id, m.id);
+                            aplicarProjeto(r.projeto); registrar(r.projeto); setSujo(false);
+                            avisar(r.resumo);
+                          } catch (e) { avisar("não consegui aplicar o modelo: " + e.message, "erro"); }
+                        }}
+                        aoSalvar={async (nome) => {
+                          try {
+                            await api.salvarModelo(projeto.id, nome);
+                            setModelos((await api.modelos()).modelos); avisar(`modelo "${nome}" salvo`);
+                          } catch (e) { avisar("não consegui salvar o modelo: " + e.message, "erro"); }
+                        }}
+                        aoApagar={async (m) => {
+                          try {
+                            await api.apagarModelo(m.id);
+                            setModelos((await api.modelos()).modelos); avisar(`modelo "${m.nome}" apagado`);
+                          } catch (e) { avisar("não consegui apagar: " + e.message, "erro"); }
+                        }} />
                     )}
                     {aba === "legendas" && (
                       <>

@@ -167,3 +167,58 @@ O que voltou foram os elementos. Estão de novo na tela:
 O modelo "Escritório" continua salvo. Não tenho ferramenta para apagar modelo, então se queria tirá-lo, isso precisa ser feito na tela de modelos do VOX. Se quiser os elementos fora de novo, é só pedir.
 
 **Custo total: US$ 0.98**
+
+
+---
+
+# Os mesmos comandos pelo chat Rápido (1, 2, 5 e 8) — API real
+
+Imagens em `_relatorios/comandos-reais-2026-10-11/chat_*.jpg`. Observação: o chat Rápido não devolve custo em dólar, só tokens.
+
+## 1. Muda a cor do @ para dourado e coloca ele embaixo, no centro
+
+- tempo: 50 s · custo: US$ 0.00 (acumulado 0.00) · turnos: None · ações: 2
+- `ajustar_camada` {"id": "marca", "cor": "dourado", "estilo": "caixa", "cor_fundo": "C00000", "posicao": "embaixo_centro"} → @ @leticiamatiasadv_: posicao (0.50, 0.78), cor FFD700, cor_fundo C00000, estilo caixa
+- `conferir_quadro` {"t": 10} → 
+- ERRO: A conexão com a IA caiu.
+- campos do project.json que mudaram: marca, revisao
+- quadro em 3.00 s: antes `_relatorios/comandos-reais-2026-10-11/chat_c01_antes_03.00.jpg` · depois `_relatorios/comandos-reais-2026-10-11/chat_c01_depois_03.00.jpg`
+- resposta: (sem texto)
+
+## 2. Coloca o título em cima da minha cabeça, não no meu rosto
+
+- tempo: 29 s · custo: US$ 0.00 (acumulado 0.00) · turnos: None · ações: 5
+- `trilha_rosto` {"t0": 0, "t1": 35.4} → 
+- `ajustar_camada` {"id": "im605401", "largura": 0.62, "x": 0.5, "y": 0.07} → manchete manchete_130a3d.png: largura 62%, posicao (0.50, 0.13); NAO ha espaco livre nesse trecho: ficou no terco de cima, reduzido; considere um destaque breve (1,5-3 s) ou outro trecho
+- `conferir_quadro` {"t": 10} → 
+- `ajustar_camada` {"id": "im605401", "x": 0.5, "y": 0.068, "forcar_posicao": true} → manchete manchete_130a3d.png: posicao (0.50, 0.07)
+- `conferir_quadro` {"t": 10} → 
+- campos do project.json que mudaram: elementos, revisao
+- quadro em 10.07 s: antes `_relatorios/comandos-reais-2026-10-11/chat_c02_antes_10.07.jpg` · depois `_relatorios/comandos-reais-2026-10-11/chat_c02_depois_10.07.jpg`
+- resposta: O espaço acima da cabeça é pequeno, uns 3% da altura da tela. Então vou diminuir a manchete e subir ela até o topo.A manchete ainda cobre o alto da cabeça porque o layout desceu ela um pouco. Vou forçar a posição bem no topo.Coloquei a manchete no topo, acima da sua cabeça, e diminuí ela um pouco porque o espaço ali é pequeno. Conferi o quadro: ela não toca mais o seu rosto e o texto continua legível.
+
+Na mudança do @, também apliquei o que você tinha pedido antes. Eu tinha dito que não dava, mas dava: agora ele está em caixa com fundo vermelho, letra dourada, embaixo no centro, logo abaixo da legenda.
+
+## 5. Aplica o modelo Notícia Urgente
+
+- tempo: 17 s · custo: US$ 0.00 (acumulado 0.00) · turnos: None · ações: 3
+- `aplicar_modelo` {"nome": "Notícia Urgente"} → modelo Notícia Urgente aplicado: legenda 01-reels-impacto, @ no estilo barra, tema (cores e fonte), fundo nenhum, zoom ligado, faixa 'URGENTE' de 0.0 a 2.5 s. Cortes, falas e textos ficaram como estav
+- `conferir_quadro` {"t": 1} → 
+- `listar_camadas` {} → 
+- campos do project.json que mudaram: animacao_padrao, auto, cadencia, elementos, legenda, marca, modelo, motion_padrao, regras_modelo, revisao, tema
+- quadro em 1.25 s: antes `_relatorios/comandos-reais-2026-10-11/chat_c05_antes_01.25.jpg` · depois `_relatorios/comandos-reais-2026-10-11/chat_c05_depois_01.25.jpg`
+- quadro em 3.00 s: antes `_relatorios/comandos-reais-2026-10-11/chat_c05_antes_03.00.jpg` · depois `_relatorios/comandos-reais-2026-10-11/chat_c05_depois_03.00.jpg`
+- resposta: Apliquei o modelo **Notícia Urgente**. Ele colocou uma faixa vermelha "URGENTE" no topo nos primeiros 2,5s, deixou o destaque da legenda em vermelho e ligou um zoom lento no vídeo inteiro. A faixa some antes da manchete aparecer (aos 5,8s), então as duas não se sobrepõem. Conferi o quadro: nada tapa o seu rosto.
+
+O modelo também mudou o seu @. Ele estava em caixa com letra dourada e agora está em barra com letra branca e fundo vermelho. Quer que eu volte a letra para dourado?
+
+## 8. Deixa só a legenda e o @, tira o resto
+
+- tempo: 9 s · custo: US$ 0.00 (acumulado 0.00) · turnos: None · ações: 1
+- `limpar_camadas` {} → tirei 2 de elementos; ficou legenda, marca
+- campos do project.json que mudaram: elementos, revisao
+- quadro em 1.25 s: antes `_relatorios/comandos-reais-2026-10-11/chat_c08_antes_01.25.jpg` · depois `_relatorios/comandos-reais-2026-10-11/chat_c08_depois_01.25.jpg`
+- quadro em 10.07 s: antes `_relatorios/comandos-reais-2026-10-11/chat_c08_antes_10.07.jpg` · depois `_relatorios/comandos-reais-2026-10-11/chat_c08_depois_10.07.jpg`
+- resposta: Tirei a faixa "URGENTE" e a manchete, então na tela agora ficaram só a legenda e o @. O zoom lento que o modelo ligou continua no vídeo. Se quiser, desligo também.
+
+**Custo total: US$ 0.00**

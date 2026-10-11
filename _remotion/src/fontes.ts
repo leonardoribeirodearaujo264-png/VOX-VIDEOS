@@ -10,6 +10,8 @@ export const FONTES: Record<string, string> = {
   Anton: 'Anton.ttf',
   'Bebas Neue': 'BebasNeue.ttf',
   'Poppins Bold': 'Poppins-Bold.ttf',
+  'Poppins Black': 'Poppins-Black.ttf',
+  'Instrument Serif': 'InstrumentSerif-Italic.ttf',
 };
 
 export const carregarFontes = () =>

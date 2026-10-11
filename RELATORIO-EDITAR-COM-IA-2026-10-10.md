@@ -729,3 +729,130 @@ Medido nesta máquina:
    'Escritório'": o arquivo aparece em `<base>/Config/modelos/`; "aplica o
    modelo Escritório" num outro projeto repete o visual sem mexer nos cortes.
 6. "Deixa só a legenda e o @, tira o resto" e "desfaz o último": tudo volta.
+
+
+---
+
+# Adendo 6 — 2026-10-11 — Etapa 3: modelos das referências e da spec, galeria animada, recursos novos da legenda, release 1.1.0
+
+Decisões da cliente que esta etapa segue: "acima da cabeça" sem espaço
+prefere o lado do rosto antes de reduzir/forçar; texto atrás da pessoa
+fica para o prompt de camadas (frente/atrás/fundo); duas camadas de
+legenda ficou para uma etapa própria; comandos 1, 2, 5 e 8 também pelo chat
+Rápido com API real.
+
+## Causa
+
+- Não havia modelos prontos nem galeria: o mecanismo da Etapa 2 tinha um
+  modelo só (Notícia Urgente) e nenhuma tela.
+- A análise das 4 referências pedia recursos que a legenda não tinha:
+  acumular palavra por palavra, fantasma das próximas, destaque por peso
+  (bold, não cor), caixa/pílula; e o vídeo não tinha trecho em preto e
+  branco, zoom com tremor nem checklist que acende. O zoom nem aparecia no
+  preview (só no MP4).
+- O modelo de rosto (YuNet) está fora do git e a esteira não o baixava: o
+  instalador sairia sem layout inteligente.
+- Medido no caminho: o libass desenha a caixa opaca (BorderStyle 3) por
+  LINHA e por trecho de cor — "caixa por palavra" com vão entre as palavras
+  não existe nele; a ref2 na verdade usa a caixa do bloco com 1–3 palavras.
+
+## Alteração
+
+1. **9 modelos** em `presets/modelos/`: Jurídico Premium, Notícia Urgente
+   (agora com a faixa URGENTE de abertura), Reels Dinâmico, Minimalista,
+   Explicativo, e os 4 das referências — Estúdio Roxo (ref1), Cartão Bege
+   (ref2), Serif Editorial (ref3), Painel Terracota (ref4) — cada um com um
+   preset de legenda próprio (`13..16`) medido nas grades da análise
+   (tamanho, altura, cores, fonte mais próxima). Um modelo leva também
+   `regras` (o agente lê em `ler_timeline`), `cadencia`, `motion_padrao`
+   (fonte/entrada/cores por tipo de motion), `abertura`, `referencia` e
+   `miniatura`. Aplicar não toca em cortes nem textos; a faixa de abertura
+   é trocada a cada aplicação e some em modelo sem abertura.
+2. **Galeria com miniatura animada** (aba **Modelos**, `GaleriaModelos.jsx`):
+   cada card desenha a legenda com o motor do preview e a palavra ativa anda
+   sozinha; título no estilo do motion padrão, @ no estilo do modelo,
+   elemento pulsando na cor de destaque. Aplicar (adota o projeto devolvido,
+   sem PATCH), "Salvar como meu modelo", apagar os meus. Rotas
+   `GET/POST /api/modelos`, `POST /api/projetos/{pid}/modelos/aplicar`,
+   `DELETE /api/modelos/{id}`; as mesmas ferramentas do chat.
+3. **Legenda** (`caption_styles.py` ↔ `legenda.js`): `acumular`, `fantasma`
+   (`\alpha&HA6&`), `destaque_negrito` (`\b1` na ativa e na chave, fonte base
+   regular), `caixa_destaque` (pílula na palavra ativa com `\3c` na caixa de
+   bloco). Fonte `Instrument Serif Italic` no mapa (CSS `font-style: italic`).
+4. **Vídeo**: zoom (global e por trecho) agora aparece no preview com a
+   conta do zoompan (`zoom.js`); `zoom_em_trecho` com `tremor` (senos
+   41/29, 1,2% do quadro) no render e no preview; `trecho_preto_e_branco`
+   (`hue=s=0` só na pessoa; `grayscale` no preview). Mesmas funções nos dois
+   pipelines (`motor.filtro_zoompan`, `filtro_pb`).
+5. **Checklist** (`_remotion/src/Checklist.tsx`): itens que acendem no
+   instante `t`; `adicionar_motion` tipo `checklist`. Fontes Poppins Black e
+   Instrument Serif no Remotion.
+6. **Layout**: `acima_da_cabeca` sem espaço → lado do rosto com a largura que
+   couber (≥ 55%) antes de reduzir; o prompt proíbe forçar nas faixas
+   seguras.
+7. **Esteira**: baixa o YuNet (e a licença MIT) para `_modelos/rosto/` antes
+   de empacotar; versão 1.1.0; `_referencias` excluída do pacote.
+8. **Lado a lado**: `testes/modelos_lado_a_lado.py` aplica cada modelo numa
+   cópia do Saidinha (ícone + manchete de exemplo na cor do tema) e monta a
+   folha [referência | VOX 3,6 s | VOX 7,2 s] em `_relatorios/modelos-2026-10-11/`
+   (index.html + 9 PNG).
+
+## Validação
+
+| Suíte | Resultado |
+|---|---|
+| Python | **636** passaram (novos: `test_legenda_referencias.py` 9 com render real dos 4 presets, `test_zoom_pb.py` 4 com render real, `test_controle_total.py` +4: abertura/regras/padrões do motion, modelos carregam, lado do rosto, rotas) |
+| Vitest | **220** (novo: `zoom.test.js` 6, gêmeo do zoompan) |
+| Playwright | **17** (novo: `modelos.spec.js` — miniatura anda sozinha, aplicar sem PATCH, salvar, apagar só nos meus) |
+| lint / build | 0 erros / ok |
+
+**Chat Rápido, API real, comandos 1, 2, 5 e 8** (relatório em
+`RELATORIO-COMANDOS-REAIS-2026-10-11.md`, seção do chat): os quatro fizeram
+o mesmo que o Editar com IA — mesmas ferramentas (`ajustar_camada`,
+`conferir_quadro` com a imagem dentro do `tool_result`, `aplicar_modelo`,
+`limpar_camadas`) e o mesmo project.json no fim. Diferenças: no 1 o chat
+mudou também o estilo e o fundo do @ (interpretou além do pedido) e a frase
+final não chegou ("a conexão com a IA caiu" depois das ferramentas; a edição
+ficou feita); no 2 forçou a manchete no topo como o agente, com a explicação.
+O chat não devolve custo em dólar, só tokens.
+
+**Lado a lado**: as 9 folhas foram olhadas uma a uma. Nas referências o que
+bate: ref1 legenda em caixa baixa acumulando com fantasma e lilás; ref2 caixa
+preta com palavra-chave laranja; ref3 destaque por peso; ref4 legenda pequena
+com palavra em serif itálica laranja; ícones e manchetes nas cores de cada
+tema. O que NÃO bate (e não é de modelo): as referências têm cartões, prints
+e títulos que dependem de material (prints, B-roll) e do Remotion (títulos,
+contadores, checklist) — na cópia de teste não há Remotion ativado, então a
+folha mostra legenda, @, ícone e manchete.
+
+## Pendência
+
+- **Duas camadas de legenda** (ref3): não coube — fica para uma etapa
+  própria (segunda legenda com régua própria no ASS e no preview).
+- **Texto atrás da pessoa**: aguardando o prompt de camadas, como combinado.
+- Pílula/risco "animados": a pílula acompanha o pop da palavra; o risco
+  (linha riscando) não existe no libass sem desenho vetorial — não feito.
+- Os títulos, contadores e checklist dos modelos dependem do Remotion
+  ativado; sem ele o agente usa ícone/manchete (as regras dizem isso).
+- Preto e branco e zoom com tremor não aparecem no lado a lado (são do
+  agente por trecho); têm teste de render real.
+- Release 1.1.0: a tag dispara a esteira; o resultado (instalador +
+  release no repositório de releases) só se confirma na própria esteira.
+- `_tmp/base_comandos` e `_tmp/base_modelos` apagadas no fim.
+
+## O que testar à mão em 5 minutos
+
+1. Aba **Modelos**: os 9 cards com a legenda andando sozinha. Clique em
+   "Cartão Bege": legenda em caixa preta acumulando, @ em pílula; cortes e
+   textos iguais. Clique em "Estúdio Roxo": fantasma das próximas palavras.
+2. "Notícia Urgente": a faixa URGENTE entra em 0–2,5 s; troque para
+   "Minimalista": a faixa some.
+3. Digite um nome e "Salvar como meu modelo"; o card "meu" aparece com
+   "apagar"; apague.
+4. Chat: "dá um zoom com tremor em 10 a 12 s" e "deixa 14 a 16 s em preto e
+   branco": o preview mostra o zoom tremendo e o trecho cinza; exporte e
+   confira o MP4 nos mesmos instantes.
+5. Agente: "coloca um título em cima da minha cabeça" num trecho em que não
+   cabe: ele vai para o lado do rosto e avisa, sem forçar na faixa de cima.
+6. Instalador 1.1.0 da esteira: instale numa máquina limpa, abra um projeto,
+   clique em "rosto" no preview (o modelo veio no pacote) e aplique um modelo.
