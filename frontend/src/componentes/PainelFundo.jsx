@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as Ic from "../icones.jsx";
 import { Botao, Linha, Secao, Slider, SeletorCor } from "../ui.jsx";
 import { modoDe } from "../layout.js";
@@ -7,21 +7,36 @@ const MODOS = [
   { v: "nenhum", r: "Original", d: "Mantém o fundo da gravação." },
   { v: "desfoque", r: "Desfocar", d: "Mantém o ambiente, só desfoca." },
   { v: "cor", r: "Cor", d: "Fundo sólido." },
+  { v: "cenario", r: "Cenário", d: "Escritório, biblioteca, estúdio… da biblioteca ou um seu, atrás de você." },
   { v: "imagem", r: "Imagem", d: "Foto ou cenário." },
   { v: "video", r: "Vídeo", d: "Cenário em movimento." },
 ];
+
+/** Contrato da rota que o backend expõe para a biblioteca de cenários:
+ *    GET /api/cenarios -> { cenarios: [{ id, nome, licenca, autor, origem,
+ *      tipo: "imagem"|"video", largura, altura, orientacao,
+ *      miniatura: "/api/cenarios/<id>/miniatura", arquivo: "/api/cenarios/<id>/arquivo" }] }
+ *  (backend/cenarios.py:listar() + miniatura()). Erro de rede ou de servidor
+ *  aparece na própria aba, com o motivo. */
+export const ROTA_CENARIOS = "/api/cenarios";
+
+const ENCAIXES = [["contain", "Cabe inteira", "a mídia aparece inteira; sobra espaço nas bordas"],
+                  ["cover", "Preenche", "a mídia cobre o quadro; o excedente é cortado"],
+                  ["livre", "Livre", "você manda no tamanho pelo Zoom"]];
 
 export default function PainelFundo({ fundo, aoMudar, aoEnviarArquivo,
   enviando, estadoRecorte, cenas, aoMudarCenas, tempoAtual, duracao }) {
   const entrada = useRef(null);
   const m = (k) => (v) => aoMudar({ [k]: v });
   const precisaArquivo = fundo.modo === "imagem" || fundo.modo === "video";
+  const ehCenario = fundo.modo === "cenario";
   const recortando = fundo.modo !== "nenhum" && fundo.modo !== "desfoque";
+  const tipoPadraoEncaixe = ehCenario ? "video" : fundo.modo;
 
   return (
     <div className="space-y-3 p-3 pb-6">
       <Secao titulo="Fundo">
-        <div className="grid grid-cols-5 gap-1">
+        <div className="grid grid-cols-6 gap-1">
           {MODOS.map((o) => (
             <button key={o.v} title={o.d} onClick={() => aoMudar({ modo: o.v })}
               className={`rounded-md border px-1 py-2 text-[9px] transition
@@ -72,34 +87,38 @@ export default function PainelFundo({ fundo, aoMudar, aoEnviarArquivo,
         </Secao>
       )}
 
-      {precisaArquivo && (
-        <Secao titulo="Cenário">
-          <Botao variante="normal" icone={Ic.Upload} disabled={enviando}
-            onClick={() => entrada.current?.click()}
-            className="w-full justify-center">
-            {enviando ? "enviando…" : fundo.arquivo || "Escolher arquivo"}
-          </Botao>
-          <input ref={entrada} type="file" className="hidden"
-            accept={fundo.modo === "video" ? "video/*" : "image/*"}
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) aoEnviarArquivo(f, "fundo");
-              e.target.value = "";
-            }} />
+      {ehCenario && (
+        <SecaoCenario fundo={fundo} aoMudar={aoMudar} enviando={enviando}
+          aoEnviarArquivo={aoEnviarArquivo} />
+      )}
+
+      {(precisaArquivo || ehCenario) && (
+        <Secao titulo={ehCenario ? "Enquadramento do cenário" : "Cenário"}>
+          {precisaArquivo && (
+            <>
+              <Botao variante="normal" icone={Ic.Upload} disabled={enviando}
+                onClick={() => entrada.current?.click()}
+                className="w-full justify-center">
+                {enviando ? "enviando…" : fundo.arquivo || "Escolher arquivo"}
+              </Botao>
+              <input ref={entrada} type="file" className="hidden"
+                accept={fundo.modo === "video" ? "video/*" : "image/*"}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) aoEnviarArquivo(f, "fundo");
+                  e.target.value = "";
+                }} />
+            </>
+          )}
           {/* Encaixe. Padrao de imagem nova e "cabe inteira": uma manchete
               16:9 num quadro 9:16 entrava ampliada ate cobrir e perdia
-              justamente o texto das bordas. */}
+              justamente o texto das bordas. Cenario cobre o quadro. */}
           <Linha rotulo="Encaixe" dica="como a mídia se ajusta ao quadro">
             <div className="flex gap-1">
-              {[["contain", "Cabe inteira",
-                 "a mídia aparece inteira; sobra espaço nas bordas"],
-                ["cover", "Preenche",
-                 "a mídia cobre o quadro; o excedente é cortado"],
-                ["livre", "Livre", "você manda no tamanho pelo Zoom"],
-              ].map(([v, nome, dica]) => (
+              {ENCAIXES.map(([v, nome, dica]) => (
                 <button key={v} onClick={() => m("encaixe")(v)} title={dica}
                   className={`flex-1 rounded-md border px-1.5 py-1 text-[10px]
-                    transition ${modoDe(fundo, fundo.modo) === v
+                    transition ${modoDe(fundo, tipoPadraoEncaixe) === v
                       ? "border-emerald-600 bg-emerald-950/40 text-emerald-300"
                       : "border-zinc-700 text-zinc-400 hover:border-zinc-600"}`}>
                   {nome}
@@ -119,22 +138,31 @@ export default function PainelFundo({ fundo, aoMudar, aoEnviarArquivo,
             <Slider valor={fundo.pos_y} aoMudar={m("pos_y")}
               min={-0.5} max={0.5} passo={0.01} />
           </Linha>
-          <Linha rotulo="Profundidade"
-            dica="Desfoque do cenário: simula distância e descola a pessoa do fundo">
-            <Slider valor={fundo.profundidade} aoMudar={m("profundidade")}
-              min={0} max={30} sufixo="px" />
-          </Linha>
+          {ehCenario ? (
+            <Linha rotulo="Desfoque"
+              dica="Leve desfoque do cenário: simula distância e descola você do fundo (px da tela)">
+              <Slider valor={fundo.desfoque ?? 4} aoMudar={m("desfoque")}
+                min={0} max={30} passo={0.5} sufixo="px" />
+            </Linha>
+          ) : (
+            <Linha rotulo="Profundidade"
+              dica="Desfoque do cenário: simula distância e descola a pessoa do fundo">
+              <Slider valor={fundo.profundidade} aoMudar={m("profundidade")}
+                min={0} max={30} sufixo="px" />
+            </Linha>
+          )}
         </Secao>
       )}
 
       {recortando && (
         <Secao titulo="Realismo">
-          <Linha rotulo="Color match"
-            dica="Puxa a luz da pessoa na direção da luz do cenário">
+          <Linha rotulo="Ajuste de cor"
+            dica="Puxa a luz e o tom da sua imagem na direção da luz do cenário (a luz vai até a metade do caminho, para não apagar quem fala)">
             <Slider valor={fundo.color_match} aoMudar={m("color_match")}
               min={0} max={1} passo={0.05} />
           </Linha>
-          <Linha rotulo="Sombra">
+          <Linha rotulo="Sombra de contato"
+            dica="Sombra suave da sua silhueta no cenário, deslocada para a esquerda e para baixo">
             <Slider valor={fundo.sombra} aoMudar={m("sombra")}
               min={0} max={1} passo={0.05} />
           </Linha>
@@ -149,8 +177,8 @@ export default function PainelFundo({ fundo, aoMudar, aoEnviarArquivo,
           </Linha>
           <p className="text-[10px] leading-relaxed text-zinc-600">
             O preview usa um modelo leve, que roda a 30 quadros por segundo. A
-            exportação usa um modelo melhor no cabelo — a borda sai mais limpa
-            no arquivo final do que aqui.
+            exportação usa um modelo melhor no cabelo, estabilizado entre
+            quadros — a borda sai mais limpa no arquivo final do que aqui.
           </p>
         </Secao>
       )}
@@ -184,6 +212,97 @@ export default function PainelFundo({ fundo, aoMudar, aoEnviarArquivo,
         ))}
       </Secao>
     </div>
+  );
+}
+
+/** Biblioteca de cenários (GET /api/cenarios) + envio do seu próprio. */
+function SecaoCenario({ fundo, aoMudar, enviando, aoEnviarArquivo }) {
+  const [lista, setLista] = useState(null);
+  const [erro, setErro] = useState(null);
+  const entrada = useRef(null);
+
+  useEffect(() => {
+    let vivo = true;
+    fetch(ROTA_CENARIOS)
+      .then(async (r) => {
+        if (!r.ok) throw new Error(`o servidor respondeu ${r.status} em ${ROTA_CENARIOS}`);
+        return r.json();
+      })
+      .then((d) => { if (vivo) setLista(Array.isArray(d?.cenarios) ? d.cenarios : []); })
+      .catch((e) => {
+        if (!vivo) return;
+        setLista([]);
+        setErro("não consegui carregar a biblioteca de cenários: " + (e?.message || e)
+          + ". Você ainda pode enviar uma imagem ou vídeo seu.");
+      });
+    return () => { vivo = false; };
+  }, []);
+
+  const escolhido = (lista || []).find((c) => c.id === fundo.cenario_id);
+  return (
+    <Secao titulo="Cenário">
+      {lista === null && !erro && (
+        <p className="text-[10px] text-zinc-500">carregando a biblioteca…</p>
+      )}
+      {erro && (
+        <p className="rounded-md border border-red-500/40 bg-red-950/50 p-2
+          text-[10px] leading-relaxed text-red-300">{erro}</p>
+      )}
+      {lista && lista.length > 0 && (
+        <div className="grid grid-cols-3 gap-1.5">
+          {lista.map((c) => {
+            const sel = fundo.cenario_id === c.id;
+            return (
+              <button key={c.id} title={`${c.nome} — ${c.autor} (${c.licenca})`}
+                onClick={() => aoMudar({ cenario_id: c.id, arquivo: null, tipo: c.tipo,
+                  encaixe: fundo.encaixe || "cover" })}
+                className={`overflow-hidden rounded-md border text-left transition
+                  ${sel ? "border-emerald-400 ring-1 ring-emerald-400/60"
+                        : "border-zinc-800 hover:border-zinc-600"}`}>
+                <div className="aspect-[9/16] w-full bg-zinc-900">
+                  <img src={c.miniatura} alt={c.nome} loading="lazy"
+                    className="h-full w-full object-cover" />
+                </div>
+                <div className="truncate px-1 py-0.5 text-[9px] text-zinc-300">{c.nome}</div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {escolhido && (
+        <p className="text-[9px] leading-relaxed text-zinc-600">
+          {escolhido.titulo || escolhido.nome} — {escolhido.autor}, {escolhido.licenca}
+          {escolhido.tipo === "video" ? " · vídeo em loop" : ""}
+        </p>
+      )}
+      <Botao variante="normal" icone={Ic.Upload} disabled={enviando}
+        onClick={() => entrada.current?.click()} className="w-full justify-center">
+        {enviando ? "enviando…" : fundo.cenario_id ? "Usar uma imagem ou vídeo meu"
+          : fundo.arquivo || "Enviar imagem ou vídeo"}
+      </Botao>
+      <input ref={entrada} type="file" className="hidden" accept="image/*,video/*"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) {
+            // o arquivo proprio substitui o da biblioteca; o tipo decide o
+            // loop no render (video) e o <video> no preview
+            aoMudar({ cenario_id: null,
+              tipo: f.type.startsWith("video/") ? "video" : "imagem",
+              encaixe: fundo.encaixe || "cover" });
+            aoEnviarArquivo(f, "fundo");
+          }
+          e.target.value = "";
+        }} />
+      {!fundo.cenario_id && fundo.arquivo && (
+        <p className="text-[9px] text-zinc-600">seu arquivo: {fundo.arquivo}
+          {fundo.tipo === "video" ? " (vídeo em loop)" : ""}</p>
+      )}
+      {!fundo.cenario_id && !fundo.arquivo && lista && (
+        <p className="text-[10px] leading-relaxed text-amber-300/80">
+          Escolha um cenário da biblioteca ou envie o seu: sem isso o fundo fica preto.
+        </p>
+      )}
+    </Secao>
   );
 }
 
@@ -234,12 +353,7 @@ function CartaoCena({ cena, duracao, aoMudar, aoRemover, aoEnviarArquivo }) {
           justamente o texto das bordas. */}
       <Linha rotulo="Encaixe" dica="como a mídia se ajusta ao quadro">
         <div className="flex gap-1">
-          {[["contain", "Cabe inteira",
-             "a mídia aparece inteira; sobra espaço nas bordas"],
-            ["cover", "Preenche",
-             "a mídia cobre o quadro; o excedente é cortado"],
-            ["livre", "Livre", "você manda no tamanho pelo Zoom"],
-          ].map(([v, nome, dica]) => (
+          {ENCAIXES.map(([v, nome, dica]) => (
             <button key={v} onClick={() => aoMudar({ encaixe: v })} title={dica}
               className={`flex-1 rounded-md border px-1.5 py-1 text-[10px]
                 transition ${modoDe(cena, "cena") === v

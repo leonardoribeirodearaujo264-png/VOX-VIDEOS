@@ -9,19 +9,38 @@ for oferecido a clientes. Foi removido.
 No lugar entra o U2-Net (U2NETP), carregado pelo `rembg` (MIT); os pesos sao
 Apache-2.0. Da para entregar comercialmente sem abrir nada.
 
-O preco e alto e honesto: nesta maquina, **1,0 s por quadro** contra 0,03 do
-modelo GPL -- cerca de 18 minutos para 35 s de video, em vez de 1. A causa
-nao e o modelo: e nao haver GPU. Com uma placa NVIDIA o BiRefNet (MIT) roda
-em tempo comparavel e com borda bem melhor no cabelo.
+O preco e alto e honesto: nesta maquina, cerca de **1 s por quadro** contra
+0,03 do modelo GPL. A causa nao e o modelo: e nao haver GPU. Com uma placa
+NVIDIA o BiRefNet (MIT) roda em tempo comparavel e com borda bem melhor no
+cabelo.
 
-Duas economias que mantem isso utilizavel:
+Tres economias que mantem isso utilizavel:
   * o modelo trabalha em 320x320 fixo (e o tamanho de entrada dele); a
     mascara e ampliada depois, entao processar o quadro maior nao melhora
     nada e so custa tempo;
-  * `passo` segmenta 1 quadro a cada N e reaproveita a mascara nos vizinhos.
-    O U2NETP nao tem estado recorrente, entao a mascara ja oscila de um
-    quadro para o outro; repetir por 2 quadros troca uma oscilacao por outra
-    e corta o tempo pela metade.
+  * `passo` segmenta 1 quadro a cada N. Antes a mascara era REPETIDA nos
+    vizinhos (degrau a cada N quadros); agora e INTERPOLADA entre dois
+    quadros-chave, entao a borda anda junto com a pessoa em vez de pular;
+  * cache por projeto: o alfa so e refeito quando o arquivo de origem ou
+    algum parametro do recorte muda (`chave()` + sidecar `.json` ao lado
+    do mp4). Reexportar com outra legenda nao paga o recorte de novo.
+
+Estabilidade (o que tirou o "tremor" da borda):
+  * o U2NETP nao tem estado recorrente e normaliza cada quadro pelo proprio
+    minimo/maximo, entao a mascara oscila de um quadro para o outro mesmo
+    com a pessoa parada. `suavizar` aplica MEDIANA MOVEL centrada sobre os
+    quadros-chave (janela de 3 ou 5): um quadro que "pisca" sozinho e
+    descartado, e a borda que de fato se move e preservada (a media
+    deixaria rastro na mao que se mexe; a mediana nao);
+  * `borda` (feather) e um gaussiano na mascara, em px da tela de 1080, com
+    a MESMA conta do preview (segmentacao.js): sigma = borda * 320/1080 * 2;
+  * `erosao` morde a borda para dentro em px da tela (opcional, 0 por
+    padrao: a `contencao` ja faz esse papel e e ela que o preview usa).
+
+Medidas de tremor (media do |diferenca| entre quadros consecutivos, em
+fracao 0..1 da mascara) saem no sidecar: `tremor_bruto` e
+`tremor_suavizado`. Veja testes/test_matte_estavel.py e o relatorio da
+Etapa 4.
 
 O preview NAO usa este modelo: usa o MediaPipe Selfie (Apache-2.0) no
 navegador, a 30 quadros por segundo. Os dois compartilham a matematica de
@@ -31,9 +50,12 @@ batem; o que muda e a qualidade da borda, melhor no arquivo final.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
@@ -49,6 +71,10 @@ MODELO_ARQ = MODELOS / "models" / "u2netp" / "u2netp.onnx"
 
 LADO = 320            # entrada fixa do U2NETP
 MEDIA, DESVIO = 0.485, 0.229
+# Sobe quando a MATEMATICA da mascara muda (remapeamento, feather, mediana):
+# um alfa em cache feito pela versao antiga nao vale mais.
+VERSAO_MASCARA = 2
+SUAVIZAR_PADRAO = 3   # quadros-chave na mediana movel (impar: 1, 3 ou 5)
 
 
 def disponivel() -> bool:
@@ -102,11 +128,249 @@ def _sessao():
                                 providers=["CPUExecutionProvider"])
 
 
+# ------------------------------------------------------------ mascara ------
+def remapear(pha: np.ndarray, contencao: float) -> np.ndarray:
+    """Probabilidade 0..1 -> alfa 0..1 apertado em volta do limiar.
+
+    E o MESMO remapeamento do preview (segmentacao.js): aperta a transicao
+    sem serrilhar a borda. `contencao` maior morde mais para dentro e tira a
+    franja clara que sobra no cabelo.
+    """
+    lim = max(0.05, min(0.95, float(contencao)))
+    a = np.clip((pha - lim) / (1 - lim), 0.0, 1.0)
+    return a * a * (3 - 2 * a)
+
+
+def refinar_borda(alfa: np.ndarray, borda: float = 2.0, erosao: float = 0.0,
+                  largura_tela: int = 1080) -> np.ndarray:
+    """Erosao e feather de UMA mascara 0..1 (float), devolve uint8 0..255.
+
+    `borda` e `erosao` sao em px da tela de `largura_tela`; a mascara esta
+    em LADO x LADO, entao os dois sao convertidos para a escala dela. O
+    feather segue a conta do preview: sigma = borda * (lado/1080) * 2.
+    """
+    import cv2
+    m = np.ascontiguousarray(alfa, dtype=np.float32)
+    lado = m.shape[1]
+    fator = lado / float(largura_tela)
+    e_px = int(round(max(0.0, float(erosao)) * fator))
+    if e_px > 0:
+        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * e_px + 1, 2 * e_px + 1))
+        m = cv2.erode(m, k)
+    if borda and borda > 0:
+        sigma = max(0.5, float(borda) * fator * 2.0)
+        m = cv2.GaussianBlur(m, (0, 0), sigma)
+    return np.clip(m * 255.0 + 0.5, 0, 255).astype(np.uint8)
+
+
+def _mediana3(a, b, c):
+    """Mediana ponto a ponto de tres mascaras, sem ordenar (3 ops vetoriais)."""
+    return np.maximum(np.minimum(a, b), np.minimum(np.maximum(a, b), c))
+
+
+def mediana_movel(mascaras: list, janela: int = SUAVIZAR_PADRAO) -> list:
+    """Mediana movel CENTRADA sobre uma lista de mascaras (float), com as
+    pontas repetidas. Janela 1 devolve copia; 3 e 5 sao as usadas."""
+    n = len(mascaras)
+    if n == 0:
+        return []
+    j = int(janela)
+    if j <= 1 or n == 1:
+        return [np.array(m, dtype=np.float32) for m in mascaras]
+    r = j // 2
+    out = []
+    for i in range(n):
+        idx = [min(n - 1, max(0, i + k)) for k in range(-r, r + 1)]
+        if j == 3:
+            out.append(_mediana3(mascaras[idx[0]], mascaras[idx[1]], mascaras[idx[2]]))
+        else:
+            out.append(np.median(np.stack([mascaras[k] for k in idx]), axis=0).astype(np.float32))
+    return out
+
+
+def tremor(mascaras: list) -> dict:
+    """Quanto a mascara muda de um quadro para o outro: media e maximo do
+    |diferenca| medio por quadro, em fracao 0..1. 0 = parada."""
+    difs = []
+    for a, b in zip(mascaras[:-1], mascaras[1:]):
+        difs.append(float(np.mean(np.abs(np.asarray(a, np.float32) - np.asarray(b, np.float32)))))
+    if not difs:
+        return {"media": 0.0, "maximo": 0.0}
+    return {"media": float(np.mean(difs)), "maximo": float(np.max(difs))}
+
+
+class _Fila:
+    """Transforma a sequencia de quadros-chave do modelo na sequencia de
+    mascaras de saida, em fluxo (sem guardar o video inteiro).
+
+    Quadro-chave K_j cobre os quadros [j*passo, (j+1)*passo). A saida S_j e
+    a mediana centrada dos K vizinhos (janela `suavizar`); os quadros entre
+    S_j e S_{j+1} sao interpolados linearmente. Para emitir o segmento j e
+    preciso ter S_{j+1}, que precisa de K_{j+1+r}: a espera e de (1+r)*passo
+    quadros, e no fim `fechar()` repete a ultima chave para completar.
+    """
+
+    def __init__(self, passo: int, suavizar: int):
+        self.passo = max(1, int(passo))
+        self.r = max(0, int(suavizar) // 2)
+        self.chaves: list = []        # K_j ainda necessarias (janela deslizante)
+        self.base = 0                 # indice global de chaves[0]
+        self.proximo = 0              # proximo segmento j a emitir
+        self.n_chaves = 0
+
+    def _k(self, j: int):
+        j = min(self.n_chaves - 1, max(0, j))
+        return self.chaves[j - self.base]
+
+    def _s(self, j: int):
+        if self.r == 0:
+            return self._k(j)
+        vals = [self._k(j + k) for k in range(-self.r, self.r + 1)]
+        if len(vals) == 3:
+            return _mediana3(*vals)
+        return np.median(np.stack(vals), axis=0).astype(np.float32)
+
+    def _segmento(self, j: int, quantos: int, ultimo: bool):
+        s0 = self._s(j)
+        if ultimo:
+            return [s0] * quantos
+        s1 = self._s(j + 1)
+        out = []
+        for f in range(quantos):
+            t = f / float(self.passo)
+            out.append(s0 * (1.0 - t) + s1 * t)
+        return out
+
+    def _podar(self):
+        # chaves abaixo de (proximo - r) nao entram em mais nenhuma mediana
+        minimo = self.proximo - self.r
+        while self.base < minimo and self.chaves:
+            self.chaves.pop(0)
+            self.base += 1
+
+    def empurrar(self, chave: np.ndarray) -> list:
+        """Recebe K_m; devolve as mascaras de saida que ficaram prontas."""
+        self.chaves.append(np.asarray(chave, np.float32))
+        self.n_chaves += 1
+        m = self.n_chaves - 1
+        out = []
+        # S_{j+1} precisa de K ate j+1+r; logo o segmento j fecha quando m >= j+1+r
+        while self.proximo + 1 + self.r <= m:
+            out += self._segmento(self.proximo, self.passo, ultimo=False)
+            self.proximo += 1
+            self._podar()
+        return out
+
+    def fechar(self, total_quadros: int) -> list:
+        """Emite o que falta para completar `total_quadros` mascaras."""
+        out = []
+        if self.n_chaves == 0:
+            return out
+        emitidos = self.proximo * self.passo
+        ultimo_j = self.n_chaves - 1
+        while self.proximo < ultimo_j:
+            out += self._segmento(self.proximo, self.passo, ultimo=False)
+            self.proximo += 1
+            emitidos += self.passo
+        # o ultimo segmento: segura a ultima chave suavizada ate o fim
+        resto = total_quadros - emitidos
+        if resto > 0:
+            out += self._segmento(ultimo_j, resto, ultimo=True)
+        elif resto < 0:
+            # mais mascaras do que quadros (nao deveria): corta
+            out = out[:len(out) + resto]
+        return out
+
+
+def suavizar_sequencia(chaves: list, passo: int, total: int,
+                       suavizar: int = SUAVIZAR_PADRAO) -> list:
+    """Versao de lista da `_Fila`, para testes e medicoes: quadros-chave ->
+    `total` mascaras de saida (float32 0..1)."""
+    fila = _Fila(passo, suavizar)
+    out = []
+    for k in chaves:
+        out += fila.empurrar(k)
+    out += fila.fechar(total)
+    return out
+
+
+# ------------------------------------------------------------- cache -------
+def impressao_arquivo(src: Path) -> str:
+    """Impressao barata do arquivo fonte: tamanho, mtime e o sha1 do
+    primeiro e do ultimo MB. Ler 2 MB em vez de 30 (ou 3 000) nao muda a
+    resposta na pratica e nao faz o cliente esperar para saber que o alfa
+    ja esta pronto."""
+    h = hashlib.sha1()
+    try:
+        st = src.stat()
+        h.update(("%d:%d" % (st.st_size, int(st.st_mtime))).encode())
+        with open(src, "rb") as f:
+            h.update(f.read(1 << 20))
+            if st.st_size > (2 << 20):
+                f.seek(-(1 << 20), 2)
+                h.update(f.read(1 << 20))
+    except OSError:
+        return "ausente"
+    return h.hexdigest()
+
+
+def chave(src: Path, contencao: float, borda: float, passo: int,
+          suavizar: int = SUAVIZAR_PADRAO, erosao: float = 0.0) -> str:
+    """Identidade do alfa: fonte + todos os parametros que mudam a mascara."""
+    dados = {
+        "fonte": impressao_arquivo(Path(src)),
+        "contencao": round(float(contencao), 4),
+        "borda": round(float(borda), 3),
+        "passo": int(max(1, passo)),
+        "suavizar": int(suavizar),
+        "erosao": round(float(erosao), 3),
+        "lado": LADO,
+        "versao": VERSAO_MASCARA,
+    }
+    return hashlib.sha1(json.dumps(dados, sort_keys=True).encode()).hexdigest()
+
+
+def _sidecar(destino: Path) -> Path:
+    return destino.with_name(destino.stem + ".json")
+
+
+def estatisticas(destino: Path) -> dict | None:
+    """O sidecar do alfa (chave, tempo, tremor), ou None."""
+    try:
+        return json.loads(_sidecar(Path(destino)).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def em_cache(destino: Path, chave_atual: str) -> bool:
+    """Ha um alfa pronto para exatamente estes parametros?"""
+    destino = Path(destino)
+    if not destino.exists() or destino.stat().st_size < 1024:
+        return False
+    st = estatisticas(destino)
+    return bool(st) and st.get("chave") == chave_atual
+
+
+# ------------------------------------------------------------- gerar -------
 def gerar(src: Path, destino: Path, env: dict, duracao: float, fps: float,
           contencao: float = 0.55, borda: float = 2.0,
-          passo: int = 2, progresso=None) -> Path:
-    """Escreve `destino` (mp4 em tons de cinza) com o alfa da pessoa."""
+          passo: int = 2, progresso=None, suavizar: int = SUAVIZAR_PADRAO,
+          erosao: float = 0.0, largura_tela: int = 1080) -> Path:
+    """Escreve `destino` (mp4 em tons de cinza) com o alfa da pessoa.
+
+    Reaproveita o arquivo se ele ja foi feito para a MESMA fonte e os
+    MESMOS parametros (ver `chave`). Ao lado do mp4 fica um `.json` com a
+    chave, o tempo gasto e as medidas de tremor antes/depois da suavizacao.
+    """
+    src, destino = Path(src), Path(destino)
     destino.parent.mkdir(parents=True, exist_ok=True)
+    k = chave(src, contencao, borda, passo, suavizar, erosao)
+    if em_cache(destino, k):
+        if progresso:
+            progresso(1.0)
+        return destino
+
+    inicio = time.time()
     sessao = _sessao()
     nome_ent = sessao.get_inputs()[0].name
 
@@ -128,29 +392,50 @@ def gerar(src: Path, destino: Path, env: dict, duracao: float, fps: float,
 
     tam = LADO * LADO * 3
     total = max(1, int(duracao * fps))
-    lim = max(0.05, min(0.95, contencao))
-    n = 0
-    ultima = None
+    passo = max(1, int(passo))
+    fila = _Fila(passo, suavizar)
+    n = 0            # quadros lidos
+    emitidos = 0
+    inferencias = 0
+    # tremor: do fluxo "bruto" (chave repetida, como era antes) e do emitido
+    dif_bruto: list[float] = []
+    dif_suave: list[float] = []
+    ult_bruto = None
+    ult_suave = None
+
+    def escrever(mascaras):
+        nonlocal emitidos, ult_suave
+        for m in mascaras:
+            if ult_suave is not None:
+                dif_suave.append(float(np.mean(np.abs(m - ult_suave))))
+            ult_suave = m
+            escritor.stdin.write(refinar_borda(remapear(m, contencao), borda, erosao,
+                                               largura_tela).tobytes())
+            emitidos += 1
+
     try:
         while True:
             bruto = leitor.stdout.read(tam)
             if not bruto or len(bruto) < tam:
                 break
-            if n % max(1, passo) == 0 or ultima is None:
+            if n % passo == 0:
                 q = np.frombuffer(bruto, np.uint8).reshape(LADO, LADO, 3)
                 x = (q.astype(np.float32) / 255.0 - MEDIA) / DESVIO
                 x = np.transpose(x, (2, 0, 1))[None]
-                pha = sessao.run(None, {nome_ent: x})[0][0, 0]
+                pha = sessao.run(None, {nome_ent: x})[0][0, 0].astype(np.float32)
                 mn, mx = float(pha.min()), float(pha.max())
                 pha = (pha - mn) / (mx - mn + 1e-8)
-                # mesmo remapeamento do preview (segmentacao.js): aperta a
-                # transicao em volta do limiar sem serrilhar a borda
-                a = np.clip((pha - lim) / (1 - lim), 0, 1)
-                ultima = (a * a * (3 - 2 * a) * 255).astype(np.uint8)
-            escritor.stdin.write(ultima.tobytes())
+                inferencias += 1
+                if ult_bruto is not None:
+                    # a chave repetida `passo` vezes: so muda na troca de chave
+                    dif_bruto.append(float(np.mean(np.abs(pha - ult_bruto))))
+                    dif_bruto += [0.0] * (passo - 1)
+                ult_bruto = pha
+                escrever(fila.empurrar(pha))
             n += 1
             if progresso and n % 5 == 0:
                 progresso(min(1.0, n / total))
+        escrever(fila.fechar(n))
     finally:
         try:
             escritor.stdin.close()
@@ -162,6 +447,23 @@ def gerar(src: Path, destino: Path, env: dict, duracao: float, fps: float,
 
     if not destino.exists() or destino.stat().st_size < 1024:
         raise RuntimeError("recorte nao gerou arquivo utilizavel")
+    if emitidos != n:
+        raise RuntimeError("recorte emitiu %d mascaras para %d quadros" % (emitidos, n))
+
+    gasto = time.time() - inicio
+    st = {
+        "chave": k, "quadros": n, "inferencias": inferencias,
+        "tempo_s": round(gasto, 2),
+        "s_por_quadro": round(gasto / max(1, n), 4),
+        "s_por_inferencia": round(gasto / max(1, inferencias), 4),
+        "passo": passo, "suavizar": int(suavizar), "borda": float(borda),
+        "erosao": float(erosao), "contencao": float(contencao),
+        "tremor_bruto": round(float(np.mean(dif_bruto)), 6) if dif_bruto else 0.0,
+        "tremor_bruto_max": round(float(np.max(dif_bruto)), 6) if dif_bruto else 0.0,
+        "tremor_suavizado": round(float(np.mean(dif_suave)), 6) if dif_suave else 0.0,
+        "tremor_suavizado_max": round(float(np.max(dif_suave)), 6) if dif_suave else 0.0,
+    }
+    _sidecar(destino).write_text(json.dumps(st, indent=1, ensure_ascii=False), encoding="utf-8")
     return destino
 
 
