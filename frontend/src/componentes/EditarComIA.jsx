@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as Ic from "../icones.jsx";
 import { fatiarSSE, fundirPatch, linhaDeStatus } from "../aovivo.js";
+import { fatiar, linhas } from "../markdown.js";
 
 /**
  * Editar com IA — o agente de edição (powered by Claude).
@@ -149,7 +150,7 @@ export default function EditarComIA({
         } else if (ev.tipo === "acao") {
           setMsgs((m) => fecharAberta(m).concat({
             papel: "acao", ferramenta: ev.ferramenta, resumo: ev.resumo,
-            rotulo: ev.rotulo, areas: ev.areas || [],
+            rotulo: ev.rotulo, areas: ev.areas || [], imagem: ev.imagem || null,
           }));
           if (ev.patch && Object.keys(ev.patch).length) {
             aplicarAoVivo(ev.patch);
@@ -158,6 +159,16 @@ export default function EditarComIA({
             aplicarAoVivo(ev.projeto, { completo: true });
           }
           if (ev.tarefa) aoTarefa?.(ev.tarefa, ev.ferramenta);
+        } else if (ev.tipo === "resultados") {
+          // cards numerados da pesquisa: a pessoa escolhe pelo numero ou pelo botao
+          setMsgs((m) => fecharAberta(m).concat({
+            papel: "resultados", consulta: ev.consulta, itens: ev.itens || [],
+          }));
+        } else if (ev.tipo === "quadro") {
+          // um quadro do video depois de cada mudanca visual
+          setMsgs((m) => fecharAberta(m).concat({
+            papel: "quadro", url: ev.url, t: ev.t, ferramenta: ev.ferramenta,
+          }));
         } else if (ev.tipo === "pergunta") {
           setStatus(null);
           setPergunta({ perguntas: ev.perguntas || [], respostas: {} });
@@ -203,6 +214,27 @@ export default function EditarComIA({
     }
   }, [tempoAtual, teto, aplicarAoVivo, aoTarefa]);
 
+  // imagens arrastadas para o chat: sobem para midia/ na hora (alvo
+  // "agente": nao mexem no projeto) e seguem no proximo pedido como anexos
+  const [anexos, setAnexos] = useState([]);
+  const [arrastando, setArrastando] = useState(false);
+  const receberArquivos = useCallback(async (lista) => {
+    const pid = projetoRef.current?.id;
+    if (!pid) return;
+    for (const f of Array.from(lista || [])) {
+      if (!f.type.startsWith("image/")) {
+        setMsgs((m) => m.concat({ papel: "aviso", texto: `${f.name} não é imagem: só imagens entram pelo chat.` }));
+        continue;
+      }
+      try {
+        const r = await api.enviarMidia(pid, "agente", f);
+        setAnexos((a) => a.concat(r.arquivo));
+      } catch (e) {
+        setMsgs((m) => m.concat({ papel: "erro", texto: `não consegui enviar ${f.name}: ${e.message}` }));
+      }
+    }
+  }, [api]);
+
   const enviar = useCallback(async (pedido) => {
     const t = (pedido ?? texto).trim();
     if (!t || rodando || !projetoRef.current?.id) return;
@@ -210,14 +242,16 @@ export default function EditarComIA({
       setMsgs((m) => m.concat({ papel: "erro", texto: estado.motivo, acao: "Configuração > chave de API" }));
       return;
     }
+    const anexosDoPedido = anexos;
     setTexto("");
-    setMsgs((m) => m.concat({ papel: "eu", texto: t }));
+    setAnexos([]);
+    setMsgs((m) => m.concat({ papel: "eu", texto: t, anexos: anexosDoPedido }));
     setRodando(true);
     setParando(false);
     setStatus({ rotulo: "chamando o agente" });
     const r = novaRodada();
     try {
-      await lerStream({ texto: t });
+      await lerStream({ texto: t, anexos: anexosDoPedido });
     } catch (e) {
       if (e.name !== "AbortError") {
         setMsgs((m) => fecharAberta(m).concat({ papel: "erro", texto: e.message }));
@@ -230,7 +264,7 @@ export default function EditarComIA({
       setRodando(false);
       setPergunta(null);
     }
-  }, [texto, rodando, estado, novaRodada, lerStream, fecharRodada]);
+  }, [texto, rodando, estado, novaRodada, lerStream, fecharRodada, anexos]);
 
   const parar = useCallback(async () => {
     const r = rodada.current;
@@ -262,7 +296,17 @@ export default function EditarComIA({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className={`relative flex h-full min-h-0 flex-col ${arrastando ? "ring-2 ring-inset ring-violet-500" : ""}`}
+      onDragOver={(e) => { if (e.dataTransfer?.types?.includes("Files")) { e.preventDefault(); setArrastando(true); } }}
+      onDragLeave={() => setArrastando(false)}
+      onDrop={(e) => { e.preventDefault(); setArrastando(false); receberArquivos(e.dataTransfer.files); }}>
+      {arrastando && (
+        <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center bg-violet-950/70">
+          <p className="rounded-lg border border-violet-500 bg-zinc-950/90 px-4 py-2 text-[12px] text-violet-100">
+            solte a imagem aqui: ela entra no projeto e vai junto com o seu pedido
+          </p>
+        </div>
+      )}
       <header className="flex items-center gap-2 border-b border-zinc-800 px-3 py-2">
         <Ic.Faisca className="h-4 w-4 text-violet-300" />
         <div className="min-w-0 flex-1">
@@ -315,7 +359,7 @@ export default function EditarComIA({
           </>
         )}
 
-        {msgs.map((m, i) => <Mensagem key={i} m={m} />)}
+        {msgs.map((m, i) => <Mensagem key={i} m={m} aoEscolher={(n) => enviar(`Usa a ${n}`)} />)}
 
         {pergunta && <Pergunta p={pergunta} aoResponder={responder} />}
 
@@ -355,10 +399,37 @@ export default function EditarComIA({
             </span>
           )}
         </div>
+        {anexos.length > 0 && (
+          <div className="mb-1.5 flex flex-wrap items-center gap-1.5 px-1">
+            {anexos.map((a) => (
+              <span key={a} className="flex items-center gap-1 rounded-md border border-violet-800 bg-violet-950/40 px-2 py-0.5 text-[10px] text-violet-200">
+                <img src={`/api/projetos/${projeto.id}/arquivo/midia/${encodeURIComponent(a)}`} alt=""
+                  className="h-5 w-5 rounded object-cover" />
+                {a}
+                <button onClick={() => setAnexos((x) => x.filter((y) => y !== a))} title="tirar do pedido"
+                  className="text-violet-400 hover:text-white">×</button>
+              </span>
+            ))}
+            <span className="text-[10px] text-zinc-500">vai junto com o próximo pedido</span>
+          </div>
+        )}
         <div className="flex gap-2">
+          <label title="enviar uma imagem para o projeto (ou arraste para o chat)"
+            className="grid shrink-0 cursor-pointer place-items-center self-end rounded-lg border border-zinc-700 px-2 py-2 text-[11px] text-zinc-400 hover:border-violet-700 hover:text-violet-200">
+            <input type="file" accept="image/*" multiple className="hidden"
+              onChange={(e) => { receberArquivos(e.target.files); e.target.value = ""; }} />
+            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+              <rect x="3" y="5" width="18" height="14" rx="2" /><circle cx="8.5" cy="10" r="1.6" />
+              <path d="M21 16l-5.5-5.5L8 18" />
+            </svg>
+          </label>
           <textarea
             value={texto}
             onChange={(e) => setTexto(e.target.value)}
+            onPaste={(e) => {
+              const fs = Array.from(e.clipboardData?.files || []).filter((f) => f.type.startsWith("image/"));
+              if (fs.length) { e.preventDefault(); receberArquivos(fs); }
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); enviar(); }
             }}
@@ -467,13 +538,59 @@ function paraTela(itens) {
       : x);
 }
 
-function Mensagem({ m }) {
+/** Os resultados de uma pesquisa, numerados: miniatura, título, veículo,
+ *  data e link. "usar" manda "Usa a N" para o agente, que lembra a lista. */
+export function Resultados({ m, aoEscolher }) {
+  return (
+    <div className="rounded-lg border border-zinc-800 bg-zinc-900/60 p-2" data-resultados>
+      {m.consulta && <p className="mb-1.5 px-1 text-[10px] text-zinc-500">pesquisa: {m.consulta}</p>}
+      <ol className="space-y-1.5">
+        {(m.itens || []).map((it) => (
+          <li key={it.n} className="flex gap-2 rounded-md border border-zinc-800 bg-zinc-950/60 p-1.5">
+            <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-violet-800 text-[11px] font-semibold text-white">{it.n}</span>
+            {it.miniatura_url
+              ? <img src={it.miniatura_url} alt="" className="h-14 w-20 shrink-0 rounded object-cover" />
+              : <div className="grid h-14 w-20 shrink-0 place-items-center rounded bg-zinc-800 text-[9px] text-zinc-500">sem imagem</div>}
+            <div className="min-w-0 flex-1">
+              <p className="line-clamp-2 text-[12px] leading-snug text-zinc-100">{it.titulo}</p>
+              <p className="mt-0.5 text-[10px] text-zinc-400">
+                {it.veiculo}{it.data ? ` · ${it.data}` : ""}
+                {" · "}<a href={it.url} target="_blank" rel="noreferrer" className="text-violet-300 underline">abrir</a>
+              </p>
+              {it.resumo && <p className="mt-0.5 line-clamp-2 text-[10px] text-zinc-500">{it.resumo}</p>}
+            </div>
+            {aoEscolher && (
+              <button onClick={() => aoEscolher(it.n)} title={`pedir ao agente: usa a ${it.n}`}
+                className="self-center rounded-md border border-violet-800 px-2 py-1 text-[10px] text-violet-200 hover:bg-violet-900/50">
+                usar
+              </button>
+            )}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+function Mensagem({ m, aoEscolher }) {
   if (m.papel === "eu") {
     return (
       <div className="ml-6 rounded-lg rounded-br-sm bg-violet-900/40 px-3 py-2
         text-[12px] leading-relaxed text-violet-100">
         {m.texto}
+        {m.anexos?.length > 0 && (
+          <p className="mt-1 text-[10px] text-violet-300/80">imagens enviadas: {m.anexos.join(", ")}</p>
+        )}
       </div>
+    );
+  }
+  if (m.papel === "resultados") return <Resultados m={m} aoEscolher={aoEscolher} />;
+  if (m.papel === "quadro") {
+    return (
+      <figure className="ml-6 w-fit rounded-lg border border-zinc-800 bg-zinc-900/60 p-1" data-quadro>
+        <img src={m.url} alt={`quadro em ${m.t}s`} className="max-h-48 rounded" />
+        <figcaption className="px-1 pt-0.5 text-[10px] text-zinc-500">como ficou em {Number(m.t).toFixed(1)}s</figcaption>
+      </figure>
     );
   }
   if (m.papel === "etapa") {
@@ -491,6 +608,7 @@ function Mensagem({ m }) {
         <div className="min-w-0 flex-1">
           <p className="text-[12px] leading-snug text-zinc-200">{m.rotulo || m.ferramenta}</p>
           {m.resumo && <p className="text-[11px] leading-snug text-zinc-400">{m.resumo}</p>}
+          {m.imagem && <img src={m.imagem} alt="" className="mt-1 max-h-40 rounded border border-zinc-800" />}
         </div>
       </div>
     );
@@ -510,9 +628,27 @@ function Mensagem({ m }) {
     );
   }
   return (
-    <div className="whitespace-pre-wrap text-[12px] leading-relaxed text-zinc-300">
-      {m.texto}
+    <div className="text-[12px] leading-relaxed text-zinc-300" data-mensagem-ia>
+      <TextoIA texto={m.texto} />
       {m.aberta && <span className="ml-0.5 animate-pulse text-violet-400">▍</span>}
     </div>
   );
+}
+
+/** Negrito, links e listas do texto do agente (markdown.js), sem HTML cru. */
+function TextoIA({ texto }) {
+  const ls = linhas(texto);
+  return ls.map((l, i) => {
+    const pedacos = fatiar(l.v).map((p, k) => {
+      if (p.t === "negrito") return <strong key={k} className="text-zinc-100">{p.v}</strong>;
+      if (p.t === "link") {
+        return <a key={k} href={p.url} target="_blank" rel="noreferrer"
+          className="break-all text-violet-300 underline">{p.v}</a>;
+      }
+      return <span key={k}>{p.v}</span>;
+    });
+    return l.item
+      ? <p key={i} className="flex gap-1.5 pl-1"><span className="text-zinc-600">•</span><span>{pedacos}</span></p>
+      : <p key={i} className={l.v.trim() ? "" : "h-2"}>{pedacos}</p>;
+  });
 }

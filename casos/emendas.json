@@ -1,0 +1,1824 @@
+{
+ "_comentario": [
+  "Casos compartilhados entre motor/emendas.py e frontend/src/emendas.js.",
+  "Gerado por `python motor/emendas.py`; os dois lados leem ESTE arquivo nos testes.",
+  "Convencao: 'blocos' e 'esperado' sao trechos MANTIDOS, em tempo da FONTE."
+ ],
+ "intensidades": {
+  "leve": {
+   "silencio_minimo": 1.2,
+   "silencio_margem": 0.25,
+   "pausa_frase": 1.5
+  },
+  "normal": {
+   "silencio_minimo": 0.8,
+   "silencio_margem": 0.15,
+   "pausa_frase": 1.0
+  },
+  "agressiva": {
+   "silencio_minimo": 0.45,
+   "silencio_margem": 0.08,
+   "pausa_frase": 0.5
+  }
+ },
+ "casos": [
+  {
+   "nome": "sem palavras: so normaliza",
+   "blocos": [
+    [
+     0,
+     2
+    ],
+    [
+     1.5,
+     4
+    ]
+   ],
+   "palavras": [],
+   "duracao": 10,
+   "margem": 0.15,
+   "pausa_frase": 1.0,
+   "fim_frase": 0.8,
+   "esperado": [
+    [
+     0.0,
+     4.0
+    ]
+   ]
+  },
+  {
+   "nome": "respiro de 0,36 s dentro da frase fica (normal)",
+   "blocos": [
+    [
+     0,
+     15.35
+    ],
+    [
+     15.6,
+     20
+    ]
+   ],
+   "palavras": [
+    {
+     "start": 0.0,
+     "end": 1.0,
+     "text": "Oi"
+    },
+    {
+     "start": 1.0,
+     "end": 1.38,
+     "text": "pessoal,"
+    },
+    {
+     "start": 2.26,
+     "end": 2.7,
+     "text": "hoje,"
+    },
+    {
+     "start": 3.2,
+     "end": 3.54,
+     "text": "7"
+    },
+    {
+     "start": 3.54,
+     "end": 3.78,
+     "text": "de"
+    },
+    {
+     "start": 3.78,
+     "end": 4.16,
+     "text": "outubro"
+    },
+    {
+     "start": 4.16,
+     "end": 4.32,
+     "text": "de"
+    },
+    {
+     "start": 4.32,
+     "end": 5.3,
+     "text": "2026,"
+    },
+    {
+     "start": 5.78,
+     "end": 6.36,
+     "text": "começa"
+    },
+    {
+     "start": 6.36,
+     "end": 6.64,
+     "text": "o"
+    },
+    {
+     "start": 6.64,
+     "end": 7.2,
+     "text": "período"
+    },
+    {
+     "start": 13.24,
+     "end": 13.66,
+     "text": "semi"
+    },
+    {
+     "start": 13.66,
+     "end": 14.36,
+     "text": "-aberto."
+    },
+    {
+     "start": 14.74,
+     "end": 15.3,
+     "text": "Você,"
+    },
+    {
+     "start": 15.66,
+     "end": 15.84,
+     "text": "que"
+    },
+    {
+     "start": 15.84,
+     "end": 16.0,
+     "text": "tem"
+    },
+    {
+     "start": 16.92,
+     "end": 17.16,
+     "text": "nesse"
+    },
+    {
+     "start": 17.16,
+     "end": 17.68,
+     "text": "regime,"
+    },
+    {
+     "start": 18.08,
+     "end": 18.6,
+     "text": "veja"
+    },
+    {
+     "start": 18.6,
+     "end": 18.74,
+     "text": "se"
+    }
+   ],
+   "duracao": 20,
+   "margem": 0.15,
+   "pausa_frase": 1.0,
+   "fim_frase": 0.8,
+   "esperado": [
+    [
+     0.0,
+     20.0
+    ]
+   ]
+  },
+  {
+   "nome": "os 6 cortes do agente no normal: nenhum sobrevive",
+   "blocos": [
+    [
+     0,
+     1.466667
+    ],
+    [
+     2.166667,
+     2.8
+    ],
+    [
+     3.1,
+     5.4
+    ],
+    [
+     5.666667,
+     14.466667
+    ],
+    [
+     14.633333,
+     15.4
+    ],
+    [
+     15.566667,
+     17.766667
+    ],
+    [
+     17.966667,
+     35.3
+    ]
+   ],
+   "palavras": [
+    {
+     "start": 0.0,
+     "end": 1.0,
+     "text": "Oi"
+    },
+    {
+     "start": 1.0,
+     "end": 1.38,
+     "text": "pessoal,"
+    },
+    {
+     "start": 2.26,
+     "end": 2.7,
+     "text": "hoje,"
+    },
+    {
+     "start": 3.2,
+     "end": 3.54,
+     "text": "7"
+    },
+    {
+     "start": 3.54,
+     "end": 3.78,
+     "text": "de"
+    },
+    {
+     "start": 3.78,
+     "end": 4.16,
+     "text": "outubro"
+    },
+    {
+     "start": 4.16,
+     "end": 4.32,
+     "text": "de"
+    },
+    {
+     "start": 4.32,
+     "end": 5.3,
+     "text": "2026,"
+    },
+    {
+     "start": 5.78,
+     "end": 6.36,
+     "text": "começa"
+    },
+    {
+     "start": 6.36,
+     "end": 6.64,
+     "text": "o"
+    },
+    {
+     "start": 6.64,
+     "end": 7.2,
+     "text": "período"
+    },
+    {
+     "start": 13.24,
+     "end": 13.66,
+     "text": "semi"
+    },
+    {
+     "start": 13.66,
+     "end": 14.36,
+     "text": "-aberto."
+    },
+    {
+     "start": 14.74,
+     "end": 15.3,
+     "text": "Você,"
+    },
+    {
+     "start": 15.66,
+     "end": 15.84,
+     "text": "que"
+    },
+    {
+     "start": 15.84,
+     "end": 16.0,
+     "text": "tem"
+    },
+    {
+     "start": 16.92,
+     "end": 17.16,
+     "text": "nesse"
+    },
+    {
+     "start": 17.16,
+     "end": 17.68,
+     "text": "regime,"
+    },
+    {
+     "start": 18.08,
+     "end": 18.6,
+     "text": "veja"
+    },
+    {
+     "start": 18.6,
+     "end": 18.74,
+     "text": "se"
+    }
+   ],
+   "duracao": 35.36,
+   "margem": 0.15,
+   "pausa_frase": 1.0,
+   "fim_frase": 0.8,
+   "esperado": [
+    [
+     0.0,
+     35.3
+    ]
+   ]
+  },
+  {
+   "nome": "os 6 cortes do agente no agressivo: ficam as pausas de 0,88 e 0,5 s; a remocao so encolhe",
+   "blocos": [
+    [
+     0,
+     1.466667
+    ],
+    [
+     2.166667,
+     2.8
+    ],
+    [
+     3.1,
+     5.4
+    ],
+    [
+     5.666667,
+     14.466667
+    ],
+    [
+     14.633333,
+     15.4
+    ],
+    [
+     15.566667,
+     17.766667
+    ],
+    [
+     17.966667,
+     35.3
+    ]
+   ],
+   "palavras": [
+    {
+     "start": 0.0,
+     "end": 1.0,
+     "text": "Oi"
+    },
+    {
+     "start": 1.0,
+     "end": 1.38,
+     "text": "pessoal,"
+    },
+    {
+     "start": 2.26,
+     "end": 2.7,
+     "text": "hoje,"
+    },
+    {
+     "start": 3.2,
+     "end": 3.54,
+     "text": "7"
+    },
+    {
+     "start": 3.54,
+     "end": 3.78,
+     "text": "de"
+    },
+    {
+     "start": 3.78,
+     "end": 4.16,
+     "text": "outubro"
+    },
+    {
+     "start": 4.16,
+     "end": 4.32,
+     "text": "de"
+    },
+    {
+     "start": 4.32,
+     "end": 5.3,
+     "text": "2026,"
+    },
+    {
+     "start": 5.78,
+     "end": 6.36,
+     "text": "começa"
+    },
+    {
+     "start": 6.36,
+     "end": 6.64,
+     "text": "o"
+    },
+    {
+     "start": 6.64,
+     "end": 7.2,
+     "text": "período"
+    },
+    {
+     "start": 13.24,
+     "end": 13.66,
+     "text": "semi"
+    },
+    {
+     "start": 13.66,
+     "end": 14.36,
+     "text": "-aberto."
+    },
+    {
+     "start": 14.74,
+     "end": 15.3,
+     "text": "Você,"
+    },
+    {
+     "start": 15.66,
+     "end": 15.84,
+     "text": "que"
+    },
+    {
+     "start": 15.84,
+     "end": 16.0,
+     "text": "tem"
+    },
+    {
+     "start": 16.92,
+     "end": 17.16,
+     "text": "nesse"
+    },
+    {
+     "start": 17.16,
+     "end": 17.68,
+     "text": "regime,"
+    },
+    {
+     "start": 18.08,
+     "end": 18.6,
+     "text": "veja"
+    },
+    {
+     "start": 18.6,
+     "end": 18.74,
+     "text": "se"
+    }
+   ],
+   "duracao": 35.36,
+   "margem": 0.08,
+   "pausa_frase": 0.5,
+   "fim_frase": 0.45,
+   "esperado": [
+    [
+     0.0,
+     1.467
+    ],
+    [
+     2.167,
+     2.8
+    ],
+    [
+     3.1,
+     35.3
+    ]
+   ]
+  },
+  {
+   "nome": "pausa de 0,88 s depois de virgula: normal mantem, agressivo corta",
+   "blocos": [
+    [
+     0,
+     1.5
+    ],
+    [
+     2.2,
+     10
+    ]
+   ],
+   "palavras": [
+    {
+     "start": 0.0,
+     "end": 1.0,
+     "text": "Oi"
+    },
+    {
+     "start": 1.0,
+     "end": 1.38,
+     "text": "pessoal,"
+    },
+    {
+     "start": 2.26,
+     "end": 2.7,
+     "text": "hoje,"
+    },
+    {
+     "start": 3.2,
+     "end": 3.54,
+     "text": "7"
+    },
+    {
+     "start": 3.54,
+     "end": 3.78,
+     "text": "de"
+    },
+    {
+     "start": 3.78,
+     "end": 4.16,
+     "text": "outubro"
+    },
+    {
+     "start": 4.16,
+     "end": 4.32,
+     "text": "de"
+    },
+    {
+     "start": 4.32,
+     "end": 5.3,
+     "text": "2026,"
+    },
+    {
+     "start": 5.78,
+     "end": 6.36,
+     "text": "começa"
+    },
+    {
+     "start": 6.36,
+     "end": 6.64,
+     "text": "o"
+    },
+    {
+     "start": 6.64,
+     "end": 7.2,
+     "text": "período"
+    },
+    {
+     "start": 13.24,
+     "end": 13.66,
+     "text": "semi"
+    },
+    {
+     "start": 13.66,
+     "end": 14.36,
+     "text": "-aberto."
+    },
+    {
+     "start": 14.74,
+     "end": 15.3,
+     "text": "Você,"
+    },
+    {
+     "start": 15.66,
+     "end": 15.84,
+     "text": "que"
+    },
+    {
+     "start": 15.84,
+     "end": 16.0,
+     "text": "tem"
+    },
+    {
+     "start": 16.92,
+     "end": 17.16,
+     "text": "nesse"
+    },
+    {
+     "start": 17.16,
+     "end": 17.68,
+     "text": "regime,"
+    },
+    {
+     "start": 18.08,
+     "end": 18.6,
+     "text": "veja"
+    },
+    {
+     "start": 18.6,
+     "end": 18.74,
+     "text": "se"
+    }
+   ],
+   "duracao": 10,
+   "margem": 0.08,
+   "pausa_frase": 0.5,
+   "fim_frase": 0.45,
+   "esperado": [
+    [
+     0.0,
+     1.5
+    ],
+    [
+     2.18,
+     10.0
+    ]
+   ]
+  },
+  {
+   "nome": "remocao com uma palavra inteira dentro sai, com folga de 0,15 dos dois lados",
+   "blocos": [
+    [
+     0,
+     14.4
+    ],
+    [
+     15.5,
+     20
+    ]
+   ],
+   "palavras": [
+    {
+     "start": 0.0,
+     "end": 1.0,
+     "text": "Oi"
+    },
+    {
+     "start": 1.0,
+     "end": 1.38,
+     "text": "pessoal,"
+    },
+    {
+     "start": 2.26,
+     "end": 2.7,
+     "text": "hoje,"
+    },
+    {
+     "start": 3.2,
+     "end": 3.54,
+     "text": "7"
+    },
+    {
+     "start": 3.54,
+     "end": 3.78,
+     "text": "de"
+    },
+    {
+     "start": 3.78,
+     "end": 4.16,
+     "text": "outubro"
+    },
+    {
+     "start": 4.16,
+     "end": 4.32,
+     "text": "de"
+    },
+    {
+     "start": 4.32,
+     "end": 5.3,
+     "text": "2026,"
+    },
+    {
+     "start": 5.78,
+     "end": 6.36,
+     "text": "começa"
+    },
+    {
+     "start": 6.36,
+     "end": 6.64,
+     "text": "o"
+    },
+    {
+     "start": 6.64,
+     "end": 7.2,
+     "text": "período"
+    },
+    {
+     "start": 13.24,
+     "end": 13.66,
+     "text": "semi"
+    },
+    {
+     "start": 13.66,
+     "end": 14.36,
+     "text": "-aberto."
+    },
+    {
+     "start": 14.74,
+     "end": 15.3,
+     "text": "Você,"
+    },
+    {
+     "start": 15.66,
+     "end": 15.84,
+     "text": "que"
+    },
+    {
+     "start": 15.84,
+     "end": 16.0,
+     "text": "tem"
+    },
+    {
+     "start": 16.92,
+     "end": 17.16,
+     "text": "nesse"
+    },
+    {
+     "start": 17.16,
+     "end": 17.68,
+     "text": "regime,"
+    },
+    {
+     "start": 18.08,
+     "end": 18.6,
+     "text": "veja"
+    },
+    {
+     "start": 18.6,
+     "end": 18.74,
+     "text": "se"
+    },
+    {
+     "start": 15.6,
+     "end": 16.0,
+     "text": "x"
+    }
+   ],
+   "duracao": 20,
+   "margem": 0.15,
+   "pausa_frase": 1.0,
+   "fim_frase": 0.8,
+   "esperado": [
+    [
+     0.0,
+     14.51
+    ],
+    [
+     15.45,
+     20.0
+    ]
+   ]
+  },
+  {
+   "nome": "corte no meio de uma palavra e empurrado para o limite dela",
+   "blocos": [
+    [
+     0,
+     4.0
+    ],
+    [
+     4.1,
+     10
+    ]
+   ],
+   "palavras": [
+    {
+     "start": 0.0,
+     "end": 1.0,
+     "text": "Oi"
+    },
+    {
+     "start": 1.0,
+     "end": 1.38,
+     "text": "pessoal,"
+    },
+    {
+     "start": 2.26,
+     "end": 2.7,
+     "text": "hoje,"
+    },
+    {
+     "start": 3.2,
+     "end": 3.54,
+     "text": "7"
+    },
+    {
+     "start": 3.54,
+     "end": 3.78,
+     "text": "de"
+    },
+    {
+     "start": 3.78,
+     "end": 4.16,
+     "text": "outubro"
+    },
+    {
+     "start": 4.16,
+     "end": 4.32,
+     "text": "de"
+    },
+    {
+     "start": 4.32,
+     "end": 5.3,
+     "text": "2026,"
+    },
+    {
+     "start": 5.78,
+     "end": 6.36,
+     "text": "começa"
+    },
+    {
+     "start": 6.36,
+     "end": 6.64,
+     "text": "o"
+    },
+    {
+     "start": 6.64,
+     "end": 7.2,
+     "text": "período"
+    },
+    {
+     "start": 13.24,
+     "end": 13.66,
+     "text": "semi"
+    },
+    {
+     "start": 13.66,
+     "end": 14.36,
+     "text": "-aberto."
+    },
+    {
+     "start": 14.74,
+     "end": 15.3,
+     "text": "Você,"
+    },
+    {
+     "start": 15.66,
+     "end": 15.84,
+     "text": "que"
+    },
+    {
+     "start": 15.84,
+     "end": 16.0,
+     "text": "tem"
+    },
+    {
+     "start": 16.92,
+     "end": 17.16,
+     "text": "nesse"
+    },
+    {
+     "start": 17.16,
+     "end": 17.68,
+     "text": "regime,"
+    },
+    {
+     "start": 18.08,
+     "end": 18.6,
+     "text": "veja"
+    },
+    {
+     "start": 18.6,
+     "end": 18.74,
+     "text": "se"
+    }
+   ],
+   "duracao": 10,
+   "margem": 0.15,
+   "pausa_frase": 1.0,
+   "fim_frase": 0.8,
+   "esperado": [
+    [
+     0.0,
+     10.0
+    ]
+   ]
+  },
+  {
+   "nome": "remocao deliberada com fala dentro sai, bordas com folga",
+   "blocos": [
+    [
+     0,
+     3.3
+    ],
+    [
+     6.5,
+     10
+    ]
+   ],
+   "palavras": [
+    {
+     "start": 0.0,
+     "end": 1.0,
+     "text": "Oi"
+    },
+    {
+     "start": 1.0,
+     "end": 1.38,
+     "text": "pessoal,"
+    },
+    {
+     "start": 2.26,
+     "end": 2.7,
+     "text": "hoje,"
+    },
+    {
+     "start": 3.2,
+     "end": 3.54,
+     "text": "7"
+    },
+    {
+     "start": 3.54,
+     "end": 3.78,
+     "text": "de"
+    },
+    {
+     "start": 3.78,
+     "end": 4.16,
+     "text": "outubro"
+    },
+    {
+     "start": 4.16,
+     "end": 4.32,
+     "text": "de"
+    },
+    {
+     "start": 4.32,
+     "end": 5.3,
+     "text": "2026,"
+    },
+    {
+     "start": 5.78,
+     "end": 6.36,
+     "text": "começa"
+    },
+    {
+     "start": 6.36,
+     "end": 6.64,
+     "text": "o"
+    },
+    {
+     "start": 6.64,
+     "end": 7.2,
+     "text": "período"
+    },
+    {
+     "start": 13.24,
+     "end": 13.66,
+     "text": "semi"
+    },
+    {
+     "start": 13.66,
+     "end": 14.36,
+     "text": "-aberto."
+    },
+    {
+     "start": 14.74,
+     "end": 15.3,
+     "text": "Você,"
+    },
+    {
+     "start": 15.66,
+     "end": 15.84,
+     "text": "que"
+    },
+    {
+     "start": 15.84,
+     "end": 16.0,
+     "text": "tem"
+    },
+    {
+     "start": 16.92,
+     "end": 17.16,
+     "text": "nesse"
+    },
+    {
+     "start": 17.16,
+     "end": 17.68,
+     "text": "regime,"
+    },
+    {
+     "start": 18.08,
+     "end": 18.6,
+     "text": "veja"
+    },
+    {
+     "start": 18.6,
+     "end": 18.74,
+     "text": "se"
+    }
+   ],
+   "duracao": 10,
+   "margem": 0.15,
+   "pausa_frase": 1.0,
+   "fim_frase": 0.8,
+   "esperado": [
+    [
+     0.0,
+     3.2
+    ],
+    [
+     6.64,
+     10.0
+    ]
+   ]
+  },
+  {
+   "nome": "remocao deliberada que comeca no meio de palavra: a palavra fica inteira de um lado",
+   "blocos": [
+    [
+     0,
+     3.7
+    ],
+    [
+     6.5,
+     10
+    ]
+   ],
+   "palavras": [
+    {
+     "start": 0.0,
+     "end": 1.0,
+     "text": "Oi"
+    },
+    {
+     "start": 1.0,
+     "end": 1.38,
+     "text": "pessoal,"
+    },
+    {
+     "start": 2.26,
+     "end": 2.7,
+     "text": "hoje,"
+    },
+    {
+     "start": 3.2,
+     "end": 3.54,
+     "text": "7"
+    },
+    {
+     "start": 3.54,
+     "end": 3.78,
+     "text": "de"
+    },
+    {
+     "start": 3.78,
+     "end": 4.16,
+     "text": "outubro"
+    },
+    {
+     "start": 4.16,
+     "end": 4.32,
+     "text": "de"
+    },
+    {
+     "start": 4.32,
+     "end": 5.3,
+     "text": "2026,"
+    },
+    {
+     "start": 5.78,
+     "end": 6.36,
+     "text": "começa"
+    },
+    {
+     "start": 6.36,
+     "end": 6.64,
+     "text": "o"
+    },
+    {
+     "start": 6.64,
+     "end": 7.2,
+     "text": "período"
+    },
+    {
+     "start": 13.24,
+     "end": 13.66,
+     "text": "semi"
+    },
+    {
+     "start": 13.66,
+     "end": 14.36,
+     "text": "-aberto."
+    },
+    {
+     "start": 14.74,
+     "end": 15.3,
+     "text": "Você,"
+    },
+    {
+     "start": 15.66,
+     "end": 15.84,
+     "text": "que"
+    },
+    {
+     "start": 15.84,
+     "end": 16.0,
+     "text": "tem"
+    },
+    {
+     "start": 16.92,
+     "end": 17.16,
+     "text": "nesse"
+    },
+    {
+     "start": 17.16,
+     "end": 17.68,
+     "text": "regime,"
+    },
+    {
+     "start": 18.08,
+     "end": 18.6,
+     "text": "veja"
+    },
+    {
+     "start": 18.6,
+     "end": 18.74,
+     "text": "se"
+    }
+   ],
+   "duracao": 10,
+   "margem": 0.15,
+   "pausa_frase": 1.0,
+   "fim_frase": 0.8,
+   "esperado": [
+    [
+     0.0,
+     3.78
+    ],
+    [
+     6.64,
+     10.0
+    ]
+   ]
+  },
+  {
+   "nome": "ponta inicial: silencio antes da primeira palavra sai como pedido (so encolhe)",
+   "blocos": [
+    [
+     0.8,
+     10
+    ]
+   ],
+   "palavras": [
+    {
+     "start": 1.5,
+     "end": 2.0,
+     "text": "Oi"
+    },
+    {
+     "start": 2.1,
+     "end": 2.5,
+     "text": "gente."
+    }
+   ],
+   "duracao": 10,
+   "margem": 0.15,
+   "pausa_frase": 1.0,
+   "fim_frase": 0.8,
+   "esperado": [
+    [
+     0.8,
+     10.0
+    ]
+   ]
+  },
+  {
+   "nome": "ponta inicial colada na palavra: ganha a folga",
+   "blocos": [
+    [
+     1.45,
+     10
+    ]
+   ],
+   "palavras": [
+    {
+     "start": 1.5,
+     "end": 2.0,
+     "text": "Oi"
+    },
+    {
+     "start": 2.1,
+     "end": 2.5,
+     "text": "gente."
+    }
+   ],
+   "duracao": 10,
+   "margem": 0.15,
+   "pausa_frase": 1.0,
+   "fim_frase": 0.8,
+   "esperado": [
+    [
+     1.35,
+     10.0
+    ]
+   ]
+  },
+  {
+   "nome": "ponta final: silencio depois da ultima palavra sai",
+   "blocos": [
+    [
+     0,
+     2.6
+    ]
+   ],
+   "palavras": [
+    {
+     "start": 0.0,
+     "end": 2.0,
+     "text": "Oi"
+    },
+    {
+     "start": 2.1,
+     "end": 2.5,
+     "text": "gente."
+    }
+   ],
+   "duracao": 10,
+   "margem": 0.15,
+   "pausa_frase": 1.0,
+   "fim_frase": 0.8,
+   "esperado": [
+    [
+     0.0,
+     2.65
+    ]
+   ]
+  },
+  {
+   "nome": "leve: a mesma remocao com folga de 0,25",
+   "blocos": [
+    [
+     0,
+     14.4
+    ],
+    [
+     15.5,
+     20
+    ]
+   ],
+   "palavras": [
+    {
+     "start": 0.0,
+     "end": 1.0,
+     "text": "Oi"
+    },
+    {
+     "start": 1.0,
+     "end": 1.38,
+     "text": "pessoal,"
+    },
+    {
+     "start": 2.26,
+     "end": 2.7,
+     "text": "hoje,"
+    },
+    {
+     "start": 3.2,
+     "end": 3.54,
+     "text": "7"
+    },
+    {
+     "start": 3.54,
+     "end": 3.78,
+     "text": "de"
+    },
+    {
+     "start": 3.78,
+     "end": 4.16,
+     "text": "outubro"
+    },
+    {
+     "start": 4.16,
+     "end": 4.32,
+     "text": "de"
+    },
+    {
+     "start": 4.32,
+     "end": 5.3,
+     "text": "2026,"
+    },
+    {
+     "start": 5.78,
+     "end": 6.36,
+     "text": "começa"
+    },
+    {
+     "start": 6.36,
+     "end": 6.64,
+     "text": "o"
+    },
+    {
+     "start": 6.64,
+     "end": 7.2,
+     "text": "período"
+    },
+    {
+     "start": 13.24,
+     "end": 13.66,
+     "text": "semi"
+    },
+    {
+     "start": 13.66,
+     "end": 14.36,
+     "text": "-aberto."
+    },
+    {
+     "start": 14.74,
+     "end": 15.3,
+     "text": "Você,"
+    },
+    {
+     "start": 15.66,
+     "end": 15.84,
+     "text": "que"
+    },
+    {
+     "start": 15.84,
+     "end": 16.0,
+     "text": "tem"
+    },
+    {
+     "start": 16.92,
+     "end": 17.16,
+     "text": "nesse"
+    },
+    {
+     "start": 17.16,
+     "end": 17.68,
+     "text": "regime,"
+    },
+    {
+     "start": 18.08,
+     "end": 18.6,
+     "text": "veja"
+    },
+    {
+     "start": 18.6,
+     "end": 18.74,
+     "text": "se"
+    },
+    {
+     "start": 15.6,
+     "end": 16.0,
+     "text": "x"
+    }
+   ],
+   "duracao": 20,
+   "margem": 0.25,
+   "pausa_frase": 1.5,
+   "fim_frase": 1.2,
+   "esperado": [
+    [
+     0.0,
+     14.61
+    ],
+    [
+     15.35,
+     20.0
+    ]
+   ]
+  },
+  {
+   "nome": "remocao dentro da pausa ganha a folga dos dois lados (agressivo)",
+   "blocos": [
+    [
+     0,
+     2.72
+    ],
+    [
+     3.18,
+     10
+    ]
+   ],
+   "palavras": [
+    {
+     "start": 0.0,
+     "end": 1.0,
+     "text": "Oi"
+    },
+    {
+     "start": 1.0,
+     "end": 1.38,
+     "text": "pessoal,"
+    },
+    {
+     "start": 2.26,
+     "end": 2.7,
+     "text": "hoje,"
+    },
+    {
+     "start": 3.2,
+     "end": 3.54,
+     "text": "7"
+    },
+    {
+     "start": 3.54,
+     "end": 3.78,
+     "text": "de"
+    },
+    {
+     "start": 3.78,
+     "end": 4.16,
+     "text": "outubro"
+    },
+    {
+     "start": 4.16,
+     "end": 4.32,
+     "text": "de"
+    },
+    {
+     "start": 4.32,
+     "end": 5.3,
+     "text": "2026,"
+    },
+    {
+     "start": 5.78,
+     "end": 6.36,
+     "text": "começa"
+    },
+    {
+     "start": 6.36,
+     "end": 6.64,
+     "text": "o"
+    },
+    {
+     "start": 6.64,
+     "end": 7.2,
+     "text": "período"
+    },
+    {
+     "start": 13.24,
+     "end": 13.66,
+     "text": "semi"
+    },
+    {
+     "start": 13.66,
+     "end": 14.36,
+     "text": "-aberto."
+    },
+    {
+     "start": 14.74,
+     "end": 15.3,
+     "text": "Você,"
+    },
+    {
+     "start": 15.66,
+     "end": 15.84,
+     "text": "que"
+    },
+    {
+     "start": 15.84,
+     "end": 16.0,
+     "text": "tem"
+    },
+    {
+     "start": 16.92,
+     "end": 17.16,
+     "text": "nesse"
+    },
+    {
+     "start": 17.16,
+     "end": 17.68,
+     "text": "regime,"
+    },
+    {
+     "start": 18.08,
+     "end": 18.6,
+     "text": "veja"
+    },
+    {
+     "start": 18.6,
+     "end": 18.74,
+     "text": "se"
+    }
+   ],
+   "duracao": 10,
+   "margem": 0.08,
+   "pausa_frase": 0.5,
+   "fim_frase": 0.45,
+   "esperado": [
+    [
+     0.0,
+     2.78
+    ],
+    [
+     3.12,
+     10.0
+    ]
+   ]
+  },
+  {
+   "nome": "toco mudo de 0,15 s entre o comeco e o silencio inicial some",
+   "blocos": [
+    [
+     0,
+     0.15
+    ],
+    [
+     1.25,
+     10
+    ]
+   ],
+   "palavras": [
+    {
+     "start": 1.5,
+     "end": 2.0,
+     "text": "Oi"
+    },
+    {
+     "start": 2.1,
+     "end": 2.5,
+     "text": "gente."
+    }
+   ],
+   "duracao": 10,
+   "margem": 0.15,
+   "pausa_frase": 1.0,
+   "fim_frase": 0.8,
+   "esperado": [
+    [
+     1.25,
+     10.0
+    ]
+   ]
+  },
+  {
+   "nome": "pedaco mudo curto entre duas remocoes deliberadas some; com fala, fica",
+   "blocos": [
+    [
+     0,
+     2.0
+    ],
+    [
+     2.6,
+     2.9
+    ],
+    [
+     3.5,
+     10
+    ]
+   ],
+   "palavras": [
+    {
+     "start": 0.5,
+     "end": 1.9,
+     "text": "Oi"
+    },
+    {
+     "start": 2.0,
+     "end": 2.5,
+     "text": "x"
+    },
+    {
+     "start": 3.0,
+     "end": 3.4,
+     "text": "y"
+    },
+    {
+     "start": 3.6,
+     "end": 9,
+     "text": "fim."
+    }
+   ],
+   "duracao": 10,
+   "margem": 0.15,
+   "pausa_frase": 1.0,
+   "fim_frase": 0.8,
+   "esperado": [
+    [
+     0.0,
+     2.0
+    ],
+    [
+     3.45,
+     10.0
+    ]
+   ]
+  },
+  {
+   "nome": "silencio do detector que encosta na palavra '2026,' e respiro de 0,48 s: fica (agressivo, limiar 0,5)",
+   "blocos": [
+    [
+     0,
+     5.25
+    ],
+    [
+     5.85,
+     10
+    ]
+   ],
+   "palavras": [
+    {
+     "start": 0.0,
+     "end": 1.0,
+     "text": "Oi"
+    },
+    {
+     "start": 1.0,
+     "end": 1.38,
+     "text": "pessoal,"
+    },
+    {
+     "start": 2.26,
+     "end": 2.7,
+     "text": "hoje,"
+    },
+    {
+     "start": 3.2,
+     "end": 3.54,
+     "text": "7"
+    },
+    {
+     "start": 3.54,
+     "end": 3.78,
+     "text": "de"
+    },
+    {
+     "start": 3.78,
+     "end": 4.16,
+     "text": "outubro"
+    },
+    {
+     "start": 4.16,
+     "end": 4.32,
+     "text": "de"
+    },
+    {
+     "start": 4.32,
+     "end": 5.3,
+     "text": "2026,"
+    },
+    {
+     "start": 5.78,
+     "end": 6.36,
+     "text": "começa"
+    },
+    {
+     "start": 6.36,
+     "end": 6.64,
+     "text": "o"
+    },
+    {
+     "start": 6.64,
+     "end": 7.2,
+     "text": "período"
+    },
+    {
+     "start": 13.24,
+     "end": 13.66,
+     "text": "semi"
+    },
+    {
+     "start": 13.66,
+     "end": 14.36,
+     "text": "-aberto."
+    },
+    {
+     "start": 14.74,
+     "end": 15.3,
+     "text": "Você,"
+    },
+    {
+     "start": 15.66,
+     "end": 15.84,
+     "text": "que"
+    },
+    {
+     "start": 15.84,
+     "end": 16.0,
+     "text": "tem"
+    },
+    {
+     "start": 16.92,
+     "end": 17.16,
+     "text": "nesse"
+    },
+    {
+     "start": 17.16,
+     "end": 17.68,
+     "text": "regime,"
+    },
+    {
+     "start": 18.08,
+     "end": 18.6,
+     "text": "veja"
+    },
+    {
+     "start": 18.6,
+     "end": 18.74,
+     "text": "se"
+    }
+   ],
+   "duracao": 10,
+   "margem": 0.08,
+   "pausa_frase": 0.5,
+   "fim_frase": 0.45,
+   "esperado": [
+    [
+     0.0,
+     10.0
+    ]
+   ]
+  },
+  {
+   "nome": "blocos em dicionario (cortes do projeto) sao aceitos",
+   "blocos": [
+    {
+     "inicio": 0,
+     "fim": 1.5,
+     "ativo": true
+    },
+    {
+     "inicio": 2.2,
+     "fim": 10,
+     "ativo": true
+    },
+    {
+     "inicio": 5,
+     "fim": 6,
+     "ativo": false
+    }
+   ],
+   "palavras": [
+    {
+     "start": 0.0,
+     "end": 1.0,
+     "text": "Oi"
+    },
+    {
+     "start": 1.0,
+     "end": 1.38,
+     "text": "pessoal,"
+    },
+    {
+     "start": 2.26,
+     "end": 2.7,
+     "text": "hoje,"
+    },
+    {
+     "start": 3.2,
+     "end": 3.54,
+     "text": "7"
+    },
+    {
+     "start": 3.54,
+     "end": 3.78,
+     "text": "de"
+    },
+    {
+     "start": 3.78,
+     "end": 4.16,
+     "text": "outubro"
+    },
+    {
+     "start": 4.16,
+     "end": 4.32,
+     "text": "de"
+    },
+    {
+     "start": 4.32,
+     "end": 5.3,
+     "text": "2026,"
+    },
+    {
+     "start": 5.78,
+     "end": 6.36,
+     "text": "começa"
+    },
+    {
+     "start": 6.36,
+     "end": 6.64,
+     "text": "o"
+    },
+    {
+     "start": 6.64,
+     "end": 7.2,
+     "text": "período"
+    },
+    {
+     "start": 13.24,
+     "end": 13.66,
+     "text": "semi"
+    },
+    {
+     "start": 13.66,
+     "end": 14.36,
+     "text": "-aberto."
+    },
+    {
+     "start": 14.74,
+     "end": 15.3,
+     "text": "Você,"
+    },
+    {
+     "start": 15.66,
+     "end": 15.84,
+     "text": "que"
+    },
+    {
+     "start": 15.84,
+     "end": 16.0,
+     "text": "tem"
+    },
+    {
+     "start": 16.92,
+     "end": 17.16,
+     "text": "nesse"
+    },
+    {
+     "start": 17.16,
+     "end": 17.68,
+     "text": "regime,"
+    },
+    {
+     "start": 18.08,
+     "end": 18.6,
+     "text": "veja"
+    },
+    {
+     "start": 18.6,
+     "end": 18.74,
+     "text": "se"
+    }
+   ],
+   "duracao": 10,
+   "margem": 0.08,
+   "pausa_frase": 0.5,
+   "fim_frase": 0.45,
+   "esperado": [
+    [
+     0.0,
+     1.5
+    ],
+    [
+     2.18,
+     10.0
+    ]
+   ]
+  }
+ ]
+}

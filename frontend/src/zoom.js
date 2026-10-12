@@ -44,10 +44,34 @@ export function estadoZoom(projeto, t) {
       dy += TREMOR_AMPL * Math.cos(it * TREMOR_FY);
     }
   }
+  // zoom alternado entre blocos vizinhos (cortes invisiveis): os blocos
+  // impares ganham o extra, seco -- motor.blocos_alternados
+  soma += extraAlternado(auto, cortes, dur, t);
   const z = soma > 0 ? Math.min(1 + soma, TETO) : 1;
   const pb = (auto.pb_trechos || []).some((tr) => Array.isArray(tr) && tr.length === 2
     && t >= Number(tr[0]) && t <= Number(tr[1]));
   return { z, dx, dy, pb };
+}
+
+export const ZOOM_ALTERNADO_PADRAO = 1.07;
+
+/** Blocos (tempo da FONTE) que ganham o zoom alternado: [a, b, extra]. */
+export function blocosAlternados(auto, cortes, dur) {
+  if (!auto?.zoom_alternado) return [];
+  let k = Number(auto.zoom_alternado_intensidade || ZOOM_ALTERNADO_PADRAO);
+  if (!Number.isFinite(k)) k = ZOOM_ALTERNADO_PADRAO;
+  k = Math.max(1, Math.min(1.3, k));
+  const tr = T.trechos(cortes, dur);
+  if (k <= 1 || tr.length < 2) return [];
+  return tr.map(([a, b], i) => (i % 2 === 1 ? [a, b, Math.round((k - 1) * 1e4) / 1e4] : null)).filter(Boolean);
+}
+
+function extraAlternado(auto, cortes, dur, t) {
+  for (const [a, b, extra] of blocosAlternados(auto, cortes, dur)) {
+    // o quadro exato da emenda pertence ao bloco que COMECA nela (gte/lt)
+    if (t >= a && t < b) return extra;
+  }
+  return 0;
 }
 
 /** CSS para o <video>: o zoompan amplia em torno do centro e desloca o

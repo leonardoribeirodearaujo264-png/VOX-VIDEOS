@@ -48,6 +48,7 @@ import migracao  # noqa: E402
 import diario  # noqa: E402
 import licenca as lic  # noqa: E402
 import matte  # noqa: E402
+import emendas  # noqa: E402
 import motor  # noqa: E402
 import cenarios  # noqa: E402
 import profundidade  # noqa: E402
@@ -147,6 +148,9 @@ def _preparar() -> None:
     locais.garantir()
     registro = logging.getLogger("vox")
     registro.info("pastas: %s", locais.resumo())
+    # o tamanho da pasta do Remotion e medido ja, em segundo plano, para a
+    # Configuracao abrir com o numero pronto (remotion.tamanho_mb_em_cache)
+    remotion.tamanho_mb_em_cache()
 
     # A migracao NAO roda aqui dentro. Medido em 09/10/2026: copiando os
     # projetos de verdade ela segurou o `startup` por minutos e o editor
@@ -244,6 +248,25 @@ def _trazer_derivados(projeto: Path, cache: Path) -> None:
 
 def ler(pid: str) -> dict:
     return json.loads((proj_dir(pid) / "project.json").read_text(encoding="utf-8"))
+
+
+def parametros_de_corte(a: dict) -> dict:
+    """Os numeros que `emendas.ajustar` usa, a partir de `auto`: a folga e o
+    silencio minimo sao os do projeto (a pessoa pode ter mexido nos
+    sliders); o respiro dentro da frase vem da intensidade."""
+    inten = emendas.parametros((a or {}).get("corte_intensidade"))
+    return {"margem": float((a or {}).get("silencio_margem", inten["silencio_margem"])),
+            "fim_frase": float((a or {}).get("silencio_minimo", inten["silencio_minimo"])),
+            "pausa_frase": float(inten["pausa_frase"])}
+
+
+def cortes_limpos(blocos, palavras, dur: float, a: dict, prefixo: str = "auto") -> list[dict]:
+    """Blocos mantidos -> `cortes` do projeto com as emendas entre palavras,
+    com folga, e sem engolir respiro de frase (motor/emendas.py)."""
+    k = parametros_de_corte(a)
+    fica = emendas.ajustar(blocos, palavras, dur, k["margem"], k["pausa_frase"], k["fim_frase"])
+    return [{"id": "%s%d" % (prefixo, i), "inicio": float(x), "fim": float(y), "ativo": True}
+            for i, (x, y) in enumerate(fica)]
 
 
 def alinhar_cortes(p: dict) -> dict:
@@ -397,7 +420,12 @@ PROJETO_BASE = {
              "silencio_minimo": 0.8, "silencio_margem": 0.15,
              "normalizar": True, "reduzir_ruido": False,
              "melhorar_voz": False, "zoom_dinamico": False,
-             "zoom_intensidade": 1.06, "cortar_pontas": False},
+             "zoom_intensidade": 1.06, "cortar_pontas": False,
+             # cortes invisiveis (motor/emendas.py): a intensidade escolhe o
+             # silencio minimo, a folga e o respiro que fica dentro da frase;
+             # o zoom alternado disfarca a emenda trocando o enquadramento
+             "corte_intensidade": "normal",
+             "zoom_alternado": True, "zoom_alternado_intensidade": 1.07},
     "cortes": [],
     "preview": {"qualidade": "equilibrada"},
     "fundo": dict(composicao.FUNDO_PADRAO),
@@ -1204,10 +1232,14 @@ def edicao_automatica(pid: str):
         # Nao mexe em projeto que ja tem corte: ali quem mandou foi o
         # usuario (ou uma passada anterior), e a exportacao ja prefere
         # `cortes` ao silencio remedido -- o arquivo sai igual ao de antes.
+        cortes_desta_rodada = False
         if a.get("remover_silencios") and not q.get("cortes") and fica:
             q["cortes"] = [{"id": "auto%d" % i, "inicio": float(x),
                             "fim": float(y), "ativo": True}
                            for i, (x, y) in enumerate(fica)]
+            cortes_desta_rodada = True
+        elif a.get("remover_silencios") and not q.get("cortes"):
+            cortes_desta_rodada = True       # sem silencio no audio: a transcricao decide
 
         t.etapa(1, "reconhecendo a fala")
         pend = motor.transcricao_pendente(tr, src)
@@ -1222,6 +1254,20 @@ def edicao_automatica(pid: str):
             q["transcricao"] = {"palavras": len(dados["words"]),
                                 "idioma": dados["idioma"],
                                 "modelo": dados["modelo"]}
+
+        # Cortes invisiveis: com a fala reconhecida, cada emenda vai para
+        # entre duas palavras, com folga, e o respiro dentro da frase fica
+        # (motor/emendas.py). So os cortes que ESTA rodada criou: os da
+        # pessoa ou de uma rodada anterior ficam como estao.
+        if cortes_desta_rodada and tr.exists():
+            palavras = json.loads(tr.read_text(encoding="utf-8")).get("words") or []
+            # audio + pausas da transcricao (gravacao com ruido nao tem
+            # silencio para o detector, mas a fala para do mesmo jeito)
+            trechos2 = emendas.silencios_com_transcricao(trechos, palavras, float(a["silencio_minimo"]))
+            fica2 = motor.manter(dur, trechos2, float(a["silencio_margem"]))
+            q["cortes"] = cortes_limpos(fica2, palavras, dur, a)
+            q["analise"]["silencios"] = trechos2
+            q["analise"]["blocos"] = [[c["inicio"], c["fim"]] for c in q["cortes"]]
 
         t.etapa(2, "agrupando as palavras em blocos de legenda")
         if not q["legenda"].get("estilo"):
@@ -1872,6 +1918,13 @@ async def enviar_midia(pid: str, alvo: str = "fundo", file: UploadFile = File(..
     tipo = "video" if ext in (".mp4", ".mov", ".webm", ".mkv", ".m4v") else "imagem"
     if tipo == "imagem":
         aplicar_rotacao_exif(dst)
+    if alvo == "agente":
+        # imagem arrastada para o chat do Editar com IA: fica em midia/ e no
+        # manifesto; o que fazer com ela e o agente que decide, a pedido
+        import noticia
+        noticia.registrar(d, {"arquivo": seguro, "tipo": "enviada", "origem": "arrastada para o chat",
+                              "enviado_em": datetime.now().isoformat(timespec="seconds")})
+        return {"arquivo": seguro, "tipo": tipo}
     p = com_padroes(ler(pid))
     if alvo == "fundo":
         p["fundo"]["arquivo"] = seguro
@@ -2636,7 +2689,9 @@ def _ctx_chat(pid: str):
            "quadro": lambda t: quadro_composto(pid, t),
            # a pasta do projeto: as ferramentas precisam dela para medir
            # o audio da fonte e para guardar a pilha de desfazer
-           "pasta": d}
+           "pasta": d,
+           # o id: os eventos do agente (miniaturas, quadros) montam URLs com ele
+           "pid": pid}
     return d, ctx
 
 
@@ -2728,8 +2783,10 @@ async def agente_rodar(pid: str, corpo: dict):
         teto = float(teto) if teto is not None else None
     except (TypeError, ValueError):
         raise HTTPException(400, "teto_usd invalido")
+    anexos = [str(a) for a in (corpo.get("anexos") or []) if isinstance(a, str) and a.strip()][:10]
     gerador = agente_sessao.correr(pid, d, ctx, texto, float(corpo.get("tempo") or 0),
-                                   teto_usd=teto, modelo=corpo.get("modelo") or None)
+                                   teto_usd=teto, modelo=corpo.get("modelo") or None,
+                                   anexos=anexos)
     return StreamingResponse(gerador, media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache",
                                       "X-Accel-Buffering": "no"})
@@ -2754,6 +2811,31 @@ def agente_responder(pid: str, corpo: dict):
 @app.get("/api/projetos/{pid}/agente")
 def agente_historico(pid: str):
     return {"mensagens": agente_sessao.historico(proj_dir(pid))}
+
+
+_NOME_SEGURO = re.compile(r"[A-Za-z0-9_.-]{1,120}")
+
+
+def _arquivo_do_agente(pid: str, sub: str, nome: str):
+    """Miniaturas de pesquisa e quadros do chat: so nomes simples, so dentro
+    de <projeto>/agente/<sub>."""
+    from fastapi.responses import FileResponse
+    if not _NOME_SEGURO.fullmatch(nome) or ".." in nome:
+        raise HTTPException(400, "nome invalido")
+    p = proj_dir(pid) / "agente" / sub / nome
+    if not p.exists():
+        raise HTTPException(404, "nao encontrado")
+    return FileResponse(str(p))
+
+
+@app.get("/api/projetos/{pid}/agente/miniatura/{nome}")
+def agente_miniatura(pid: str, nome: str):
+    return _arquivo_do_agente(pid, "miniaturas", nome)
+
+
+@app.get("/api/projetos/{pid}/agente/quadro/{nome}")
+def agente_quadro(pid: str, nome: str):
+    return _arquivo_do_agente(pid, "quadros", nome)
 
 
 @app.delete("/api/projetos/{pid}/agente")
@@ -2838,6 +2920,14 @@ def abrir_pasta(pid: str):
 
 
 # ---------------------------------------------------------------- tarefas ----
+@app.get("/api/projetos/{pid}/tarefas")
+def tarefas_do_projeto(pid: str):
+    """As tarefas deste projeto (rodando ou recem-terminadas): a tela e o
+    teste de uso real esperam por elas sem adivinhar ids."""
+    proj_dir(pid)
+    return {"tarefas": list(tarefas.do_projeto(pid))}
+
+
 @app.get("/api/tarefas/{tid}")
 def ver_tarefa(tid: str):
     t = tarefas.ver(tid)

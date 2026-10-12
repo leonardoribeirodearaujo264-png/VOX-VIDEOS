@@ -663,12 +663,49 @@ def expressao_zoom(p: dict, blocos: list[list[float]] | None) -> str:
                 "between(it,%.3f,%.3f)*%0.4f*min((it-%.3f)/%.3f,1)"
                 % (sa, sb, k - 1.0, sa, rampa))
 
+    # Zoom ALTERNADO entre blocos vizinhos (cortes invisiveis): a cada
+    # emenda o enquadramento troca entre 1.0 e `zoom_alternado_intensidade`,
+    # seco, sem rampa -- e o disfarce classico do jump cut. Em tempo da
+    # SAIDA, por bloco mantido: os impares ganham o zoom. gte/lt (e nao
+    # between) para o quadro exato da emenda pertencer a UM bloco so.
+    # Gemeo: frontend/src/zoom.js (estadoZoom).
+    termos += termos_zoom_alternado(auto, mantidos, dur)
+
     if not termos:
         return ""
     # O teto existe porque zoom global e zoom de trecho se somam no mesmo
     # instante: 1.3 + 1.12 passaria de qualquer coisa que se possa chamar de
     # enquadramento.
     return "min(1+%s,1.45)" % ("+".join(termos))
+
+
+ZOOM_ALTERNADO_PADRAO = 1.07
+
+
+def blocos_alternados(auto: dict, mantidos, dur: float) -> list[tuple[float, float, float]]:
+    """(inicio, fim, extra) em tempo da SAIDA dos blocos que ganham o zoom
+    alternado; vazio quando desligado ou quando ha um bloco so."""
+    if not (auto or {}).get("zoom_alternado"):
+        return []
+    try:
+        k = float(auto.get("zoom_alternado_intensidade") or ZOOM_ALTERNADO_PADRAO)
+    except (TypeError, ValueError):
+        k = ZOOM_ALTERNADO_PADRAO
+    k = max(1.0, min(1.3, k))
+    tr = tempo.trechos(mantidos, dur)
+    if k <= 1.0 or len(tr) < 2:
+        return []
+    fora, acc = [], 0.0
+    for i, (a, b) in enumerate(tr):
+        if i % 2 == 1:
+            fora.append((round(acc, 6), round(acc + (b - a), 6), round(k - 1.0, 4)))
+        acc += b - a
+    return fora
+
+
+def termos_zoom_alternado(auto: dict, mantidos, dur: float) -> list[str]:
+    return ["gte(it,%.6f)*lt(it,%.6f)*%0.4f" % (sa, sb, extra)
+            for sa, sb, extra in blocos_alternados(auto, mantidos, dur)]
 
 
 # "Zoom com tremor" (referencia 4): nos trechos com `tremor: true` o centro

@@ -59,6 +59,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "motor"))
 
 import elementos  # noqa: E402
+import emendas  # noqa: E402
 import ia_edicao  # noqa: E402
 import motor  # noqa: E402
 import tempo  # noqa: E402
@@ -311,15 +312,20 @@ def _catalogo() -> list[dict]:
         {
             "nome": "cortar_silencios", "onde": "backend",
             "desc": "MEDE os silencios do audio e tira do video os que "
-                    "passarem de minimo_s. Devolve quantos achou e em que "
+                    "passarem do minimo. Cada emenda cai ENTRE palavras, com "
+                    "folga, e o respiro curto dentro da frase fica (cortes "
+                    "invisiveis). `intensidade`: leve (so pausas longas, a "
+                    "partir de 1,2s), normal (padrao: a partir de 0,8s, respiro "
+                    "de ate 1s na frase fica), agressiva (a partir de 0,45s, "
+                    "tira as respiradas longas). Sem pedido explicito, use "
+                    "normal sem perguntar. Devolve quantos achou e em que "
                     "tempos, para voce dizer na resposta. So tira material: "
-                    "nunca traz de volta um trecho que ja estava cortado. "
-                    "IMPORTANTE: se a pessoa nao disser o tamanho, PERGUNTE "
-                    "antes -- 0,8s tira so as pausas longas, 0,3s tira as "
-                    "respiradas tambem, e a diferenca entre as duas e grande.",
+                    "nunca traz de volta um trecho que ja estava cortado.",
             "args": {"type": "object", "properties": {
+                "intensidade": {"type": "string", "enum": ["leve", "normal", "agressiva"],
+                                "description": "quanto cortar; normal e o padrao"},
                 "minimo_s": {"type": "number", "minimum": 0.2, "maximum": 3.0,
-                             "description": "silencio a partir deste tamanho"},
+                             "description": "silencio a partir deste tamanho (sobrepoe a intensidade)"},
                 "limite_db": {"type": "integer", "minimum": -60,
                               "maximum": -10,
                               "description": "o que conta como silencio; "
@@ -1572,33 +1578,47 @@ def _executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
         # Medindo aqui, o corte entra em `cortes`: aparece na timeline, vale
         # na exportacao e da os numeros que a resposta precisa dizer.
         a = dict(p.get("auto") or {})
+        pedida = args.get("intensidade") in emendas.INTENSIDADES
+        inten = args["intensidade"] if pedida else (a.get("corte_intensidade") or emendas.PADRAO)
+        k = emendas.parametros(inten)
+        if pedida:
+            # a intensidade pedida manda nos numeros; os sliders do projeto
+            # seguem o que foi pedido no chat
+            a["silencio_minimo"], a["silencio_margem"] = k["silencio_minimo"], k["silencio_margem"]
         s = _faixa(args.get("minimo_s"), 0.2, 3.0, float,
-                   float(a.get("silencio_minimo") or 0.8))
+                   float(a.get("silencio_minimo") or k["silencio_minimo"]))
         db = _faixa(args.get("limite_db"), -60, -10, int,
                     int(a.get("silencio_limiar") or -32))
         margem = _faixa(args.get("margem_s"), 0.0, 0.5, float,
-                        float(a.get("silencio_margem") or 0.15))
+                        float(a.get("silencio_margem") or k["silencio_margem"]))
 
         src = _fonte(p, ctx)
-        achados = motor.silencios(src, db, s)
+        palavras = ctx["palavras"]() if ctx.get("palavras") else []
+        # audio + pausas da transcricao: gravacao com ruido de fundo nao tem
+        # "silencio" para o detector, mas a fala para do mesmo jeito
+        achados = emendas.silencios_com_transcricao(motor.silencios(src, db, s), palavras, s)
         if not achados:
             raise ErroFerramenta(
-                "nao achei silencio nenhum a partir de %.2fs neste audio "
-                "(limite %d dB). Para pegar as pausas curtas, tente um "
-                "minimo_s menor, como 0.3." % (s, db))
+                "nao achei pausa nenhuma a partir de %.2fs neste video, nem no "
+                "audio (limite %d dB) nem na transcricao. Para pegar as pausas "
+                "curtas, use intensidade agressiva." % (s, db))
 
         antes = tempo.trechos(p.get("cortes"), dur)
         fica = _intersecao(antes, motor.manter(dur, achados, margem))
+        # cortes invisiveis: emenda entre palavras, com folga; respiro fica
+        fica = emendas.ajustar(fica, palavras, dur, margem, k["pausa_frase"], s)
         total_antes = sum(b - x for x, b in antes)
         total = _exigir_sobra(fica, dur, "a remocao de silencios")
         cortado = total_antes - total
         if cortado <= 0.05:
             raise ErroFerramenta(
-                "os %d silencios que achei ja estao fora do video: nao "
-                "sobrou nada para cortar." % len(achados))
+                "os %d silencios que achei sao respiros dentro da frase ou ja "
+                "estao fora do video: nao sobrou nada para cortar. Para tirar "
+                "as respiradas tambem, use intensidade agressiva." % len(achados))
 
         a.update({"remover_silencios": True, "silencio_minimo": round(s, 2),
-                  "silencio_limiar": db, "silencio_margem": round(margem, 2)})
+                  "silencio_limiar": db, "silencio_margem": round(margem, 2),
+                  "corte_intensidade": inten})
         patch = {"auto": a, "cortes": _para_cortes(fica)}
         ctx["aplicar"](patch)
         return ("cortei %d silencio%s a partir de %.2fs (%s); o video foi de "

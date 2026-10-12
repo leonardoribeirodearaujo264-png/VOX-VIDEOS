@@ -32,6 +32,7 @@ import caminhos
 import locais
 
 from agente import custo as _custo, guarda, mcp_vox
+from agente import sem_janela as _sem_janela  # noqa: F401  (embrulha anyio.open_process no import)
 
 NOME_TELA = "Editar com IA"
 PASTA_AGENTE = caminhos.RAIZ / "_agente"          # skills, prompt, licencas
@@ -350,8 +351,14 @@ class Rodada:
             await self._fechar(resultado)
 
     def _prompt(self) -> str:
-        return ("%s\n\n(o cursor da pessoa esta em %.1fs do video)" % (self.pedido, self.tempo)
-                if self.tempo else self.pedido)
+        p = self.pedido
+        anexos = getattr(self, "anexos", None) or []
+        if anexos:
+            p += ("\n\n(a pessoa arrastou para o chat e ja estao em midia/ do projeto: %s -- use "
+                  "inserir_imagem, trocar_cenario ou cartao_manchete com `imagem` conforme ela pedir)"
+                  % ", ".join(anexos))
+        return ("%s\n\n(o cursor da pessoa esta em %.1fs do video)" % (p, self.tempo)
+                if self.tempo else p)
 
     async def _fechar(self, resultado) -> None:
         try:
@@ -496,17 +503,21 @@ def _traduzir_excecao(e: Exception) -> dict:
 
 # ============================================================== entrada ====
 async def correr(pid: str, pasta: Path, ctx: dict, pedido: str, tempo: float = 0.0,
-                 teto_usd: float | None = None, modelo: str | None = None):
-    """Gerador SSE: UMA rodada, do pedido ao fim."""
+                 teto_usd: float | None = None, modelo: str | None = None,
+                 anexos: list[str] | None = None):
+    """Gerador SSE: UMA rodada, do pedido ao fim. `anexos`: imagens que a
+    pessoa arrastou para o chat (ja em midia/), ditas ao agente no pedido."""
     import chat as chat_rapido
     if pid in _ATIVAS:
         yield chat_rapido._sse("erro", texto="Ja ha uma rodada do %s rodando neste projeto. "
                                              "Espere ou clique em Parar." % NOME_TELA)
         yield chat_rapido._sse("fim", uso=None, projeto=ctx["projeto"](), acoes=0)
         return
+    ctx["tempo_cursor"] = float(tempo or 0)
     r = Rodada(pid, pasta, ctx, pedido, tempo, teto_usd, modelo)
+    r.anexos = [a for a in (anexos or []) if (pasta / "midia" / a).exists()]
     _ATIVAS[pid] = r
-    historico_add(pasta, {"papel": "eu", "texto": pedido})
+    historico_add(pasta, {"papel": "eu", "texto": pedido, **({"anexos": r.anexos} if r.anexos else {})})
     task = asyncio.ensure_future(r.rodar())
     texto_acum = ""
     try:
@@ -516,16 +527,19 @@ async def correr(pid: str, pasta: Path, ctx: dict, pedido: str, tempo: float = 0
                 break
             if ev["tipo"] == "texto":
                 texto_acum += ev["delta"]
-            elif ev["tipo"] in ("acao", "aviso", "erro", "pergunta", "cancelado", "fim"):
+            elif ev["tipo"] in ("acao", "aviso", "erro", "pergunta", "cancelado", "fim",
+                                "resultados", "quadro"):
                 if texto_acum.strip():
                     historico_add(pasta, {"papel": "ia", "texto": texto_acum})
                     texto_acum = ""
                 if ev["tipo"] != "fim":
                     historico_add(pasta, {k: v for k, v in ev.items()
                                           if k in ("tipo", "ferramenta", "resumo", "rotulo", "texto",
-                                                   "acao", "perguntas", "areas", "desfeitas")}
+                                                   "acao", "perguntas", "areas", "desfeitas",
+                                                   "consulta", "itens", "url", "t", "imagem")}
                                   | {"papel": {"acao": "acao", "aviso": "aviso", "erro": "erro",
-                                               "pergunta": "pergunta", "cancelado": "aviso"}[ev["tipo"]]})
+                                               "pergunta": "pergunta", "cancelado": "aviso",
+                                               "resultados": "resultados", "quadro": "quadro"}[ev["tipo"]]})
                 else:
                     historico_add(pasta, {"papel": "fim", "uso": ev.get("uso")})
             yield chat_rapido._sse(ev.pop("tipo"), **ev)

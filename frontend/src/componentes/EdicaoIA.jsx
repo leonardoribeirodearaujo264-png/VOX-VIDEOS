@@ -1,6 +1,7 @@
 import { useState } from "react";
 import * as Ic from "../icones.jsx";
-import { Botao, Interruptor, Linha, Secao, Slider } from "../ui.jsx";
+import { Selecao, Botao, Interruptor, Linha, Secao, Slider } from "../ui.jsx";
+import { INTENSIDADES } from "../emendas.js";
 import BloqueioRemotion from "./BloqueioRemotion.jsx";
 
 /** Painel de edicao assistida.
@@ -71,7 +72,12 @@ export default function EdicaoIA({ auto, aoMudar, silencios, analisando,
         <>
       <Secao titulo="Áudio">
         <Opcao {...prop("remover_silencios")} nome="Remover silêncios"
-          descricao="Corta os trechos sem fala e emenda vídeo e áudio juntos.">
+          descricao="Corta os trechos sem fala e emenda vídeo e áudio juntos. A emenda cai entre palavras, com folga; o respiro dentro da frase fica.">
+          <Linha rotulo="Intensidade" dica="Leve: só pausas longas (1,2 s). Normal: pausas de 0,8 s, respiro de até 1 s dentro da frase fica. Agressiva: a partir de 0,45 s, tira as respiradas longas. Cada emenda cai entre palavras, com folga.">
+            <Selecao valor={auto.corte_intensidade || "normal"}
+              aoMudar={(v) => aoMudar({ corte_intensidade: v, ...INTENSIDADES[v] })}
+              opcoes={[{ v: "leve", r: "Leve" }, { v: "normal", r: "Normal" }, { v: "agressiva", r: "Agressiva" }]} />
+          </Linha>
           <Linha rotulo="Silêncio maior que">
             <Slider valor={auto.silencio_minimo} aoMudar={m("silencio_minimo")}
               min={0.2} max={3} passo={0.1} sufixo="s" />
@@ -110,6 +116,13 @@ export default function EdicaoIA({ auto, aoMudar, silencios, analisando,
       )}
 
       <Secao titulo="Imagem">
+        <Opcao {...prop("zoom_alternado")} nome="Zoom alternado nos cortes"
+          descricao="A cada emenda o enquadramento troca de leve: o corte deixa de aparecer como um pulo.">
+          <Linha rotulo="Intensidade">
+            <Slider valor={auto.zoom_alternado_intensidade ?? 1.07} aoMudar={m("zoom_alternado_intensidade")}
+              min={1.02} max={1.15} passo={0.01} sufixo="x" />
+          </Linha>
+        </Opcao>
         <Opcao {...prop("zoom_dinamico")} nome="Zoom dinâmico"
           descricao="Aproximação lenta e contínua, para o plano não ficar parado.">
           <Linha rotulo="Intensidade">

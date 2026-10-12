@@ -97,3 +97,33 @@ def test_ferramentas_zoom_tremor_e_preto_e_branco():
     ferramentas.executar("trecho_preto_e_branco", {"limpar": True}, c.d())
     assert c.p["auto"]["pb_trechos"] == []
     assert "trecho_preto_e_branco" in ferramentas.MUTAM
+
+
+# ---------------------------------------------------- zoom alternado ------
+# Cortes invisiveis (12/10/2026): a cada emenda o enquadramento troca entre
+# 1.0 e 1.07, seco. Gemeo em frontend/src/zoom.test.js.
+def test_zoom_alternado_entra_nos_blocos_impares_em_tempo_de_saida():
+    p = {"video": {"duracao": 20.0, "fps": 30},
+         "auto": {"zoom_alternado": True, "zoom_alternado_intensidade": 1.07}}
+    blocos = [[0, 4], [5, 8], [10, 20]]          # saida: 0-4, 4-7, 7-17
+    assert motor.blocos_alternados(p["auto"], blocos, 20.0) == [(4.0, 7.0, 0.07)]
+    z = motor.expressao_zoom(p, blocos)
+    assert z == "min(1+gte(it,4.000000)*lt(it,7.000000)*0.0700,1.45)"
+    zp = motor.filtro_zoompan(p, blocos, 1080, 1920, 30)
+    assert zp.startswith("zoompan=z='min(1+gte(it,4.000000)")
+
+
+def test_zoom_alternado_sem_corte_ou_desligado_nao_entra():
+    p = {"video": {"duracao": 20.0, "fps": 30}, "auto": {"zoom_alternado": True}}
+    assert motor.expressao_zoom(p, None) == ""
+    assert motor.expressao_zoom(p, [[0, 20]]) == ""
+    p["auto"]["zoom_alternado"] = False
+    assert motor.expressao_zoom(p, [[0, 4], [5, 20]]) == ""
+
+
+def test_zoom_alternado_soma_ao_global_e_respeita_o_teto():
+    p = {"video": {"duracao": 20.0, "fps": 30},
+         "auto": {"zoom_dinamico": True, "zoom_intensidade": 1.06,
+                  "zoom_alternado": True, "zoom_alternado_intensidade": 9}}
+    z = motor.expressao_zoom(p, [[0, 4], [5, 20]])
+    assert "*0.3000" in z and z.endswith(",1.45)")       # intensidade presa em 1.3

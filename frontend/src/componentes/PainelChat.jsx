@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as Ic from "../icones.jsx";
 import * as Cortes from "../cortes.js";
+import { ajustar as ajustarEmendas, parametros as parametrosEmenda } from "../emendas.js";
 import { fatiarSSE, fundirPatch, linhaDeStatus, rotuloLocal } from "../aovivo.js";
 
 /**
@@ -48,8 +49,12 @@ const SUGESTOES = [
 const PACIENCIA_CANCELAR_MS = 20000;
 
 export default function PainelChat({
-  projeto, api, tempoAtual, aoAplicarProjeto, aoDesfazer, aoTarefa,
+  projeto, api, tempoAtual, aoAplicarProjeto, aoDesfazer, aoTarefa, palavras,
 }) {
+  // a transcricao, para o manter_trechos do navegador alinhar as emendas
+  // entre palavras (emendas.js), como o backend faz nas ferramentas dele
+  const palavrasRef = useRef(palavras || []);
+  useEffect(() => { palavrasRef.current = palavras || []; }, [palavras]);
   const [msgs, setMsgs] = useState([]);
   const [texto, setTexto] = useState("");
   const [rodando, setRodando] = useState(false);
@@ -189,12 +194,19 @@ export default function PainelChat({
           && b > a && a >= 0 && b <= dur + 0.01)
         .sort((x, y) => x[0] - y[0]);
       if (!lista.length) throw new Error("nenhum trecho válido nos tempos dados");
-      const total = lista.reduce((s, [a, b]) => s + (b - a), 0);
+      // cortes invisiveis: emenda entre palavras, com folga; respiro fica
+      // (a MESMA regra de motor/emendas.py, casos/emendas.json)
+      const au = p?.auto || {};
+      const k = parametrosEmenda(au.corte_intensidade);
+      const limpa = ajustarEmendas(lista, palavrasRef.current, dur,
+        Number(au.silencio_margem ?? k.silencio_margem), k.pausa_frase,
+        Number(au.silencio_minimo ?? k.silencio_minimo));
+      const total = limpa.reduce((s, [a, b]) => s + (b - a), 0);
       if (dur && total / dur < 0.25) {
         throw new Error(
           `recusei: sobrariam só ${Math.round(100 * total / dur)}% do vídeo`);
       }
-      const cortes = lista.map(([a, b], i) => ({
+      const cortes = limpa.map(([a, b], i) => ({
         id: `ia${i}`, inicio: +a.toFixed(3), fim: +b.toFixed(3), ativo: true,
       }));
       aplicarAoVivo({ cortes }, { local: true });

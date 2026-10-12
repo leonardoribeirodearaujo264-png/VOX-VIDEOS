@@ -89,9 +89,14 @@ def filtros_pessoa(rotulo_in: str, rotulo_out: str, divisoes, blocos, larg: int,
                 # o indice real da entrada e preenchido pelo chamador (ver `renumerar`)
             else:
                 cor = "0x" + (d.get("cor") or D.COR_PADRAO).lstrip("#") if cor_faixa == "cor" else "black"
-                partes.append("color=c=%s:s=%dx%d:r=%s,format=rgba%s[%s_f]"
-                              % (cor, larg, max(2, ah), fps, ("," + fade) if fade else "", r))
-            partes.append("[%s][%s_f]overlay=0:0:%s[%s_a]" % (corrente, r, en, r))
+                # `d=`: a fonte `color` e INFINITA; sem duracao, o video de
+                # saida nunca termina e o `-shortest` nao salva (a exportacao
+                # de um video de 35 s passou de 37 min em 12/10/2026, medido:
+                # frame 8403 aos 4m40s de saida). O mesmo vale para o cenario
+                # em loop: por isso o overlay da faixa leva shortest=1.
+                partes.append("color=c=%s:s=%dx%d:r=%s:d=%.3f,format=rgba%s[%s_f]"
+                              % (cor, larg, max(2, ah), fps, dur_fonte + 1.0, ("," + fade) if fade else "", r))
+            partes.append("[%s][%s_f]overlay=0:0:shortest=1:%s[%s_a]" % (corrente, r, en, r))
             corrente = "%s_a" % r
         # pessoa cortada para a faixa de baixo
         if d["hb"] > 0:
@@ -137,10 +142,10 @@ def filtros_faixa(rotulo_in: str, rotulo_out: str, divisoes, blocos, larg: int, 
             partes.append("[-1:v]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,format=rgba%s[%s_f]"
                           % (larg, max(2, ah), larg, max(2, ah), ("," + _fade(s0, s1)) if fundir else "", r))
         else:
-            partes.append("color=c=0x%s:s=%dx%d:r=%s,format=rgba%s[%s_f]"
-                          % ((d.get("cor") or D.COR_PADRAO).lstrip("#"), larg, max(2, ah), fps,
+            partes.append("color=c=0x%s:s=%dx%d:r=%s:d=%.3f,format=rgba%s[%s_f]"
+                          % ((d.get("cor") or D.COR_PADRAO).lstrip("#"), larg, max(2, ah), fps, dur_fonte + 1.0,
                              ("," + _fade(s0, s1)) if fundir else "", r))
-        partes.append("[%s][%s_f]overlay=0:0:enable='between(t,%.3f,%.3f)'[%s]" % (corrente, r, s0, s1, r))
+        partes.append("[%s][%s_f]overlay=0:0:shortest=1:enable='between(t,%.3f,%.3f)'[%s]" % (corrente, r, s0, s1, r))
         corrente = r
     partes.append("[%s]null[%s]" % (corrente, rotulo_out))
     return entradas, partes

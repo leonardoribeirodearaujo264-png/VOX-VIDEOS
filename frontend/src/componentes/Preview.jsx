@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as Ic from "../icones.jsx";
 import ImagemSegura from "./ImagemSegura.jsx";
 import CaixaTransformacao from "./CaixaTransformacao.jsx";
@@ -17,6 +17,7 @@ import { em as divisaoEm, enquadramento as enqDivisao, estiloPessoa as estiloPes
 import { cantoMarca, estiloMarca } from "../marca.js";
 import { estadoZoom, estiloZoom } from "../zoom.js";
 import { caixaLegenda, presetDaCaixa } from "../legenda.js";
+import { anotar, precisaBuscar } from "../relogio.js";
 
 const FORMATOS = { "9:16": 9 / 16, "16:9": 16 / 9, "1:1": 1 };
 
@@ -79,11 +80,17 @@ export default function Preview({
 
   const escala = cx.l / baseL;
 
-  // relogio: o video manda, a interface so acompanha
+  // relogio: o video manda, a interface so acompanha. Os ultimos tempos que
+  // o video reportou ficam anotados para o efeito de busca (abaixo) saber
+  // distinguir "estado atrasado voltando" de "alguem pediu outro tempo".
+  const reportados = useRef([]);
   useEffect(() => {
     const v = elVideo;
     if (!v) return;
-    const t = () => aoMudarTempo(v.currentTime);
+    const t = () => {
+      reportados.current = anotar(reportados.current, v.currentTime);
+      aoMudarTempo(v.currentTime);
+    };
     const p = () => aoTocar(true);
     const s = () => aoTocar(false);
     v.addEventListener("timeupdate", t);
@@ -106,9 +113,14 @@ export default function Preview({
     if (!tocando && !v.paused) v.pause();
   }, [elVideo, tocando, aoTocar]);
 
+  // Busca so quando o tempo veio de fora (relogio.js). A conta antiga,
+  // |currentTime - tempoAtual| > 0,25 s, mandava o video DE VOLTA ao tempo
+  // velho a cada render lento: medido em 12/10/2026 com cenario ligado, 11
+  // saltos para tras em 6 s -- o "preview trava".
   useEffect(() => {
     const v = elVideo;
-    if (v && Math.abs(v.currentTime - tempoAtual) > 0.25) v.currentTime = tempoAtual;
+    if (!v) return;
+    if (precisaBuscar(tempoAtual, v.currentTime, reportados.current)) v.currentTime = tempoAtual;
   }, [elVideo, tempoAtual]);
 
   // Fade em volta do salto. MESMO numero do export (FADE_EMENDA em
@@ -221,13 +233,17 @@ export default function Preview({
   // camada atras da pessoa (profundidade.js), mesmo sem fundo trocado.
   const compondo = precisaRecorte({ ...(projeto || {}), fundo, cenas: (cenas || []).filter((c) => c.url),
     elementos, elementos3d, motion });
-  // fundo em modo cenario: a URL do arquivo (biblioteca ou midia/ do projeto)
-  const fundoPalco = fundo?.modo === "cenario"
+  // fundo em modo cenario: a URL do arquivo (biblioteca ou midia/ do projeto).
+  // Memorizado: este objeto e dependencia do laco de desenho do Palco, e um
+  // objeto novo a cada render reiniciava o laco (e piscava o <video> cru
+  // por baixo) a cada timeupdate.
+  const idProjeto = projeto?.id;
+  const fundoPalco = useMemo(() => fundo?.modo === "cenario"
     ? { ...fundo, url: fundo.cenario_id
         ? `/api/cenarios/${encodeURIComponent(fundo.cenario_id)}/arquivo`
-        : (fundo.arquivo && projeto?.id
-          ? `/api/projetos/${projeto.id}/arquivo/midia/${encodeURIComponent(fundo.arquivo)}` : null) }
-    : fundo;
+        : (fundo.arquivo && idProjeto
+          ? `/api/projetos/${idProjeto}/arquivo/midia/${encodeURIComponent(fundo.arquivo)}` : null) }
+    : fundo, [fundo, idProjeto]);
   // camadas atras/fundo no instante atual, prontas para o canvas do Palco.
   // A fonte e o MESMO src que a camada da frente usaria.
   const camadasAtras = compondo ? prepararCamadasAtras(
@@ -351,6 +367,7 @@ export default function Preview({
                   ${compondo && palcoPronto ? "opacity-0" : ""}`} />
               <Palco video={video} fundo={fundoPalco} cenas={cenas} camadasAtras={camadasAtras}
                 divisao={divisao ? { ...divisao, ...enqDiv } : null}
+                zoom={estadoZoom(projeto, tempoAtual)}
                 tempoAtual={tempoAtual} largura={cx.l} altura={cx.a}
                 ativo={compondo} aoEstado={aoEstadoRecorte}
                 aoPrimeiroQuadro={setPalcoPronto} />

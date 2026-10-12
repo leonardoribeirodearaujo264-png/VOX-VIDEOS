@@ -258,3 +258,25 @@ def test_color_match_luz_pela_metade_tom_inteiro_e_gemeo_js():
     assert min(C.ganho_color_match([200, 200, 200], [10, 10, 10], 1.0)) >= 0.7
     # cenario de madeira (laranja): o tom sobe mas respeita o teto 1,35
     assert max(C.ganho_color_match([120, 120, 120], [200, 120, 40], 1.0)) <= 1.35
+
+
+# ---------------------------------------------------- card nao e cenario ---
+def test_card_da_manchete_nao_vira_cenario(tmp_path):
+    """11/10/2026: o agente respondeu "poe a noticia atras de mim" com
+    trocar_cenario(manchete_*.png) e o preview ficou um retangulo branco.
+    O manifesto diz que o PNG e um card: recusa com a ferramenta certa."""
+    import json
+    import cenarios
+    (tmp_path / "midia").mkdir()
+    png = tmp_path / "midia" / "manchete_abc.png"
+    png.write_bytes(b"x")
+    (tmp_path / "midia" / "assets.json").write_text(json.dumps(
+        [{"arquivo": "manchete_abc.png", "tipo": "manchete", "titulo": "t", "fonte": "G1"}]),
+        encoding="utf-8")
+    with pytest.raises(ValueError) as e:
+        cenarios.aplicar({"fundo": {}}, "manchete_abc.png", pasta_projeto=tmp_path)
+    assert "card_noticia" in str(e.value) and "cenario" in str(e.value)
+    with pytest.raises(ValueError) as e:
+        cenarios.aplicar({"fundo": {}}, "motion_titulo_1.webm", pasta_projeto=tmp_path)
+    assert "motion graphics" in str(e.value)
+    assert cenarios.nao_serve_de_cenario(tmp_path, "foto_escritorio.jpg") is None

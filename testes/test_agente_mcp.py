@@ -153,6 +153,16 @@ def test_cartao_manchete_gera_png_com_fonte_e_entra_em_cenas(servidor, tmp_path,
         "fonte": "g1", "url": "https://g1.globo.com/x", "data": "2026-10-07", "t0": 2.0, "t1": 6.0})
     assert not erro, texto
     assert "fonte conferida: g1.globo.com" in texto
+    import remotion
+    if remotion.disponivel():
+        # Etapa 4: com o Remotion instalado na base, o cartao e o CardNoticia
+        # premium (motion), nao o PNG. O PNG so entra sem Remotion.
+        ms = ctx["projeto"]()["motion"]
+        assert len(ms) == 1 and ms[0]["tipo"] == "card_noticia"
+        assert (ms[0]["t0"], ms[0]["t1"]) == (2.0, 6.0)
+        acao = [e for e in eventos if e["tipo"] == "acao"][-1]
+        assert acao["areas"] == ["motion"]
+        return
     els = ctx["projeto"]()["elementos"]
     assert len(els) == 1 and els[0]["tipo"] == "imagem" and not els[0].get("icone")
     assert (els[0]["t0"], els[0]["t1"]) == (2.0, 6.0)

@@ -1076,3 +1076,111 @@ setuptools e os de `SEM_USO`); o resto fica. Teste em `test_instalacao.py`.
 Lição: o dev tem o `.pth`, o pacote não — toda dependência nova precisa ser
 provada pelo `empacotar.py --completo --sem-build --licenca-exemplo` local
 (3 min), que roda a conferência dentro do pacote.
+
+## Qualidade e agente conversacional (2026-10-12, Partes 1 e 2)
+
+### O preview travava: o relógio buscava para trás
+
+`Preview.jsx` guardava `tempoAtual` em estado React e, a cada render,
+mandava o `<video>` para lá quando a diferença passava de 0,25 s. Tocando com
+cenário ligado (canvas + recorte por quadro), o estado chega atrasado e o
+vídeo era mandado DE VOLTA ao tempo velho a cada render: medido, 11 saltos
+para trás em 6 s. `frontend/src/relogio.js` anota os últimos tempos que o
+próprio vídeo reportou; um `tempoAtual` que está nessa lista veio do vídeo e
+nunca vira busca. Depois: 3 buscas em 6 s, as 2 dos cortes reais.
+
+`Palco.jsx` ganhou três proteções: `fundoPalco` memorizado (um objeto novo
+por render reiniciava o laço de desenho), `try/catch` em volta do compositor
+(uma exceção deixava o canvas parado no fundo, sem a pessoa, e o laço
+estourando por quadro), e `segmentacao.decidirRecorte`: a GPU que "carrega"
+mas devolve máscara vazia nos primeiros 30 quadros cai para CPU; vazia
+também na CPU, o canvas limpa, o `<video>` cru volta e a frase explica. O
+zoom (global, por trecho e alternado) agora é aplicado no canvas também, com
+a mesma conta do `zoompan` (pessoa e máscara juntas), senão o preview com
+cenário não batia com o MP4.
+
+### Cortes invisíveis (`motor/emendas.py` ↔ `frontend/src/emendas.js`)
+
+Casos compartilhados em `casos/emendas.json` (gerados por
+`python motor/emendas.py`). Três regras, em tempo da fonte: (1) nunca dentro
+de uma palavra, com folga depois da última mantida e antes da próxima; (2)
+respiro dentro da frase fica: só pausa maior que o limiar da classe sai
+(`fim_frase` depois de ponto, `pausa_frase`, maior, no meio); (3) remoção
+com fala dentro é deliberada e só tem as bordas ajustadas. Um pedaço mudo
+menor que 0,5 s entre duas remoções some. A remoção só ENCOLHE, nunca
+cresce. `INTENSIDADES`: leve (1,2 s / 0,25 / 1,5), normal (0,8 / 0,15 / 1,0,
+padrão), agressiva (0,45 / 0,08 / 0,5); `auto.corte_intensidade`.
+
+Quem passa por ela: a rota `/auto` (depois da transcrição, só os cortes que a
+rodada criou), `cortar_silencios` (com `intensidade`), o plano da edição
+automática (`ia_edicao._emendas_limpas`) e o `manter_trechos` do navegador
+(`PainelChat.executarLocal`, com as palavras que o App passa). Zoom
+alternado: `auto.zoom_alternado` (padrão ligado, 1,07) soma `(k-1)` nos
+blocos ímpares em tempo de saída (`motor.blocos_alternados` ↔
+`zoom.blocosAlternados`), seco, com `gte/lt` para o quadro da emenda
+pertencer a um bloco só. O seletor de intensidade e o zoom alternado estão
+nos painéis Áudio e Edição automática.
+
+### Configuração em menos de 1 s
+
+`remotion.estado()` somava a pasta do Remotion (12 mil arquivos, 1,6 s) a
+cada `/api/config`. `tamanho_mb_em_cache()` mede numa thread, guarda por 10
+min e `invalidar_tamanho()` corre depois de instalar/podar; o startup aquece.
+Medido: 1,8–2,4 s → 25 ms.
+
+### A janela preta "claude"
+
+O SDK abre a CLI com `anyio.open_process` sem `creationflags`; sob
+`pythonw.exe` cada filho ganha um console. `backend/agente/sem_janela.py`
+embrulha `anyio.open_process` com `CREATE_NO_WINDOW` no import de `sessao`.
+O teste spawna um Python de verdade e pergunta `GetConsoleWindow()`.
+
+### Exportação com tela dividida não terminava
+
+`dividir.py` gerava a faixa de cima com `color=` sem duração: fonte infinita,
+vídeo de saída infinito, `-shortest` inoperante (37 min para 35 s em
+12/10/2026). Agora `color=…:d=<duração+1>` e o overlay da faixa leva
+`shortest=1`. Regra: toda fonte sintética do filtergraph tem de ter duração
+ou o overlay que a consome tem de ter `shortest=1`.
+
+### Card não é cenário
+
+`cenarios.nao_serve_de_cenario` consulta o manifesto: manchete, card, print
+e motion são recusados em `trocar_cenario` com a ferramenta certa na frase.
+
+### Agente conversacional
+
+- Conversa sem editar: o prompt (`_agente/PROMPT.md`, `prompt.SISTEMA_CHAT`)
+  separa pergunta de pedido, pergunta só quando ambíguo de verdade, e diz que
+  tudo em qualquer camada é `ajustar_camada` (o @ inclusive).
+- `mostrar_resultados` (`agente/pesquisa.py`): o agente pesquisa com
+  `WebSearch` e manda os itens; o backend valida (título + url http/https),
+  numera, baixa a capa (`og:image`, mesmas travas de `baixar.py`) para
+  `<projeto>/agente/miniaturas/` e emite `resultados`; a tela mostra cards
+  com botão "usar" ("Usa a N"). Sem capa não é erro.
+- `print_manchete` (`agente/print_pagina.py` + `_agente/print_pagina.mjs`):
+  chrome-headless-shell do Remotion via CDP pelo WebSocket nativo do Node
+  24; esconde cookies/paywall/anúncios, recorta o bloco do `h1` (+
+  subtítulo) e grava `midia/print_<hash>.png` com manifesto (tipo print).
+  Depois `cartao_manchete`/`adicionar_motion` com `variante: print` e
+  `imagem`. Só http/https, nunca rede interna, tempo limite, PNG conferido.
+- Quadro depois de cada mudança visual (`agente/miniaturas.py`): numa
+  thread, espera o motion da camada, compõe `app.quadro_composto` no meio
+  da camada mexida, grava `<projeto>/agente/quadros/` e emite `quadro`.
+  Rotas `/api/projetos/{pid}/agente/{miniatura,quadro}/{nome}` só servem
+  nomes simples.
+- Imagem arrastada/colada no chat: `POST /midia?alvo=agente` grava em
+  midia/ + manifesto sem mexer no projeto; vai como `anexos` no pedido e o
+  prompt a nomeia.
+- Histórico guarda `resultados` e `quadro`; a sessão do SDK é retomada ao
+  reabrir o projeto, então "por que você colocou aí?" tem resposta.
+
+### Teste de uso real
+
+`frontend/e2e-real/uso-real.spec.js` (config `playwright.real.config.js`)
+roda contra o app de verdade (base `_tmp/base_qualidade`, API real): importa,
+Fazer tudo, toca o preview inteiro medindo buscas e quadros escuros, as 7
+conversas, reabre o projeto, 3 modelos, Configuração (< 1 s), entra/sai do
+Editar com IA, exporta e baixa o MP4. Prints e log em
+`_relatorios/uso-real-<data>/`. `testes/relatorio_cortes.py` lista cada
+emenda com as palavras em volta e monta a folha antes/depois.

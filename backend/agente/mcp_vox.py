@@ -16,6 +16,11 @@ Ferramentas que so o agente tem:
   cartao_manchete      PNG de manchete (titulo + fonte) e entra na tela
   listar_elementos_3d  o catalogo dos .webm com alfa
   inserir_elemento_3d  um 3D num trecho, com texto na face
+  mostrar_resultados   resultados de pesquisa como cards numerados no chat
+  print_manchete       print do bloco do titulo de uma pagina (chrome do Remotion)
+
+Depois de cada ferramenta que muda o que aparece na tela, um quadro do
+instante mexido e emitido para o chat (agente/miniaturas.py).
 """
 
 from __future__ import annotations
@@ -31,7 +36,8 @@ from claude_agent_sdk import create_sdk_mcp_server, tool
 import ferramentas
 import remotion
 import chat as chat_rapido
-from agente import baixar as _baixar, tres_d
+from agente import baixar as _baixar, miniaturas as _miniaturas, pesquisa as _pesquisa
+from agente import print_pagina as _print, tres_d
 
 NOME_SERVIDOR = "vox"
 EXCLUIDAS = {"gerar_tres_versoes", "escolher_versao", "exportar"}
@@ -65,6 +71,7 @@ def montar(ctx: dict, pasta: Path, emitir: Callable[[dict], None], ffmpeg: str):
                 "rotulo": chat_rapido.rotulo_de(nome, args),
                 "patch": patch or {}, "areas": chat_rapido.areas_do_patch(patch),
                 "projeto": ctx["projeto"](), "tarefa": ctx.pop("tarefa_iniciada", None)})
+        _miniaturas.gerar(ctx, pasta, nome, args or {}, patch or {}, ctx.get("tempo_cursor", 0.0), emitir)
         return _texto(resumo)
 
     def fazer(f: dict):
@@ -187,6 +194,7 @@ def montar(ctx: dict, pasta: Path, emitir: Callable[[dict], None], ffmpeg: str):
         emitir({"tipo": "acao", "ferramenta": "inserir_imagem", "args": args, "resumo": r["resumo"],
                 "rotulo": "colocando imagem na tela", "patch": r["patch"], "areas": ["elementos"],
                 "projeto": ctx["projeto"]()})
+        _miniaturas.gerar(ctx, pasta, "inserir_imagem", args, r["patch"], ctx.get("tempo_cursor", 0.0), emitir)
         return _texto(r["resumo"])
 
     @tool("cartao_manchete",
@@ -244,6 +252,7 @@ def montar(ctx: dict, pasta: Path, emitir: Callable[[dict], None], ffmpeg: str):
         emitir({"tipo": "acao", "ferramenta": "cartao_manchete", "args": args, "resumo": r["resumo"],
                 "rotulo": "manchete na tela", "patch": r["patch"], "areas": areas,
                 "projeto": ctx["projeto"]()})
+        _miniaturas.gerar(ctx, pasta, "cartao_manchete", args, r["patch"], ctx.get("tempo_cursor", 0.0), emitir)
         return _texto(r["resumo"])
 
     @_anotado
@@ -290,7 +299,63 @@ def montar(ctx: dict, pasta: Path, emitir: Callable[[dict], None], ffmpeg: str):
         emitir({"tipo": "acao", "ferramenta": "inserir_elemento_3d", "args": args,
                 "resumo": r["resumo"], "rotulo": "elemento 3D na tela", "patch": r["patch"],
                 "areas": ["elementos"], "projeto": ctx["projeto"]()})
+        _miniaturas.gerar(ctx, pasta, "inserir_elemento_3d", args, r["patch"], ctx.get("tempo_cursor", 0.0), emitir)
         return _texto(r["resumo"])
+
+    @tool("mostrar_resultados",
+          "Mostra na tela, como cards numerados (miniatura, titulo, veiculo, data, link), os "
+          "resultados de uma pesquisa que voce fez com WebSearch/WebFetch, para a pessoa "
+          "escolher ('usa a segunda') ou voce escolher por ela. Chame SEMPRE que pesquisar "
+          "noticias, imagens ou informacoes a pedido da pessoa, antes de inserir qualquer "
+          "coisa: ate 8 itens, cada um com titulo e url reais (nunca invente). A resposta "
+          "repete a lista numerada para voce lembrar os numeros.",
+          {"type": "object", "properties": {
+              "consulta": {"type": "string", "description": "o que foi pesquisado"},
+              "itens": {"type": "array", "items": {"type": "object", "properties": {
+                  "titulo": {"type": "string"}, "url": {"type": "string"},
+                  "veiculo": {"type": "string"}, "data": {"type": "string", "description": "AAAA-MM-DD se souber"},
+                  "resumo": {"type": "string", "description": "uma linha"}},
+                  "required": ["titulo", "url"]}}},
+           "required": ["consulta", "itens"]})
+    async def mostrar_resultados(args):
+        emitir({"tipo": "etapa", "rotulo": "montando os resultados da pesquisa"})
+        try:
+            r = await asyncio.to_thread(_pesquisa.montar, pasta, str(args.get("consulta") or ""),
+                                        args.get("itens") or [])
+        except ValueError as e:
+            return _texto("ERRO: %s" % e, erro=True)
+        pid = ctx.get("pid") or ""
+        for it in r["itens"]:
+            it["miniatura_url"] = ("/api/projetos/%s/agente/miniatura/%s" % (pid, it["miniatura"])
+                                   if it.get("miniatura") and pid else None)
+        emitir({"tipo": "resultados", "consulta": r["consulta"], "itens": r["itens"]})
+        return _texto(_pesquisa.texto_para_o_modelo(r))
+
+    @tool("print_manchete",
+          "Tira um PRINT do bloco do titulo (manchete + subtitulo) de uma pagina de noticia, "
+          "com o navegador embutido, e grava em midia/ do projeto com a fonte no manifesto. "
+          "Devolve o nome do arquivo e o titulo lido na pagina. Para por o print na tela "
+          "com moldura, use em seguida cartao_manchete (ou adicionar_motion card_noticia) "
+          "com variante 'print' e `imagem` = o arquivo devolvido. So http/https, nunca "
+          "endereco interno; pagina sem titulo (h1) e recusada.",
+          {"type": "object", "properties": {
+              "url": {"type": "string"},
+              "largura": {"type": "integer", "description": "largura da janela, 800-1600 (padrao 1200)"}},
+           "required": ["url"]})
+    async def print_manchete(args):
+        emitir({"tipo": "etapa", "rotulo": "tirando o print da manchete"})
+        try:
+            e = await asyncio.to_thread(_print.capturar, pasta, str(args.get("url") or ""),
+                                        int(args.get("largura") or 1200))
+        except (_print.PrintRecusado, _baixar.DownloadRecusado) as ex:
+            emitir({"tipo": "aviso", "texto": "print recusado: %s" % ex})
+            return _texto("ERRO: %s" % ex, erro=True)
+        emitir({"tipo": "acao", "ferramenta": "print_manchete", "args": args,
+                "resumo": "print de %s (%dx%d): %s" % (e["dominio"], e["largura"], e["altura"], e["arquivo"]),
+                "rotulo": "print da manchete", "patch": {}, "areas": [], "projeto": None,
+                "imagem": "/api/projetos/%s/arquivo/midia/%s" % (ctx.get("pid") or "", e["arquivo"])})
+        return _texto(json.dumps({"arquivo": e["arquivo"], "titulo": e["titulo"], "dominio": e["dominio"],
+                                  "largura": e["largura"], "altura": e["altura"]}, ensure_ascii=False))
 
     @_anotado
     def _inserir_3d(args: dict) -> dict:
@@ -319,7 +384,7 @@ def montar(ctx: dict, pasta: Path, emitir: Callable[[dict], None], ffmpeg: str):
             el["x"], el["y"], (" -- " + nota) if nota else "")}
 
     ferramentas_mcp += [baixar_imagem, inserir_imagem, cartao_manchete,
-                        listar_elementos_3d, inserir_elemento_3d]
+                        listar_elementos_3d, inserir_elemento_3d, mostrar_resultados, print_manchete]
     servidor = create_sdk_mcp_server(name=NOME_SERVIDOR, version="1.0.0", tools=ferramentas_mcp)
     nomes = ["mcp__%s__%s" % (NOME_SERVIDOR, getattr(t, "name", None) or t.__name__)
              for t in ferramentas_mcp]

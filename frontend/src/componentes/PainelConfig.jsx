@@ -587,7 +587,7 @@ function SecaoRemotion({ api, r, aoMudar }) {
         ${r.pronto ? "border-emerald-900/60 bg-emerald-950/30 text-emerald-200"
           : "border-amber-900/60 bg-amber-950/30 text-amber-200"}`}>
         {r.pronto
-          ? `Instalado em ${r.pasta} (${r.tamanho_mb} MB).`
+          ? `Instalado em ${r.pasta} (${r.tamanho_mb == null ? "calculando o tamanho…" : `${r.tamanho_mb} MB`}).`
           : r.aceito
             ? (r.bloqueio || r.motivo || "Instalação incompleta.")
             : "Não instalado: a edição automática e os modelos ficam bloqueados até instalar."}

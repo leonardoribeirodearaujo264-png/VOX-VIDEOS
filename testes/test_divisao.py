@@ -48,3 +48,23 @@ def test_criar_ou_juntar_e_podar():
     p["motion"][0]["divisao"] = "dv1"; p["elementos"].append({"id": "e1", "divisao": "dv2"})
     assert divisao.podar(p) is None
     assert divisao.em(divs, 3.0)["id"] == "dv1" and divisao.em(divs, 9.0) is None
+
+
+def test_fontes_da_faixa_tem_duracao_e_o_overlay_termina_com_o_video():
+    """12/10/2026: a fonte `color` da faixa e infinita; sem `d=` o video de
+    saida nunca terminava e a exportacao de 35 s passou de 37 min (medido:
+    frame 8403 aos 4m40s de saida). Com `d=` e `shortest=1` a replay do
+    mesmo filtergraph acabou em 18,8 s."""
+    import dividir
+    divs = [{"id": "d1", "t0": 5.78, "t1": 10.0, "altura": 0.5, "cor": "0B0B0F", "oy": 0.1}]
+    _, partes = dividir.filtros_pessoa("pessoa_src", "pessoa_div", divs, [[0, 35.36]], 1080, 1920, 30.0,
+                                       35.36, "dvp", cor_faixa="cor", fundir=False)
+    texto = ";".join(partes)
+    assert "color=c=0x0B0B0F:s=1080x960:r=30.0:d=36.360" in texto
+    assert "overlay=0:0:shortest=1:" in texto
+    _, partes = dividir.filtros_pessoa("alfa_src", "alfa_div", divs, [[0, 35.36]], 1080, 1920, 30.0,
+                                       35.36, "dva", cor_faixa="black", fundir=False)
+    assert "color=c=black:s=1080x960:r=30.0:d=36.360" in ";".join(partes)
+    _, partes = dividir.filtros_faixa("bg", "bgf", divs, [[0, 35.36]], 1080, 1920, 30.0, 35.36, "fx")
+    texto = ";".join(partes)
+    assert ":d=36.360" in texto and "shortest=1" in texto

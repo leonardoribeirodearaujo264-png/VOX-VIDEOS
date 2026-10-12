@@ -3,8 +3,8 @@ import {
   cenaEm, cobrir, ganhoColorMatch, mediaCor, parametrosSombra, sigmaDesfoque,
 } from "../composicao.js";
 import { encaixar, modoDe } from "../layout.js";
-import { carregarSegmentador, delegadoEmUso, explicarFalha, segmentarQuadro }
-  from "../segmentacao.js";
+import { carregarSegmentador, decidirRecorte, delegadoEmUso, explicarFalha,
+  FRASE_SEM_PESSOA, QUADROS_DECISAO, segmentarQuadro } from "../segmentacao.js";
 
 /** Compositor do preview.
  *
@@ -32,7 +32,13 @@ import { carregarSegmentador, delegadoEmUso, explicarFalha, segmentarQuadro }
  *  -- o <video> aparece direto, sem custo de segmentacao.
  */
 export default function Palco({ video, fundo, cenas, camadasAtras, divisao, largura,
-  altura, ativo, aoEstado, aoPrimeiroQuadro }) {
+  altura, ativo, aoEstado, aoPrimeiroQuadro, zoom }) {
+  // zoom do instante (zoom.js: global, por trecho, alternado nos cortes):
+  // no render o zoompan vale para a pessoa E para o alfa (grafo.py), entao
+  // aqui a pessoa recortada e a base "nenhum" recebem a MESMA conta. Antes
+  // o canvas ignorava o zoom e o preview com cenario nao batia com o MP4.
+  const zoomRef = useRef(null);
+  useEffect(() => { zoomRef.current = zoom || null; });
   const tela = useRef(null);
   const mascara = useRef(null);
   const auxFundo = useRef(null);
@@ -119,6 +125,26 @@ export default function Palco({ video, fundo, cenas, camadasAtras, divisao, larg
     mascara.current ||= document.createElement("canvas");
     auxFundo.current ||= document.createElement("canvas");
     auxPessoa.current ||= document.createElement("canvas");
+    // Cobertura dos primeiros quadros segmentados e o que se decidiu com
+    // ela (segmentacao.decidirRecorte). Uma mascara que vem vazia em todo
+    // quadro nao lanca erro nenhum: sem esta conta a pessoa sumia e o
+    // preview ficava so com o cenario (prints de 12/10/2026).
+    const historico = [];
+    let decidido = false;
+    let trocando = false;
+    let desistiu = false;
+
+    /** Deixa o <video> cru visivel de novo e explica, em vez de um quadro
+     *  preto: limpa o canvas (fica transparente) e avisa quem escuta. */
+    const desistir = (frase) => {
+      desistiu = true;
+      const c = tela.current;
+      if (c) c.getContext("2d").clearRect(0, 0, c.width, c.height);
+      pintou.current = false;
+      aoPrimeiroQuadro?.(false);
+      setErro(frase);
+      aoEstado?.({ carregando: false, erro: frase, delegado: delegadoEmUso() });
+    };
 
     /** Um <video> de camada (motion/3D) anda junto com o cabecote: tocando,
      *  deixa correr; parado ou arrastando, segue o tempo. O WebM comeca em
@@ -174,6 +200,20 @@ export default function Palco({ video, fundo, cenas, camadasAtras, divisao, larg
     const desenhar = () => {
       if (parar) return;
       requestAnimationFrame(desenhar);
+      if (desistiu || trocando) return;
+      try {
+        desenharQuadro();
+      } catch (e) {
+        // Qualquer excecao aqui dentro, antes, deixava o canvas parado no
+        // ultimo passo que deu certo (fundo + cenario, sem a pessoa) e o
+        // laco seguia estourando a cada quadro, sem nada na tela. Agora o
+        // video cru volta e a frase diz o que houve.
+        console.error("preview: compositor falhou", e);
+        desistir(explicarFalha(e));
+      }
+    };
+
+    const desenharQuadro = () => {
       const v = video?.current;
       const c = tela.current;
       if (!v || !c || !v.videoWidth || !seg.current) return;
@@ -182,19 +222,60 @@ export default function Palco({ video, fundo, cenas, camadasAtras, divisao, larg
       const ctx = c.getContext("2d");
       const t = v.currentTime;
       const tocando = !v.paused && !v.ended;
+      /** Desenha `fn` com o zoom do instante: scale(z) em torno do centro e
+       *  o deslocamento dx/dy em fracao -- a mesma conta de estiloZoom. */
+      const comZoom = (cx2, fn) => {
+        const z = zoomRef.current;
+        if (!z || (z.z === 1 && !z.dx && !z.dy)) { fn(); return; }
+        cx2.save();
+        cx2.translate(W / 2, H / 2);
+        cx2.scale(z.z, z.z);
+        cx2.translate(-W / 2 - (z.dx || 0) * W, -H / 2 - (z.dy || 0) * H);
+        fn();
+        cx2.restore();
+      };
 
       // ---- 1. mascara: so re-segmenta quando o quadro mudou ----
       // sem esta guarda o modelo rodava a cada rAF (ate 60x/s) mesmo com o
       // video parado ou a 30 fps -- o dobro do trabalho, de graca
       const mk = mascara.current;
       if (t !== ultimoT.current || !mk.width) {
-        try {
-          if (!segmentarQuadro(seg.current, v, performance.now(), mk,
-            fundo.borda, fundo.contencao)) return;
-          ultimoT.current = t;
-        } catch (e) {
-          setErro(e.message);
-          return;
+        const cobertura = segmentarQuadro(seg.current, v, performance.now(), mk,
+          fundo.borda, fundo.contencao);
+        if (cobertura == null) return;
+        ultimoT.current = t;
+        if (!decidido) {
+          // so os primeiros quadros com imagem de verdade contam
+          if (v.readyState >= 2) historico.push(cobertura);
+          const decisao = decidirRecorte(historico, delegadoEmUso());
+          if (decisao === "ok") {
+            decidido = true;
+          } else if (decisao === "cpu") {
+            // a GPU carregou mas nao enxerga ninguem: tenta a CPU, que faz
+            // o mesmo recorte sem depender do driver de video
+            decidido = true;
+            trocando = true;
+            console.warn("recorte: %d quadros com mascara vazia na GPU, trocando para CPU.",
+              QUADROS_DECISAO);
+            aoEstado?.({ carregando: true, erro: null });
+            carregarSegmentador("CPU")
+              .then((s) => {
+                if (parar) return;
+                seg.current = s;
+                historico.length = 0;
+                decidido = false;
+                ultimoT.current = -1;
+                aoEstado?.({ carregando: false, erro: null, delegado: delegadoEmUso() });
+              })
+              .catch((e) => { if (!parar) { console.error("recorte:", e); desistir(explicarFalha(e)); } })
+              .finally(() => { trocando = false; });
+            return;
+          } else if (decisao === "sem_pessoa") {
+            decidido = true;
+            console.warn("recorte: mascara vazia tambem na CPU; mostrando o video sem recorte.");
+            desistir(FRASE_SEM_PESSOA);
+            return;
+          }
         }
       }
 
@@ -209,7 +290,7 @@ export default function Palco({ video, fundo, cenas, camadasAtras, divisao, larg
         // (o mesmo enquadramento), nao preto -- igual ao grafo.py
         const sw = v.videoWidth || W, sh = v.videoHeight || H;
         const r = encaixar(sw, sh, W, H, "cover");
-        bctx.drawImage(v, r.x, r.y, r.w, r.h);
+        comZoom(bctx, () => bctx.drawImage(v, r.x, r.y, r.w, r.h));
       } else if (fundo.modo === "desfoque") {
         bctx.filter = `blur(${(fundo.desfoque_real * W / 1080).toFixed(1)}px)`;
         const r = cobrir(v.videoWidth, v.videoHeight, 1.12, 0, 0, W, H);
@@ -301,7 +382,7 @@ export default function Palco({ video, fundo, cenas, camadasAtras, divisao, larg
         ctx.globalAlpha = som.opacidade;
         ctx.globalCompositeOperation = "multiply";
         ctx.filter = `blur(${som.sigma.toFixed(1)}px)`;
-        ctx.drawImage(mk, som.dx, som.dy, W, H);
+        comZoom(ctx, () => ctx.drawImage(mk, som.dx, som.dy, W, H));
         ctx.restore();
         ctx.filter = "none";
       }
@@ -313,9 +394,11 @@ export default function Palco({ video, fundo, cenas, camadasAtras, divisao, larg
       pctx.globalCompositeOperation = "source-over";
       pctx.clearRect(0, 0, W, H);
       const rv = cobrir(v.videoWidth, v.videoHeight, 1, 0, 0, W, H);
-      pctx.drawImage(v, rv.x, rv.y, rv.w, rv.h);
+      // pessoa e mascara com o MESMO zoom (como o zoompan vale para os dois
+      // no grafo); a divisao, abaixo, recorta a pessoa ja ampliada
+      comZoom(pctx, () => pctx.drawImage(v, rv.x, rv.y, rv.w, rv.h));
       pctx.globalCompositeOperation = "destination-in";
-      pctx.drawImage(mk, 0, 0, W, H);
+      comZoom(pctx, () => pctx.drawImage(mk, 0, 0, W, H));
       pctx.globalCompositeOperation = "source-over";
 
       if (fundo.color_match > 0 && fundo.modo !== "nenhum") {
@@ -339,7 +422,7 @@ export default function Palco({ video, fundo, cenas, camadasAtras, divisao, larg
         pctx.fillStyle = `rgb(${Math.round(g[0] * 255)},${Math.round(g[1] * 255)},${Math.round(g[2] * 255)})`;
         pctx.fillRect(0, 0, W, H);
         pctx.globalCompositeOperation = "destination-in";
-        pctx.drawImage(mk, 0, 0, W, H);
+        comZoom(pctx, () => pctx.drawImage(mk, 0, 0, W, H));
         pctx.globalCompositeOperation = "source-over";
       }
 
@@ -360,7 +443,7 @@ export default function Palco({ video, fundo, cenas, camadasAtras, divisao, larg
 
     const id = requestAnimationFrame(desenhar);
     return () => { parar = true; cancelAnimationFrame(id); };
-  }, [ativo, fundo, cenas, video, aoPrimeiroQuadro]);
+  }, [ativo, fundo, cenas, video, aoPrimeiroQuadro, aoEstado]);
 
   if (!ativo) return null;
   return (

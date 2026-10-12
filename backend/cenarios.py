@@ -165,6 +165,37 @@ def miniatura(cid: str, largura: int = 240, pasta: Path = PASTA) -> Path:
 
 
 # ------------------------------------------------------------ validar -------
+# O que ha em midia/ que NAO e cenario: o card da manchete (PNG gerado por
+# cartao_manchete) e os WebM dos motion graphics. Em 11/10/2026 o agente
+# respondeu a "poe a noticia atras de mim" com trocar_cenario(manchete_*.png):
+# o card virou fundo, a pessoa ficou na frente de um retangulo branco e o
+# preview parecia quebrado. O manifesto (midia/assets.json) diz o tipo.
+TIPOS_QUE_NAO_SAO_CENARIO = {"manchete": "o card da manchete", "card": "um card",
+                             "motion": "um motion graphics", "print": "um print de pagina"}
+
+
+def nao_serve_de_cenario(pasta_projeto: Path, nome: str) -> str | None:
+    """Motivo (frase) para recusar `nome` como cenario, ou None."""
+    if nome.startswith("motion_") or nome.lower().endswith(".webm"):
+        return ("\"%s\" e um motion graphics renderizado, nao um cenario. Para por um "
+                "elemento na tela use adicionar_motion; cenario e so o ambiente atras "
+                "da pessoa (biblioteca ou foto/video seu)." % nome)
+    manifesto = Path(pasta_projeto) / "midia" / "assets.json"
+    try:
+        lista = json.loads(manifesto.read_text(encoding="utf-8")) if manifesto.exists() else []
+    except ValueError:
+        lista = []
+    for e in lista:
+        if isinstance(e, dict) and e.get("arquivo") == nome:
+            tipo = str(e.get("tipo") or "")
+            if tipo in TIPOS_QUE_NAO_SAO_CENARIO:
+                return ("\"%s\" e %s, nao um cenario. Para mostrar a noticia use "
+                        "adicionar_motion(tipo=card_noticia) ou cartao_manchete; cenario e so "
+                        "o ambiente atras da pessoa (biblioteca ou uma foto/video de ambiente)."
+                        % (nome, TIPOS_QUE_NAO_SAO_CENARIO[tipo]))
+    return None
+
+
 def validar_arquivo(p: Path) -> dict:
     """Confere que `p` e imagem ou video legivel; devolve
     {tipo, largura, altura, duracao}. ValueError diz o que esta errado."""
@@ -233,6 +264,9 @@ def aplicar(p: dict, id_ou_arquivo: str, desfoque=None, sombra=None, color_match
     else:
         nome = Path(chave).name
         if pasta_projeto is not None:
+            motivo = nao_serve_de_cenario(Path(pasta_projeto), nome)
+            if motivo:
+                raise ValueError(motivo)
             info = validar_arquivo(Path(pasta_projeto) / "midia" / nome)
             novo["tipo"] = info["tipo"]
         else:

@@ -13,5 +13,5 @@ export default defineConfig({
   // Os testes de `e2e/` sao do Playwright (`npm run test:e2e`), nao do
   // vitest: sem esta exclusao o `npm run test` tentava rodar os dois e
   // quebrava em `page is not defined`.
-  test: { exclude: ['e2e/**', 'node_modules/**', 'dist/**'] },
+  test: { exclude: ['e2e/**', 'e2e-real/**', 'node_modules/**', 'dist/**'] },
 })

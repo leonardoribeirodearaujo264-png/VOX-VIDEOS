@@ -1040,3 +1040,149 @@ com camada atrás; 3ª — cache da fila e "atrás" ilegível; cada uma está em
    o cenário com sombra de contato; exporte 10 s e compare.
 6. Peça ao Editar com IA "confere o quadro aos 7 s": se algo cruzar o rosto,
    a resposta é REPROVADO com a imagem; o agente corrige antes de dar pronto.
+
+
+## Adendo 8 (2026-10-12): qualidade de verdade, agente conversacional e a proposta do redesenho
+
+### Causa
+
+Os seis prints da cliente mostravam quatro coisas, e nenhuma era "o preview
+está lento":
+
+1. **Preview travando / tela preta com um retângulo branco.** Duas causas
+   somadas. (a) `Preview.jsx` mandava o `<video>` de volta ao `tempoAtual`
+   do estado React sempre que a diferença passava de 0,25 s; com cenário
+   ligado o estado chega atrasado e o vídeo era buscado para trás a cada
+   render: medido 11 saltos para trás em 6 s, o vídeo andando 2,4 s em 5,7 s
+   de relógio. (b) O agente tinha respondido "põe a notícia atrás de mim" com
+   `trocar_cenario(manchete_*.png)`: o card virou o cenário (o retângulo
+   branco) e, na máquina dela, a máscara do recorte veio vazia (a GPU
+   "carrega" e devolve zero sem erro), então a pessoa sumia.
+2. **Cortes visíveis.** As seis emendas do projeto estavam em respiros de
+   0,17–0,40 s dentro da frase ("Você, [0,36 s] que tem", "regime, [0,40 s]
+   veja"), com 0,09 s de folga e o mesmo enquadramento dos dois lados. E o
+   detector de silêncio não acha nada neste áudio (ruído de fundo acima de
+   −25 dB), então o agente cortou pelas pausas da transcrição na mão.
+3. **Configuração lenta.** `remotion.estado()` somava os 12 mil arquivos da
+   pasta do Remotion a cada `/api/config`: 1,6 s só nisso (medido 1,8–2,4 s
+   por abertura).
+4. **Janela preta "claude".** O SDK abre a CLI sem `CREATE_NO_WINDOW`; sob
+   `pythonw.exe` cada filho ganha um console. Em desenvolvimento ninguém
+   vê, porque `python.exe` já tem console.
+
+5. **Exportação com tela dividida nunca terminava** (achado pelo teste de
+   uso real, não pelos prints): a faixa de cima nasce de uma fonte `color`
+   do ffmpeg, que é infinita; sem duração, o vídeo de saída não acaba e o
+   `-shortest` não salva. Medido: 37 min e 160 MB para um vídeo de 35 s,
+   ainda rodando (frame 8403 aos 4m40s de saída na replay). É da Etapa 4; o
+   teste da esteira exporta sem divisão e por isso não viu.
+
+E o agente recusava coisas que as ferramentas fazem ("modo caixa no @ com
+fundo vermelho" é `ajustar_camada(id="marca", estilo="caixa",
+cor_fundo="vermelho")`), perguntava o tamanho do silêncio toda vez, e não
+tinha como mostrar resultados de pesquisa, tirar print de manchete, mostrar
+como ficou nem receber uma imagem arrastada.
+
+### Alteração
+
+**Parte 1, qualidade**
+- `frontend/src/relogio.js`: o Preview anota os tempos que o vídeo reportou;
+  um `tempoAtual` que veio do vídeo nunca vira busca. `Palco.jsx`:
+  `fundoPalco` memorizado, `try/catch` no compositor (volta o vídeo cru com a
+  frase), `decidirRecorte` (máscara vazia nos 30 primeiros quadros → CPU →
+  vídeo cru + aviso), e o zoom aplicado no canvas com a mesma conta do
+  `zoompan` (preview = MP4 com cenário).
+- Cortes invisíveis: `motor/emendas.py` ↔ `frontend/src/emendas.js`
+  (`casos/emendas.json`, 18 casos): emenda sempre entre palavras com folga,
+  respiro de frase fica, remoção com fala dentro é respeitada, toco mudo
+  < 0,5 s some, a remoção só encolhe. Intensidades leve/normal/agressiva
+  (seletor nos painéis Áudio e Edição automática; `intensidade` em
+  `cortar_silencios`). Pausas da transcrição entram como candidatas junto
+  com o áudio (`silencios_com_transcricao`). Zoom alternado 1,07 nos blocos
+  ímpares (`auto.zoom_alternado`, ligado por padrão), seco, nos dois
+  pipelines e no preview.
+- `cenarios.nao_serve_de_cenario`: manchete, card, print e motion são
+  recusados como cenário, com a ferramenta certa na frase.
+- `remotion.tamanho_mb_em_cache()`: medição em thread, 10 min de validade,
+  invalidada ao instalar/podar; aquecida no startup.
+- `backend/agente/sem_janela.py`: `anyio.open_process` embrulhado com
+  `CREATE_NO_WINDOW` no import de `sessao`.
+- Esc fecha qualquer modal (`App.FecharComEsc`).
+- `dividir.py`: as fontes `color` da faixa ganham `d=duração+1` e o overlay
+  da faixa `shortest=1`; a replay do mesmo filtergraph acabou em 18,8 s.
+
+**Parte 2, agente conversacional**
+- Prompts (`_agente/PROMPT.md`, `prompt.SISTEMA_CHAT`): conversa ≠ edição
+  (pergunta responde sem editar e termina com "quer que eu faça?"), pergunta
+  só quando ambíguo de verdade, "nada é não dá" dentro das ferramentas,
+  cortes invisíveis, pesquisa com cards, print com moldura, imagem como
+  cenário, "joga para a direita" encolhe e move sem perguntar. Segurança e
+  regras visuais ficaram como a cliente escreveu.
+- `mostrar_resultados`: cards numerados (miniatura og:image, título, veículo,
+  data, link, botão "usar"); `print_manchete`: chrome-headless-shell do
+  Remotion via CDP (Node 24, `_agente/print_pagina.mjs`), recorta o bloco do
+  h1 sem anúncios, grava em midia/ com manifesto; quadro automático no chat
+  depois de cada mudança visual (`agente/miniaturas.py`); imagem arrastada,
+  colada ou escolhida no chat entra em midia/ e vai no pedido; markdown
+  mínimo (negrito, links, listas) no chat; histórico guarda cards e quadros e
+  a sessão do SDK é retomada ao reabrir o projeto.
+
+### Validação
+
+Medido antes/depois (projeto da cliente copiado para `_tmp/base_qualidade`):
+
+| | antes | depois |
+|---|---|---|
+| buscas no `<video>` em 6 s de reprodução com cenário | 12 (11 para trás) | 3 (2 são os cortes) |
+| `/api/config` | 1,8–2,4 s | 25 ms frio, 18 ms quente |
+| emendas do projeto em respiro de frase | 6 de 6 | normal: 0; agressiva: 2, com folga 0,07–0,09 s |
+| print da manchete (ND+) | não existia | 7,2 s, 667×400, título + subtítulo + data, sem anúncio |
+
+Teste de uso real (`frontend/e2e-real/uso-real.spec.js`, app de verdade,
+API de verdade, `_relatorios/uso-real-2026-10-12/`, prints + `log.txt`):
+importar o vídeo (2,0 min com Fazer tudo); tocar o preview inteiro: 35,5 s
+de relógio para 35,4 s de vídeo, 1 busca para 1 corte, 0 amostras escuras
+de 71, 0 paradas; as 7 conversas com a API real, sem nenhum erro no chat:
+(1) sugestões sem editar, (2) 8 cards de notícias, (3) "usa a segunda" →
+card ND+ de 5,8 a 10 s no trecho "começa o período", (4) print com moldura
+(`print_f9b8e48d.png`, `card_noticia/print`), (5) aumenta 20 % → diminui
+15 % → "joga para a direita" (explicou que não cabia e ofereceu encolher;
+7 quadros de "como ficou" no chat), (6) foto do Fórum de Niterói
+(Wikimedia Commons, Estela Neto, CC BY-SA 4.0, no manifesto) como cenário,
+(7) depois de fechar e reabrir o projeto, a explicação do tempo cita a
+transcrição (5,8 s "começa o período"). Três modelos aplicados (Jurídico
+premium, Notícia urgente, Minimalista) com o card e as divisões certas;
+Configuração abre em 311–338 ms e fecha com Esc; Editar com IA entra e sai
+com o vídeo visível. Exportação depois da correção da faixa: 3,9 min de ponta a ponta, `final.mp4` de 35,37 s, 1080×1920 H.264/AAC, 50 MB, com o card da notícia na tela dividida aos 8 s (`final-8s.png`).
+
+Bateria: Python 799 passados e 9 pulados (28 testes novos: emendas, cortes invisíveis na rota e na ferramenta, janela do agente, Configuração rápida, card ≠ cenário, pesquisa/print/quadro, conversa), Vitest 285 (emendas, relógio, recorte, zoom alternado, markdown), oxlint 29 avisos (28 antes, nenhum erro).
+
+### Pendência
+
+- **Parte 3 (redesenho)** espera a aprovação da tela estática
+  `_relatorios/redesenho-2026-10-12/proposta.html`; nada dela foi
+  implementado além do Esc nos modais.
+- "Joga para a direita" num card de 80 % de largura: o agente explicou e
+  ofereceu encolher em vez de fazer; o prompt agora manda encolher e mover
+  na mesma chamada, mas isso ainda não foi medido com a API real.
+- A versão "1.2.2 pela esteira" já existe publicada (v1.2.2, 12/10); a
+  próxima tag será **v1.2.3**, só depois da Parte 3 aprovada e aplicada.
+- Tela dividida com o card no tamanho máximo: a borda de cima do card sai
+  da faixa (o próprio agente viu e reduziu); vale um teto de altura do card
+  por faixa.
+
+### Checklist de 5 minutos
+
+1. Abra o Vídeo saidinha, aba Fundo → Cenário → Escritório lounge: a pessoa
+   aparece recortada sobre o escritório, e dar play não trava nem volta.
+2. Aba Áudio → Remover silêncios → Intensidade "Agressiva" → Medir: só as
+   pausas longas saem, nenhuma emenda cai no meio de palavra; dê play e
+   ouça as emendas.
+3. Engrenagem: a Configuração abre na hora; Esc fecha.
+4. Editar com IA: "Oi, o que dá pra melhorar nesse vídeo?" (só sugestões);
+   "Pesquisa notícias sobre a saidinha de outubro de 2026 e me mostra"
+   (cards numerados com miniatura); "Usa a segunda e coloca quando eu falar
+   disso"; "Tira um print da manchete e põe com moldura"; veja o quadro
+   "como ficou" aparecer no chat.
+5. Arraste uma foto para o chat e peça "coloca atrás de mim"; feche e
+   reabra o projeto e pergunte "por que você colocou a notícia nesse tempo?".

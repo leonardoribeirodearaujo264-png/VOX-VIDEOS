@@ -168,6 +168,9 @@ def test_cortar_silencios_grava_cortes_e_nao_so_o_flag(ctx, monkeypatch):
     """
     monkeypatch.setattr(motor, "silencios",
                         lambda src, db, s: [[3.0, 5.2], [12.8, 14.9]])
+    # 12/10/2026: as pausas da transcricao tambem entram; aqui o que se mede
+    # e o silencio do audio, entao a transcricao fica fora
+    ctx.palavras = []
     resumo, patch = rodar("cortar_silencios", {"minimo_s": 0.5}, ctx)
 
     assert "cortes" in patch, "o patch tem de mexer na timeline, nao so em auto"
@@ -183,9 +186,10 @@ def test_cortar_silencios_grava_cortes_e_nao_so_o_flag(ctx, monkeypatch):
 
 def test_cortar_silencios_sem_silencio_nenhum_da_erro_claro(ctx, monkeypatch):
     monkeypatch.setattr(motor, "silencios", lambda src, db, s: [])
+    ctx.palavras = []           # sem transcricao: nem audio nem pausas
     with pytest.raises(ferramentas.ErroFerramenta) as e:
         rodar("cortar_silencios", {"minimo_s": 0.5}, ctx)
-    assert "0.50s" in str(e.value) and "minimo_s menor" in str(e.value)
+    assert "0.50s" in str(e.value) and "agressiva" in str(e.value)
     assert ctx.p["cortes"] == [], "erro nao pode deixar meia mudanca gravada"
 
 
@@ -500,8 +504,12 @@ def test_toda_ferramenta_do_catalogo_tem_execucao():
 def test_prompt_do_chat_manda_perguntar_e_dar_os_tempos():
     import prompt
     s = prompt.SISTEMA_CHAT
-    assert "PERGUNTE" in s
-    assert "0,8s" in s and "0,3s" in s, "a pergunta tem de ter as opcoes"
+    # 12/10/2026: pergunta so quando for ambiguo de verdade; "corta os
+    # silencios" e intensidade normal sem perguntar (cortes invisiveis)
+    assert "PERGUNTE SÓ QUANDO FOR AMBÍGUO" in s
+    assert "intensidade normal" in s and "sem perguntar" in s
+    assert "CONVERSA E EDIÇÃO SÃO COISAS DIFERENTES" in s
+    assert 'ajustar_camada(id="marca"' in s, "o @ muda de estilo e cor pelo chat"
     assert "m:ss" in s
     for proibido in ("iluminação", "música de fundo", "kit da marca"):
         assert proibido in s, "o prompt tem de continuar negando %s" % proibido

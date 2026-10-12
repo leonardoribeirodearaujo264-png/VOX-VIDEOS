@@ -286,6 +286,7 @@ def podar(t=None, cancelado=None) -> dict:
                            "errado (renderer tem de ser dependency, nao devDependency)", codigo="poda")
     for rel in PODA_PASTAS:
         shutil.rmtree(proj / rel, ignore_errors=True)
+    invalidar_tamanho()
     return {"antes_mb": antes, "depois_mb": _tamanho_mb(pasta() / "node") + _tamanho_mb(proj)}
 
 
@@ -316,6 +317,52 @@ def _tamanho_mb(p: Path) -> int:
         return 0
 
 
+# Tamanho da pasta do Remotion, para a Configuracao -- medido FORA do pedido.
+#
+# `_tamanho_mb(pasta())` percorre ~12 mil arquivos (454 MB): 1,6 s medidos em
+# 12/10/2026, e `/api/config` levava 1,9-2,4 s. Era a "Configuracao demora
+# para abrir". O numero so muda quando se instala, atualiza ou poda; entao
+# ele e calculado numa thread, guardado, e o pedido devolve o que ja se
+# sabe (None na primeira vez, e a tela escreve "calculando").
+VALIDADE_TAMANHO_S = 600.0
+_TAMANHO = {"mb": None, "em": 0.0, "pasta": None, "calculando": False}
+_TRAVA_TAMANHO = threading.Lock()
+
+
+def _medir_tamanho(p: Path) -> None:
+    mb = _tamanho_mb(p)
+    with _TRAVA_TAMANHO:
+        _TAMANHO.update({"mb": mb, "em": time.time(), "pasta": str(p), "calculando": False})
+
+
+def tamanho_mb_em_cache() -> int | None:
+    """O tamanho conhecido da pasta (MB), sem esperar a medicao.
+
+    None enquanto a primeira medicao corre. Uma medicao vencida (mais de
+    VALIDADE_TAMANHO_S) e refeita em segundo plano e, ate terminar, vale o
+    numero antigo.
+    """
+    p = pasta()
+    if not p.exists():
+        return 0
+    with _TRAVA_TAMANHO:
+        mesma = _TAMANHO["pasta"] == str(p)
+        fresco = mesma and (time.time() - _TAMANHO["em"]) < VALIDADE_TAMANHO_S
+        if fresco:
+            return _TAMANHO["mb"]
+        if not _TAMANHO["calculando"]:
+            _TAMANHO["calculando"] = True
+            threading.Thread(target=_medir_tamanho, args=(p,), daemon=True,
+                             name="remotion-tamanho").start()
+        return _TAMANHO["mb"] if mesma else None
+
+
+def invalidar_tamanho() -> None:
+    """Depois de instalar, atualizar ou podar: a proxima consulta remede."""
+    with _TRAVA_TAMANHO:
+        _TAMANHO["em"] = 0.0
+
+
 def estado() -> dict:
     """Para a Configuracao: aceite, pecas, instalacao em curso, chave, contador."""
     import cofre
@@ -344,7 +391,7 @@ def estado() -> dict:
         "chave_disfarcada": cofre.disfarce(chave) if chave else None,
         "composicoes": list(TIPOS), "renders": contador(),
         "versao": REMOTION, "node": NODE_VERSAO,
-        "pasta": str(pasta()), "tamanho_mb": _tamanho_mb(pasta()) if pasta().exists() else 0,
+        "pasta": str(pasta()), "tamanho_mb": tamanho_mb_em_cache(),
         "download_estimado_mb": DOWNLOAD_ESTIMADO_MB,
         "aviso_licenca": AVISO_LICENCA, "link_licenca": LINK_LICENCA,
         "fila": FILA.resumo(),
@@ -572,6 +619,7 @@ def instalar(aceite: bool) -> dict:
             if faltam:
                 raise RuntimeError("instalacao incompleta: falta %s" % ", ".join(faltam))
             shutil.rmtree(dl, ignore_errors=True)
+            invalidar_tamanho()
             return {"ok": True, "node": v, "remotion": REMOTION, "pasta": str(raiz),
                     "tamanho_mb": _tamanho_mb(raiz), "antes_da_poda_mb": poda["antes_mb"]}
         except _Cancelado:

@@ -29,12 +29,19 @@ function criar(ImageSegmenter, fileset, qual) {
   });
 }
 
-export async function carregarSegmentador() {
-  if (segmentador) return segmentador;
+export async function carregarSegmentador(forcar = null) {
+  if (segmentador && (!forcar || forcar === delegado)) return segmentador;
   if (carregando) return carregando;
   carregando = (async () => {
     const { FilesetResolver, ImageSegmenter } = await import("@mediapipe/tasks-vision");
     const fileset = await FilesetResolver.forVisionTasks("/mediapipe");
+    if (forcar === "CPU") {
+      // pedido explicito (Palco: a GPU carregou mas devolve mascara vazia)
+      descartarSegmentador();
+      segmentador = await criar(ImageSegmenter, fileset, "CPU");
+      delegado = "CPU";
+      return segmentador;
+    }
     try {
       segmentador = await criar(ImageSegmenter, fileset, "GPU");
       delegado = "GPU";
@@ -95,6 +102,7 @@ export function segmentarQuadro(seg, video, tMs, destino, borda, contencao) {
   const r = seg.segmentForVideo(video, tMs);
   const conf = r.confidenceMasks?.[0];
   if (!conf) { r.close?.(); return null; }
+  let cobertos = 0;
 
   const w = conf.width, h = conf.height;
   const f = conf.getAsFloat32Array();
@@ -108,6 +116,7 @@ export function segmentarQuadro(seg, video, tMs, destino, borda, contencao) {
     // remapeia em volta do limiar: aperta a transicao sem serrilhar
     let a = (f[i] - lim) / (1 - lim);
     a = a <= 0 ? 0 : a >= 1 ? 1 : a * a * (3 - 2 * a);
+    if (a > 0.5) cobertos++;
     const v = (a * 255) | 0;
     const j = i * 4;
     img.data[j] = v; img.data[j + 1] = v; img.data[j + 2] = v; img.data[j + 3] = 255;
@@ -121,5 +130,36 @@ export function segmentarQuadro(seg, video, tMs, destino, borda, contencao) {
     ctx.filter = "none";
   }
   r.close?.();
-  return destino;
+  return cobertos / f.length;
 }
+
+
+/** Quantos quadros olhar antes de decidir se a mascara esta vindo vazia. */
+export const QUADROS_DECISAO = 30;
+/** Abaixo disto (fracao do quadro) a mascara conta como vazia. */
+export const COBERTURA_MINIMA = 0.002;
+
+/** O recorte esta funcionando de verdade?
+ *
+ *  A GPU pode "carregar" e devolver mascara ZERADA em todo quadro (visto
+ *  com Intel integrada no WebView2): a pessoa some e sobra so o fundo --
+ *  o "preview preto com um retangulo branco" dos prints de 12/10/2026.
+ *  Nenhum erro e lancado, entao a unica pista e a propria mascara.
+ *
+ *  `historico` = cobertura dos primeiros quadros segmentados (fracao do
+ *  quadro acima do limiar). Devolve:
+ *    "esperar"     ainda nao viu quadros suficientes
+ *    "ok"          houve pessoa em algum quadro: segue
+ *    "cpu"         tudo vazio na GPU: tentar o delegado de CPU
+ *    "sem_pessoa"  tudo vazio tambem na CPU: mostrar o video sem recorte
+ *  So os PRIMEIROS quadros entram na conta: mais tarde a pessoa pode sair
+ *  do quadro de verdade, e ai a mascara vazia esta certa. */
+export function decidirRecorte(historico, delegado) {
+  if (!historico || historico.length < QUADROS_DECISAO) return "esperar";
+  if (historico.some((c) => c >= COBERTURA_MINIMA)) return "ok";
+  return delegado === "CPU" ? "sem_pessoa" : "cpu";
+}
+
+export const FRASE_SEM_PESSOA =
+  "O recorte não encontrou ninguém nos primeiros quadros, então o preview mostra " +
+  "o vídeo original, sem o fundo trocado. A exportação recorta no servidor e não é afetada.";

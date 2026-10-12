@@ -273,6 +273,23 @@ _AUTO_NOME = {
 }
 
 
+def _emendas_limpas(plano: dict, projeto: dict, palavras, duracao: float) -> None:
+    """Os cortes do modelo passam pelas regras dos cortes invisiveis
+    (motor/emendas.py): emenda entre palavras, com folga; respiro de frase
+    fica; remocao com fala dentro e respeitada."""
+    if not plano.get("manter"):
+        return
+    import emendas
+    a = (projeto or {}).get("auto") or {}
+    k = emendas.parametros(a.get("corte_intensidade"))
+    fica = emendas.ajustar(plano["manter"], palavras, duracao,
+                           float(a.get("silencio_margem", k["silencio_margem"])),
+                           k["pausa_frase"],
+                           float(a.get("silencio_minimo", k["silencio_minimo"])))
+    if fica:
+        plano["manter"] = [[x, y] for x, y in fica]
+
+
 def validar_plano(bruto: dict, duracao: float) -> tuple[dict, list[str]]:
     """Filtra o plano do modelo. Devolve (plano limpo, o que foi aceito)."""
     plano: dict = {}
@@ -564,6 +581,7 @@ def planejar(projeto: dict, palavras: list[dict], cache: Path | None = None,
     # 25% e a fusao dos trechos que se sobrepoem.
     bruto = {**global_bruto, "manter": _colar_quase_juntos(manter)}
     plano, diz = validar_plano(bruto, duracao)
+    _emendas_limpas(plano, projeto, palavras, duracao)
     diz.insert(0, "analisei o vídeo em %d trechos de até %.0f min"
                   % (len(trechos), SEGMENTO_S / 60.0))
     # Dito na tela, e nao so no log: o cliente precisa saber que parte do
@@ -590,6 +608,7 @@ def _planejar_de_uma_vez(projeto: dict, palavras: list[dict], duracao: float,
               % (duracao, formato, transcricao_compacta(palavras)))
     r = ia.responder(pedido, sistema=sistema, max_tokens=3000)
     plano, diz = validar_plano(_so_json(r.texto), duracao)
+    _emendas_limpas(plano, projeto, palavras, duracao)
     return {"plano": plano, "entendido": diz,
             "resumo": plano.pop("resumo", ""), "uso": _soma_uso([r.resumo()]),
             "trechos": 1}

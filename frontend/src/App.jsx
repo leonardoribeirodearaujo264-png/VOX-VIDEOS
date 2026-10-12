@@ -1052,7 +1052,7 @@ export default function App() {
                 {!projeto ? <Vazio>Nenhum projeto aberto.</Vazio> : (
                   <>
                     {aba === "chat" && (
-                      <PainelChat projeto={projeto} api={api}
+                      <PainelChat projeto={projeto} api={api} palavras={palavras}
                         tempoAtual={tempoAtual} avisar={avisar}
                         aoDesfazer={() => andarHistorico(-1)}
                         aoAplicarProjeto={aplicarDoChat}
@@ -1253,6 +1253,9 @@ export default function App() {
           }} />
       )}
 
+      {/* Esc fecha qualquer modal (Configuracao, exportar, progresso). Medido
+          no teste de uso real de 12/10/2026: a Configuracao so fechava pelo X. */}
+      {modal && <FecharComEsc aoFechar={() => { setModal(null); if (modal === "progresso") setTarefa(null); }} />}
       {modal === "config" && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4"
           onClick={(e) => e.target === e.currentTarget && setModal(null)}>
@@ -1469,3 +1472,14 @@ function Biblioteca({ lista, projeto, abrir, importar, ocupado, setLista }) {
   );
 }
 
+
+/** Ouve Esc enquanto um modal esta aberto. Na fase de captura, para ganhar
+ *  dos atalhos do editor (que ignoram teclas com modal aberto). */
+function FecharComEsc({ aoFechar }) {
+  useEffect(() => {
+    const f = (e) => { if (e.key === "Escape") { e.stopPropagation(); aoFechar(); } };
+    window.addEventListener("keydown", f, true);
+    return () => window.removeEventListener("keydown", f, true);
+  }, [aoFechar]);
+  return null;
+}
