@@ -134,6 +134,17 @@ export const api = {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ versao }),
   }),
+  // versão à mão (CONTRATO-VERSAO-MAO.md): o MESMO projeto entra no modo à
+  // mão partindo de uma versão (devolve o projeto inteiro atualizado) e
+  // "salvar" grava vN com origem "mao" ({versao, rotulo, versoes})
+  modoMao: (id, versao) => j(`/api/projetos/${id}/agente/modo-mao`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ versao }),
+  }),
+  salvarMao: (id) => j(`/api/projetos/${id}/agente/salvar-mao`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: "{}",
+  }),
   elementos3d: () => j("/api/elementos-3d"),
   rosto: (id) => j(`/api/projetos/${id}/rosto`),
 

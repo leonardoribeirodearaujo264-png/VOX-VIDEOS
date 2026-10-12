@@ -28,7 +28,7 @@ import TelaInicio from "./componentes/TelaInicio.jsx";
 import Trilho, { BIBLIOTECAS } from "./componentes/Trilho.jsx";
 import BibliotecaMotion, { useCatalogoMotion } from "./componentes/BibliotecaMotion.jsx";
 import GavetaIA from "./componentes/GavetaIA.jsx";
-import { BarraVersoes, PlayerVersao, TimelineVersao } from "./componentes/VersaoIA.jsx";
+import { BarraModoMao, BarraVersoes, PlayerVersao, TimelineVersao, prepararModoMao } from "./componentes/VersaoIA.jsx";
 import PainelPropriedades from "./componentes/PainelPropriedades.jsx";
 import { caixaLegenda, encaixar as encaixarCamada, uniao as uniaoRosto } from "./arranjo.js";
 import { ModalExportar, ModalProgresso } from "./componentes/ModalExportar.jsx";
@@ -109,6 +109,7 @@ export default function App() {
   const [tempoVersao, setTempoVersao] = useState(0);
   const [alvoVersao, setAlvoVersao] = useState(null);
   const [ajustandoIA, setAjustandoIA] = useState(false);
+  const [salvandoMao, setSalvandoMao] = useState(false);
   const [carregandoLista, setCarregandoLista] = useState(true);
   const [erroLista, setErroLista] = useState(null);
   // trilha de rosto do projeto aberto (motor/rosto.py), para o layout
@@ -327,7 +328,10 @@ export default function App() {
     setVersaoIA(null);
     setEdicaoIA(null);
     setVersoesIA([]);
-    const p = await api.projeto(id);
+    const p0 = await api.projeto(id);
+    // projeto que ficou no modo à mão: as camadas convertidas ganham os
+    // mesmos padrões de quando a pessoa clicou em "Ajustar à mão"
+    const p = p0?.modo_mao ? prepararModoMao(p0) : p0;
     aplicarProjeto(p);
     historico.current = { pilha: [JSON.stringify(p)], pos: 0 };
     sincronizarHistorico();
@@ -534,7 +538,14 @@ export default function App() {
       const t0 = await api.exportar(projeto.id, opc);
       const t = await acompanhar(t0.id, setTarefa, 400);
       setTarefa(t);
-      if (t.estado === "ok") aplicarProjeto(await api.projeto(projeto.id));
+      if (t.estado === "ok") {
+        aplicarProjeto(await api.projeto(projeto.id));
+        // no modo à mão a exportação liga o final.mp4 à versão à mão: a
+        // lista volta sem a marca de "sem render"
+        if (projeto.modo_mao) {
+          api.agenteVersoes(projeto.id).then((d) => setVersoesIA(d.versoes || [])).catch(() => { });
+        }
+      }
     } catch (e) {
       setTarefa({ estado: "erro", erro: e.message, etapas: [] });
     }
@@ -1002,21 +1013,53 @@ export default function App() {
     if (nova) escolherVersaoIA(nova);
   }, [escolherVersaoIA]);
 
+  // Gravação ainda dentro dos 700 ms vai agora: o backend guarda o estado do
+  // editor (modo-mao) ou converte o project.json (salvar-mao) a partir do
+  // DISCO, então o que a pessoa acabou de mexer tem de estar lá antes.
+  const gravarPendente = useCallback(async () => {
+    clearTimeout(timerSalvar.current);
+    const p = pendente.current;
+    if (p) await gravar(p);
+  }, [gravar]);
+
+  // "Ajustar à mão": o MESMO projeto entra no modo à mão partindo da versão
+  // (contrato, seção 2). Sem projeto novo e sem mexer na lista de projetos;
+  // a gaveta da IA fica como estava. O desfazer recomeça aqui, como no abrir:
+  // voltar para antes da conversão misturaria dois estados do projeto.
   const ajustarAMao = useCallback(async (v) => {
     if (!projeto?.id) return;
     setAjustandoIA(true);
     try {
-      const p = await api.ajustarAMao(projeto.id, v);
-      setLista(await api.projetos());
-      setGaveta(null);
-      await abrir(p.id);
-      avisar(`versão ${v} aberta no editor: a legenda voltou a ser camada`);
+      await gravarPendente();
+      const p = prepararModoMao(await api.modoMao(projeto.id, v));
+      setTocando(false); setSelecao(null); setTempoAtual(0);
+      setVersaoIA(null); setEdicaoIA(null);
+      aplicarProjeto(p);
+      historico.current = { pilha: [JSON.stringify(p)], pos: 0 };
+      sincronizarHistorico();
+      setSujo(false);
+      avisar(`modo à mão: partindo da ${v} — mexa nas camadas e salve a versão`);
     } catch (e) {
       avisar("não consegui abrir a versão no editor: " + e.message, "erro");
     } finally {
       setAjustandoIA(false);
     }
-  }, [projeto?.id, abrir, avisar]);
+  }, [projeto?.id, gravarPendente, aplicarProjeto, sincronizarHistorico, avisar]);
+
+  const salvarMao = useCallback(async () => {
+    if (!projeto?.id) return;
+    setSalvandoMao(true);
+    try {
+      await gravarPendente();
+      const r = await api.salvarMao(projeto.id);
+      setVersoesIA(r.versoes || []);
+      avisar(`${r.rotulo || r.versao + " à mão"} salva — exporte para gerar o vídeo`);
+    } catch (e) {
+      avisar("não consegui salvar a versão à mão: " + e.message, "erro");
+    } finally {
+      setSalvandoMao(false);
+    }
+  }, [projeto?.id, gravarPendente, avisar]);
 
   // Esc fecha o que estiver aberto, do mais perto para o mais longe: modal
   // (FecharComEsc), selecao, gaveta da IA, biblioteca. Toda tela tem saida.
@@ -1252,8 +1295,12 @@ export default function App() {
                     aoFechar={() => setComparando(false)} />
                 ) : (
                   <div className="relative flex min-w-0 flex-1 flex-col">
-                    <BarraVersoes versoes={versoesIA} atual={versaoIA} aoEscolher={escolherVersaoIA}
+                    <BarraVersoes versoes={versoesIA} atual={versaoIA} base={projeto.modo_mao?.base}
+                      aoEscolher={escolherVersaoIA}
                       aoEditor={() => setVersaoIA(null)} aoAjustar={ajustarAMao} ajustando={ajustandoIA} />
+                    {!versaoIA && (
+                      <BarraModoMao modo={projeto.modo_mao} aoSalvar={salvarMao} salvando={salvandoMao} />
+                    )}
                     {versaoIA ? (
                       <PlayerVersao versao={versaoIA} tempo={tempoVersao} aoTempo={setTempoVersao} alvo={alvoVersao}
                         url={api.agenteArquivo(projeto.id, `versoes/${versaoIA}/final.mp4`)} />
