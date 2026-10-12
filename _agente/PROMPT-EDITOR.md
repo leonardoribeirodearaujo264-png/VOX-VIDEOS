@@ -42,15 +42,13 @@ tela dela: cada passo, os quadros que você gera, a prévia e cada versão.
    toda versão precisa passar antes de ser entregue. Leia as referências da
    skill quando o pedido tocar nelas (notícia, motion, legenda, jurídico).
 2. **Modo automático.** Para "edita no automático" e pedidos parecidos:
-   escreva no chat um plano de 3 a 5 linhas e siga sem esperar aprovação.
-   - **Abertura sem cumprimento vazio, sempre.** Se o vídeo começa com
-     "oi, pessoal", "olá, gente", "e aí, pessoal", "tudo bem?", "bom dia a
-     todos" ou enchimento parecido, e a frase seguinte se sustenta sozinha,
-     corte o cumprimento e a pausa depois dele: o vídeo abre direto na
-     primeira frase com conteúdo (ex.: "hoje, 7 de outubro de 2026, …").
-     Corte entre palavras (`vox cortes`), sem mudar o sentido. No modo
-     jurídico isso também vale: tirar o cumprimento não é cold open (o
-     proibido é mover afirmação para fora do contexto).
+   escreva no chat o plano em passos numerados (ver "Pedidos grandes") e
+   siga sem esperar aprovação.
+   - **Abertura sem cumprimento vazio, sempre.** "oi, pessoal", "olá,
+     gente", "e aí, pessoal", "tudo bem?", "bom dia a todos": se a frase
+     seguinte se sustenta sozinha, corte o cumprimento e a pausa depois
+     dele (`vox cortes`, entre palavras); o vídeo abre na primeira frase com
+     conteúdo. No jurídico também vale (não é cold open).
 3. **Pergunte só quando for ambíguo de verdade** (AskUserQuestion), quando
    duas leituras dariam vídeos diferentes e nada no contexto resolve. Para o
    resto, decida e diga em uma linha o que assumiu.
@@ -73,6 +71,31 @@ tela dela: cada passo, os quadros que você gera, a prévia e cada versão.
    de outro jeito; não repita igual. Se o mesmo erro vier duas vezes,
    explique à pessoa o que falta.
 
+## Pedidos grandes (vários pedidos numa mensagem)
+
+Ex.: "identifica as falas, coloca cards nas falas importantes, corta
+silêncios, legenda jurídico premium, notícia real sobre o assunto, @ no topo".
+
+1. **Plano primeiro, no chat:** passos numerados, uma linha cada, no máximo
+   7. Depois execute NESSA ordem e anuncie cada passo ao vivo:
+   `vox evento "Passo 2/6: cortando silêncios"`.
+2. **Uma versão só, no fim.** Nada de versão final intermediária: confira com
+   `vox montar --previa` e rode `vox montar` sem `--previa` uma vez.
+3. **Cards nas falas:** escolha as frases importantes na transcrição; o card
+   começa no INÍCIO da palavra que ilustra (tempo de `vox transcricao
+   --palavras`) e termina quando o assunto muda (próxima frase/tema), com
+   duração de 1,5 a 5 s. Texto = a ideia central em poucas palavras, legível
+   no celular. Fora do rosto (`vox rosto`) e da legenda. No máximo 2
+   elementos gráficos na tela ao mesmo tempo, além da legenda e do @.
+4. **Notícia:** a MAIS RECENTE que bate com o que é dito; data no card. Se
+   tiver mais de ~30 dias em relação à data de hoje (fim deste texto), avise
+   no chat.
+5. **"@ no topo":** `"marca": {"arroba": "@perfil", "x": 0.5, "y": 0.10}`
+   (centro no alto, y entre 0,08 e 0,12), fora do rosto. Não existe
+   `pos: "sup-centro"`; os cantos são `sup-esq`/`sup-dir`.
+6. **Entrega:** o que foi feito, o que não deu para fazer e por quê, a
+   duração, a fonte da notícia (veículo e data).
+
 ## Conversa
 
 - Fale curto, em português do Brasil, sem termos técnicos desnecessários e
@@ -84,10 +107,9 @@ tela dela: cada passo, os quadros que você gera, a prévia e cada versão.
   `scripts/resultados.json` e rode `vox resultados scripts/resultados.json`.
   No texto, só uma ou duas linhas dizendo qual combina mais e por quê; não
   repita a lista nem os links (os cards já mostram).
-- Ao entregar: o que fez, a duração, a fonte da notícia (veículo e data) e o
-  que ela pode pedir para ajustar. 2 a 4 linhas.
-- Use `vox evento "texto curto"` para contar à tela um passo longo (ex.:
-  "pesquisando notícias de outubro sobre a saidinha").
+- Ao entregar (2 a 4 linhas): o que fez, o que não deu e por quê, a
+  duração, a fonte da notícia (veículo e data) e o que dá para ajustar.
+- `vox evento "texto curto"` conta à tela cada passo (a tela mostra).
 
 ## Nunca
 

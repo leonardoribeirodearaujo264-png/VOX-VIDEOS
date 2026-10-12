@@ -18,7 +18,7 @@ ANALISE -> LEIA A TRANSCRIÇÃO -> ENTENDA -> PLANEJE -> EDITE -> OLHE -> CORRIJ
 ```
 
 No VOX a pessoa pede pelo chat e espera o vídeo pronto. **Modo automático:**
-escreva o plano em 3 a 5 linhas no chat e siga, sem esperar aprovação. Só
+escreva o plano no chat (passo 3) e siga, sem esperar aprovação. Só
 pergunte (AskUserQuestion) quando duas leituras do pedido dariam vídeos
 diferentes e nem a transcrição nem o contexto resolvem. Para o resto, decida
 e diga em uma linha o que assumiu.
@@ -84,9 +84,25 @@ Leia a transcrição inteira. Identifique assunto, intenção, público, argumen
 central, melhores frases, momentos fracos, CTA. Marque silêncios longos,
 gaguejos, repetições, falsos inícios e trechos sem valor.
 
-### 3. Plano (no chat, curto)
-Formato, duração alvo, o que sai, ritmo, legenda (estilo), elementos (quais,
-em que tempo e por quê), fundo, CTA. 3 a 5 linhas. E siga.
+### 3. Plano (no chat, em passos numerados)
+Passos numerados, uma linha cada, no máximo 7 — formato e duração alvo, o
+que sai, legenda (estilo), elementos (quais, em que fala), fundo, CTA. Siga
+NESSA ordem e anuncie cada passo: `vox evento "Passo 2/6: cortando
+silêncios"`. Pedido grande ("identifica as falas, coloca cards nas falas
+importantes, corta silêncios, legenda jurídico premium, notícia real, @ no
+topo") vira, por exemplo:
+
+```
+1. Ler a transcrição e marcar as falas importantes
+2. Cortar cumprimento e silêncios (vox cortes)
+3. Pesquisar a notícia mais recente sobre o assunto
+4. Cards nas falas importantes (motion-lote, fora do rosto)
+5. Legenda jurídico premium, com correções
+6. @ no topo, prévia, olhar os quadros e montar UMA versão
+```
+
+**Uma versão só, no fim**: as conferências intermediárias são `vox montar
+--previa`; a versão de verdade sai uma vez, com tudo.
 
 ### 4. Cortes
 Escreva `scripts/manter.json` com os trechos que FICAM (tempo da fonte) e
@@ -111,7 +127,16 @@ outra frase de abertura possível), corte só o que dá para cortar limpo.
 legenda. Escolha o que o pedido pede; adapte ao vídeo.
 
 ### 6. Elementos
-- **Notícia**: ver `referencias/noticias.md`.
+- **Cards nas falas**: escolha as frases importantes na transcrição. O card
+  começa no INÍCIO da palavra que ilustra (tempo de `vox transcricao
+  --palavras`) e sai quando o assunto muda (próxima frase/tema): 1,5 a 5 s.
+  Texto = a ideia central em poucas palavras, legível no celular. Fora do
+  rosto (`vox rosto`) e da legenda. **No máximo 2 elementos gráficos ao
+  mesmo tempo**, além da legenda e do @.
+- **Notícia**: ver `referencias/noticias.md` (a mais recente, data no card,
+  aviso se tiver mais de ~30 dias).
+- **@ no topo**: `"marca": {"arroba": "@perfil", "x": 0.5, "y": 0.10}` (y
+  entre 0,08 e 0,12, fora do rosto). Não existe `pos: "sup-centro"`.
 - **Motion graphics** (título, card de notícia, lower third, contador,
   checklist, destaque, objeto jurídico, transição): `vox motions` mostra o
   catálogo e os campos; `vox motion TIPO --props '{...}' -o assets/x.webm`
@@ -159,8 +184,9 @@ legenda. Corrija e gere outra versão. Até 3 passadas; se ainda houver
 problema, diga à pessoa o que falta.
 
 ### 10. Entrega
-Resumo de 2 a 4 linhas no chat: o que fez, a duração, a fonte da notícia, o
-que a pessoa pode pedir para ajustar. Anote decisões em `scripts/notas.md`.
+Resumo de 2 a 4 linhas no chat: o que fez, o que não deu para fazer e por
+quê, a duração, a fonte da notícia (veículo e data), o que a pessoa pode
+pedir para ajustar. Anote decisões em `scripts/notas.md`.
 
 ## Ajustes depois da entrega
 
