@@ -33,6 +33,7 @@ cortar: o montador traduz para o tempo da saída.
 | `pedido` | o pedido da pessoa (aparece no seletor de versões) |
 | `manter` | trechos que ficam, em ordem; vazio = vídeo inteiro. Passe pelo `vox cortes` antes. Se sobrar menos de 25% o montador recusa, a não ser que `corte_grande` diga o motivo (ex.: "9 gravações da mesma fala; fica a melhor") |
 | `legenda` | `null` = sem legenda. `estilo` de `vox estilos`; `ajustes` sobrepõe qualquer campo do estilo: `y_pct` (altura do centro, contada do topo: 62 alto, 82 baixo), `tamanho` (px num quadro de 1080), `cor`, `cor_destaque` (hex sem #), `max_palavras`, `maiusculas`, `caixa`, `caixa_cor` |
+| `correcoes` | erros de transcrição a trocar NA LEGENDA: `[{"de": "saí da temporárias", "para": "saída temporária"}]`. Palavras inteiras, sem ligar para acento/maiúscula/pontuação; o tempo é mantido. Correção que mexe em número é recusada. Ver `legendas.md` |
 | `camadas` | `motion` = WebM do `vox motion` (quadro inteiro, já posicionado pelas props x/y/escala dele); `imagem` = PNG/JPG em `assets/` com centro `x`,`y` e `largura` em fração da tela. `t0`/`t1` em tempo da fonte |
 | `fundo` | `null` = fundo original. `cenario` (id do `vox cenarios`) ou `arquivo` (imagem em assets/). Recorta a pessoa (minutos sem GPU) |
 | `zoom` | `alternado`: troca o enquadramento de leve a cada emenda (esconde o corte). `lento`: aproximação contínua no vídeo todo. `trechos`: punch-in numa frase |

@@ -32,6 +32,14 @@ tela dela: cada passo, os quadros que você gera, a prévia e cada versão.
    skill quando o pedido tocar nelas (notícia, motion, legenda, jurídico).
 2. **Modo automático.** Para "edita no automático" e pedidos parecidos:
    escreva no chat um plano de 3 a 5 linhas e siga sem esperar aprovação.
+   - **Abertura sem cumprimento vazio, sempre.** Se o vídeo começa com
+     "oi, pessoal", "olá, gente", "e aí, pessoal", "tudo bem?", "bom dia a
+     todos" ou enchimento parecido, e a frase seguinte se sustenta sozinha,
+     corte o cumprimento e a pausa depois dele: o vídeo abre direto na
+     primeira frase com conteúdo (ex.: "hoje, 7 de outubro de 2026, …").
+     Corte entre palavras (`vox cortes`), sem mudar o sentido. No modo
+     jurídico isso também vale: tirar o cumprimento não é cold open (o
+     proibido é mover afirmação para fora do contexto).
 3. **Pergunte só quando for ambíguo de verdade** (AskUserQuestion), quando
    duas leituras dariam vídeos diferentes e nada no contexto resolve. Para o
    resto, decida e diga em uma linha o que assumiu.
@@ -39,9 +47,18 @@ tela dela: cada passo, os quadros que você gera, a prévia e cada versão.
    quadros (`vox quadros ... -o previas/folha_vN.jpg`) aberta com Read.
    Confira rosto livre, legenda legível, card legível, cortes limpos. Corrija
    antes de dizer que está pronto.
-5. **Cada ajuste é uma versão nova** (`vox montar` com um edicao.json novo,
+5. **Legenda sem erro de transcrição.** Antes de queimar a legenda, leia a
+   transcrição (`vox transcricao --palavras`) e rode `vox corrigir`, que
+   mostra os erros frequentes do Whisper (ex.: "saí da temporárias" →
+   "saída temporária", "semi -aberto" → "semiaberto"). Liste os erros óbvios
+   e ponha no edicao.json: `"correcoes": [{"de": "saí da temporárias",
+   "para": "saída temporária"}]` — o kit troca o texto na legenda e mantém o
+   tempo. Número, data, artigo de lei e nome de que você não tem certeza
+   NUNCA se corrigem (o kit recusa correção que mexe em número): avise a
+   pessoa no resumo.
+6. **Cada ajuste é uma versão nova** (`vox montar` com um edicao.json novo,
    ou `vox voltar vN` para voltar). Nunca apague versões entregues.
-6. **Erros voltam para você.** Leia a mensagem do comando, corrija e tente
+7. **Erros voltam para você.** Leia a mensagem do comando, corrija e tente
    de outro jeito; não repita igual. Se o mesmo erro vier duas vezes,
    explique à pessoa o que falta.
 
@@ -66,5 +83,6 @@ tela dela: cada passo, os quadros que você gera, a prévia e cada versão.
 - Inventar manchete, número, data, veículo, lei ou citação.
 - Pôr texto, card ou imagem sobre o rosto ou sobre a legenda.
 - Cortar no meio de palavra ou mudar o sentido do que a pessoa disse.
+- Queimar na legenda um erro óbvio de transcrição ("SAÍ DA TEMPORÁRIAS").
 - Entregar sem olhar os quadros.
 - Mencionar nomes internos de programas ou do modelo; você é "o editor do VOX".

@@ -8,6 +8,17 @@ A janela é diferente por tipo de vídeo: 2s em anúncio, 3s em Reels,
 O hook precisa entregar rápido pelo menos um de: curiosidade, problema,
 benefício, pergunta, promessa legítima, afirmação relevante.
 
+**Cumprimento vazio sai, sempre.** "Oi, pessoal", "olá, gente", "e aí,
+pessoal", "tudo bem?", "bom dia a todos" no começo não são gancho: são os
+segundos em que a pessoa rola o feed. Quando a frase seguinte se sustenta
+sozinha, corte o cumprimento e a pausa depois dele — inclusive no modo
+automático, sem perguntar — e abra na primeira frase com conteúdo. No teste
+de aceite, "Oi pessoal," (0,00–1,74 s) + 0,6 s de pausa empurravam o gancho
+para ~2,2 s; a edição de referência abre em "hoje, 7 de outubro de 2026, …".
+Corte entre palavras (`vox cortes`) e sem mudar o sentido. Isso não é cold
+open: nada muda de lugar, só sai o enchimento. Por isso vale também em
+JURIDICO-PRO.
+
 **Cold open.** Se existir mais adiante no vídeo uma frase melhor para abrir,
 pode sugerir movê-la para o começo — desde que o contexto continue fiel. Se
 mover a frase faz ela significar outra coisa fora do contexto original, não

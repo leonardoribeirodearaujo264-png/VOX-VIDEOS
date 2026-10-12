@@ -43,6 +43,10 @@ a receber" isolado da condição que a antecede vira promessa falsa.
 Se o material tem um hook fraco, o caminho é gravar um hook novo — não
 recortar um.
 
+Tirar o cumprimento vazio do começo ("oi, pessoal", "tudo bem?") NÃO é cold
+open e é obrigatório: nada muda de lugar, o vídeo só abre na primeira frase
+com conteúdo.
+
 ## Estética
 
 Elegante, séria, moderna, confiável, institucional, premium.

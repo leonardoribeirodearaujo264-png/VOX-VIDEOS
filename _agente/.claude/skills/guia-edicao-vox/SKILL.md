@@ -29,6 +29,10 @@ saída de cada camada em `saida_t0`/`saida_t1`).
 - Contraste: texto claro com contorno/sombra ou caixa; nunca branco sobre
   parede branca sem contorno.
 - Altura: abaixo do queixo, acima dos 20% de baixo.
+- Texto certo: nada de erro de transcrição na tela ("SAÍ DA TEMPORÁRIAS").
+  Rode `vox corrigir`, ponha os erros óbvios em `correcoes` no edicao.json
+  e leia as notas da montagem. Número, data, artigo e nome incerto não se
+  corrigem: avise a pessoa.
 
 ## 4. Cards legíveis no celular
 - Título do card com letra ≥ 48 px num quadro de 1080 (o `card_noticia` já
@@ -36,8 +40,14 @@ saída de cada camada em `saida_t0`/`saida_t1`).
 - No máximo ~12 palavras no título visível; ≥ 3 s na tela.
 
 ## 5. Gancho nos 3 primeiros segundos
-- A primeira frase precisa dizer por que assistir. Corte o "oi, pessoal, tudo
-  bem" se houver frase melhor logo depois — sem tirar nada de contexto.
+- A primeira frase precisa dizer por que assistir.
+- **Cumprimento vazio na abertura sai, sempre** — também no automático:
+  "oi, pessoal", "olá, gente", "e aí, pessoal", "tudo bem?", "bom dia a
+  todos", junto com a pausa depois, quando a frase seguinte se sustenta
+  sozinha. Confira no quadro de 0 s e na transcrição da versão: a primeira
+  palavra falada já é conteúdo ("hoje, 7 de outubro de 2026, …"), não
+  "oi, pessoal". Corte entre palavras, sem mudar o sentido. No jurídico
+  vale igual (não é cold open; cold open é mover afirmação de lugar).
 - Algo acontece visualmente no começo (título curto, zoom, card).
 
 ## 6. Notícia sempre com fonte real
