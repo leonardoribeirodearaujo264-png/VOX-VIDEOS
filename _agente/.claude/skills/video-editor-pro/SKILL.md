@@ -93,6 +93,18 @@ Escreva `scripts/manter.json` com os trechos que FICAM (tempo da fonte) e
 alinhe: `vox cortes scripts/manter.json` (devolve os trechos ajustados entre
 palavras). Use o resultado em `manter`.
 
+**Cumprimento vazio na abertura sai, sempre** (no modo automático também):
+"oi, pessoal", "olá, gente", "e aí, pessoal", "tudo bem?", "bom dia a
+todos" e enchimento parecido no começo, junto com a pausa depois, quando a
+frase seguinte se sustenta sozinha. O vídeo abre na primeira frase com
+conteúdo. Exemplo do teste de aceite: "Oi pessoal," (0,00–1,74 s) + 0,6 s de
+pausa atrasavam o gancho para ~2,2 s; o certo é abrir em "hoje, 7 de outubro
+de 2026, …". O corte é entre palavras (`vox cortes`) e não muda o sentido.
+No modo jurídico também vale: tirar o cumprimento não é cold open — o
+proibido é mover uma afirmação para fora do contexto em que foi dita. Se o
+cumprimento faz parte da frase ("oi, pessoal, hoje eu…" sem pausa e sem
+outra frase de abertura possível), corte só o que dá para cortar limpo.
+
 ### 5. Estilo
 `vox modelos` lista os guias de estilo (cores, fontes, ritmo, regras);
 `vox modelos juridico-premium` mostra um. `vox estilos` lista os estilos de
@@ -110,14 +122,31 @@ legenda. Escolha o que o pedido pede; adapte ao vídeo.
   lista a biblioteca licenciada; `"fundo": {"cenario": "escritorio-lounge"}`
   ou uma imagem baixada. O recorte leva alguns minutos sem GPU.
 
-### 7. Montagem
+### 7. Legenda — o texto antes de queimar
+O Whisper erra palavras em português, e o que ele erra vai para a tela.
+Antes de montar:
+1. Leia a transcrição do trecho que fica (`vox transcricao --palavras`).
+2. Rode `vox corrigir`: mostra os erros frequentes do Whisper que ele
+   achou (ex.: "saí da temporárias" → "saída temporária", "semi -aberto" →
+   "semiaberto"). Confira cada sugestão pelo contexto.
+3. Liste os erros óbvios e grave no edicao.json:
+   `"correcoes": [{"de": "saí da temporárias", "para": "saída temporária"}]`.
+   O kit troca o texto na legenda, mantém o tempo e anota cada correção
+   (aplicada, não encontrada ou recusada) — leia as notas.
+4. **Número, data, artigo, valor e nome de que você não tem certeza nunca
+   se corrigem** (o kit recusa correção que mexe em número): mantenha o
+   original e avise a pessoa no resumo.
+
+Detalhes em `referencias/legendas.md`.
+
+### 8. Montagem
 Escreva `scripts/edicao.json` (formato em `referencias/edicao-json.md`) e:
 ```powershell
 vox montar scripts/edicao.json --previa   # 540 px, rápido, em previas/: para olhar
 vox montar scripts/edicao.json            # a versão de verdade em versoes/vN/
 ```
 
-### 8. Revisão — obrigatória
+### 9. Revisão — obrigatória
 ```powershell
 vox qc versoes/v1/final.mp4 --duracao 33.2
 vox quadros versoes/v1/final.mp4 "1,4.5,8,12,20" -o previas/folha_v1.jpg
@@ -128,7 +157,7 @@ manchete com veículo e data? Escolha os instantes onde há elemento, emenda e
 legenda. Corrija e gere outra versão. Até 3 passadas; se ainda houver
 problema, diga à pessoa o que falta.
 
-### 9. Entrega
+### 10. Entrega
 Resumo de 2 a 4 linhas no chat: o que fez, a duração, a fonte da notícia, o
 que a pessoa pode pedir para ajustar. Anote decisões em `scripts/notas.md`.
 
@@ -155,7 +184,7 @@ Nunca invente lei, artigo, jurisprudência, prazo, valor ou decisão, e nunca
 
 - `referencias/criterios-editoriais.md` — hook, storytelling, retenção, ritmo, zoom, B-roll, transições, design
 - `referencias/edicao-json.md` — o formato do edicao.json
-- `referencias/legendas.md` — estilos, ajustes, safe zones, legibilidade
+- `referencias/legendas.md` — estilos, ajustes, safe zones, legibilidade, correção do texto (`correcoes`)
 - `referencias/motion.md` — o catálogo do `vox motion`, posição, duração, Python/Pillow
 - `referencias/noticias.md` — notícia real: pesquisar, conferir, print, card com fonte
 - `referencias/audio.md` — normalizar, reduzir ruído, melhorar voz

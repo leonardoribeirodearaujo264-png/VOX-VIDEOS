@@ -28,6 +28,38 @@ o ASS no tempo da saída e queima por último; gera também `legenda.srt`.
 - 2 a 4 palavras por bloco no vertical; texto que se lê no celular.
 - Destaque só no que importa (número, prazo, nome, conceito): se tudo está
   destacado, nada está.
-- O Whisper erra nomes, números e termos jurídicos. Leia a transcrição; se
-  uma palavra está errada e você tem CERTEZA do certo pelo contexto, avise a
-  pessoa no resumo (a correção da transcrição é feita por ela no editor).
+
+## Correção do texto (erros de transcrição)
+
+O Whisper erra palavras em português — junta ou separa sílabas, erra termos
+jurídicos — e a legenda queima o erro. Caso real: a fala "saída temporária"
+virou as palavras "saí" "da" "temporárias", e a legenda saiu "SAÍ DA
+TEMPORÁRIAS". Antes de queimar a legenda:
+
+1. Leia a transcrição do trecho que vai ao ar (`vox transcricao --palavras`).
+2. Rode `vox corrigir`: lista os erros frequentes que ele encontrou, com o
+   tempo e o motivo. É sugestão; confira cada uma pelo contexto (singular
+   ou plural, por exemplo).
+3. Ponha os erros óbvios no edicao.json:
+
+```json
+"correcoes": [
+  {"de": "saí da temporárias", "para": "saída temporária"},
+  {"de": "semi -aberto", "para": "semiaberto"}
+]
+```
+
+Como o kit aplica:
+- procura a sequência de palavras inteiras, sem ligar para maiúscula,
+  acento ou pontuação (nunca troca pedaço de palavra); troca todas as vezes;
+- divide o tempo do trecho original entre as palavras novas (o começo e o
+  fim ficam iguais, a legenda continua sincronizada);
+- mantém a pontuação do fim ("temporárias," → "temporária,") e o destaque;
+- anota cada correção: aplicada (quantas vezes, onde), **não encontrada**
+  (copie o texto exato da transcrição) ou **recusada**.
+
+**Nunca se corrige** número, data, artigo de lei, prazo, valor nem nome de
+que você não tem certeza. O kit recusa toda correção em que os números do
+`de` e do `para` não são iguais ("artigo 51" → "artigo 52", "sete" → "7").
+Nesses casos mantenha o original e avise a pessoa no resumo, com o tempo
+(ex.: "aos 19,4 s você cita o artigo 51 do CDC; confirme").
