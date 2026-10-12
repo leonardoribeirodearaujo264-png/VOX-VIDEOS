@@ -142,9 +142,15 @@ def _srt(palavras: list[dict], destino: Path, por_bloco: int = 4) -> None:
     destino.write_text("\n".join(linhas), encoding="utf-8")
 
 
-def montar(trab: Path, arquivo: Path, previa: bool = False, avisar=None, destino: Path | None = None) -> dict:
+def montar(trab: Path, arquivo: Path, previa: bool = False, avisar=None, destino: Path | None = None,
+           codificacao: dict | None = None) -> dict:
     """`destino`: renderiza nessa pasta (exportacao de uma versao que ja existe),
-    sem criar vN nova e sem reaproveitar sem_legenda antigo."""
+    sem criar vN nova e sem reaproveitar sem_legenda antigo.
+
+    `codificacao` (so com `destino`): {"fps": N ou None, "video": [args do
+    encoder]} -- a exportacao com FPS/qualidade escolhidos na tela. O video sai
+    da FONTE numa passada so (legenda e FPS no mesmo filtro), sem intermediario:
+    uma geracao de codificacao, nao duas."""
     import composicao
     import motor
     import tempo
@@ -270,7 +276,8 @@ def montar(trab: Path, arquivo: Path, previa: bool = False, avisar=None, destino
     try:
         return _render(trab, ed, pj, q, src, dur, fps, formato, larg, alt, blocos, pngs, motions, resolvidas,
                        caminho_matte, caminho_fundo, ganho, m, vdir, previa, avisar,
-                       reaproveitar=destino is None)
+                       reaproveitar=destino is None,
+                       codificacao=codificacao if destino is not None else None)
     except BaseException:
         # versao que nao terminou nao fica pela metade na pasta
         if criada and not previa:
@@ -279,7 +286,8 @@ def montar(trab: Path, arquivo: Path, previa: bool = False, avisar=None, destino
 
 
 def _render(trab, ed, pj, q, src, dur, fps, formato, larg, alt, blocos, pngs, motions, resolvidas,
-            caminho_matte, caminho_fundo, ganho, m, vdir, previa, avisar, reaproveitar: bool = True) -> dict:
+            caminho_matte, caminho_fundo, ganho, m, vdir, previa, avisar, reaproveitar: bool = True,
+            codificacao: dict | None = None) -> dict:
     import caminhos
     import motor
     import tempo
@@ -315,6 +323,17 @@ def _render(trab, ed, pj, q, src, dur, fps, formato, larg, alt, blocos, pngs, mo
         segundos = round(time.time() - t0, 1)
         return _fechar_versao(trab, ed, pj, tempo, blocos, dur, formato, larg, alt, resolvidas, final, final,
                               ass, marca_png, vdir, previa, segundos, avisar, None)
+    if codificacao is not None:
+        # exportacao com FPS/qualidade da tela: uma passada da fonte ao final
+        _render_imagem(q, src, marca_png, blocos, larg, alt, caminho_matte, caminho_fundo, ganho, pngs, motions,
+                       fps, False, final, vdir, avisar, ass=ass, codificacao=codificacao)
+        try:
+            motor.exigir_mp4_compativel(final)
+        except RuntimeError as e:
+            raise ErroMontar(str(e))
+        segundos = round(time.time() - t0, 1)
+        return _fechar_versao(trab, ed, pj, tempo, blocos, dur, formato, larg, alt, resolvidas, final, final,
+                              ass, marca_png, vdir, False, segundos, avisar, None)
     if reuso is not None:
         avisar("passo", "so a legenda mudou: reaproveitando o video da %s" % reuso.parent.name)
         _ligar(reuso, sem_leg)
@@ -373,7 +392,7 @@ def _filtro_ass(ass: Path) -> str:
 
 
 def _render_imagem(q, src, marca_png, blocos, larg, alt, caminho_matte, caminho_fundo, ganho, pngs, motions,
-                   fps, previa, sem_leg, vdir, avisar, ass=None) -> None:
+                   fps, previa, sem_leg, vdir, avisar, ass=None, codificacao: dict | None = None) -> None:
     import caminhos
     import grafo
     import motor
@@ -388,13 +407,23 @@ def _render_imagem(q, src, marca_png, blocos, larg, alt, caminho_matte, caminho_
     if previa:
         # a legenda (so na previa) entra aqui, no tamanho da tela, antes de reduzir
         filtros += ";[v]%sscale=540:-2[vp]" % ((_filtro_ass(ass) + ",") if ass is not None else "")
-    args += ["-filter_complex", filtros, "-map", "[vp]" if previa else "[v]"]
+    saida_v = "[vp]" if previa else "[v]"
+    if codificacao is not None and not previa:
+        fim = ([_filtro_ass(ass)] if ass is not None else []) + (
+            ["fps=%s" % codificacao["fps"]] if codificacao.get("fps") else [])
+        if fim:
+            filtros += ";[v]%s[vo]" % ",".join(fim)
+            saida_v = "[vo]"
+    args += ["-filter_complex", filtros, "-map", saida_v]
     if tem_audio:
         args += ["-map", "[a]", "-c:a", "aac", "-b:a", "192k", *motor.AUDIO_SAIDA]
     # intermediario de alta qualidade e rapido (medido: medium 108 s x veryfast 24 s
     # para 35 s de video neste i5; tamanho igual); a legenda e queimada por cima
-    args += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "26" if previa else "16",
-             "-pix_fmt", "yuv420p", "-profile:v", "high", "-shortest", "-movflags", "+faststart", str(sem_leg)]
+    if codificacao is not None and not previa:
+        args += [*codificacao["video"], "-shortest", "-movflags", "+faststart", str(sem_leg)]
+    else:
+        args += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "26" if previa else "16",
+                 "-pix_fmt", "yuv420p", "-profile:v", "high", "-shortest", "-movflags", "+faststart", str(sem_leg)]
     avisar("passo", "renderizando %s" % ("a previa" if previa else "a versao %s" % vdir.name))
     r = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace",
                        cwd=str(vdir), env=motor.ENV, creationflags=caminhos.SEM_JANELA, timeout=7200)

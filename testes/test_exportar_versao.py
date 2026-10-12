@@ -133,6 +133,90 @@ def test_exportar_versao_fora_do_padrao_renderiza_de_novo_pelo_kit(tmp_path, mon
     assert t["estado"] == "erro" and "esperado H.264 yuv420p e AAC 48 kHz" in t["erro"], t
 
 
+def test_exportar_versao_com_opcoes_iguais_copia(tmp_path, monkeypatch):
+    """Exportacao (C): FPS original (ou o mesmo da versao) e qualidade alta
+    mantem a copia rapida, sem render."""
+    backend, c, d, trab = _pronto(tmp_path, monkeypatch)
+    _lavfi(trab / "versoes" / "v3" / "final.mp4")                 # 10 fps
+    monkeypatch.setattr(backend, "_kit_montar", lambda: (_ for _ in ()).throw(AssertionError("nao renderiza")))
+    for opc in ({"fps": None, "qualidade": "alta", "hardware": "auto"},
+                {"fps": 10, "qualidade": None, "hardware": "auto"}):
+        r = c.post("/api/projetos/p1/agente/exportar-versao", json={"versao": "v3", **opc})
+        assert r.status_code == 200, r.text
+        t = _esperar(r.json()["id"])
+        assert t["estado"] == "ok", t
+        res = t["resultado"]
+        assert res["versao"] == "v3" and res["copiou"] is True and res["qualidade"] == "alta"
+        assert "fps" in res and res["fps_pedido"] is None
+    assert (d / "renders" / "final.mp4").read_bytes() == (trab / "versoes" / "v3" / "final.mp4").read_bytes()
+    assert c.post("/api/projetos/p1/agente/exportar-versao",
+                  json={"versao": "v3", "qualidade": "ultra"}).status_code == 400
+
+
+def test_exportar_versao_com_fps_e_qualidade_renderiza_da_fonte(tmp_path, monkeypatch):
+    """FPS 24 / qualidade maxima: renderiza da FONTE pelo kit (nunca recodifica
+    o final.mp4 da versao) passando o FPS e o CRF 18 do motor."""
+    backend, c, d, trab = _pronto(tmp_path, monkeypatch)
+    _lavfi(trab / "versoes" / "v3" / "final.mp4")
+    monkeypatch.setattr(backend.motor, "capacidades", lambda: {"escolhido": "libx264", "hardware": []})
+    pego = {}
+
+    class Kit:
+        ErroMontar = RuntimeError
+
+        @staticmethod
+        def montar(trab_, arquivo, destino=None, codificacao=None, **k):
+            pego.update(arquivo=Path(arquivo), destino=destino, codificacao=codificacao)
+            _lavfi(Path(destino) / "final.mp4")
+
+    monkeypatch.setattr(backend, "_kit_montar", lambda: Kit)
+    r = c.post("/api/projetos/p1/agente/exportar-versao",
+               json={"versao": "v3", "fps": 24, "qualidade": "maxima", "hardware": "auto"})
+    t = _esperar(r.json()["id"])
+    assert t["estado"] == "ok", t
+    cod = pego["codificacao"]
+    assert pego["arquivo"].parent.name == "v3" and pego["destino"] is not None
+    assert cod["fps"] == 24
+    v = cod["video"]
+    assert v[v.index("-crf") + 1] == "18" and v[v.index("-c:v") + 1] == "libx264"
+    assert v[v.index("-pix_fmt") + 1] == "yuv420p"
+    res = t["resultado"]
+    assert res["versao"] == "v3" and res["fps_pedido"] == 24 and res["qualidade"] == "maxima"
+    assert res["copiou"] is False
+    assert motor.problemas_mp4(d / "renders" / "final.mp4") == []
+
+
+def test_kit_codificacao_numa_passada(tmp_path, monkeypatch):
+    """O kit com `codificacao`: legenda + fps no mesmo filtro e os args do
+    encoder escolhido (sem o intermediario CRF 16)."""
+    import montar
+    vistos = {}
+
+    class R:
+        returncode = 0
+        stderr = ""
+
+    def falso_run(args, **k):
+        vistos["args"] = args
+        Path(args[-1]).write_bytes(b"x")
+        return R()
+
+    monkeypatch.setattr(montar.subprocess, "run", falso_run)
+    monkeypatch.setattr(motor, "filtro_audio", lambda *a, **k: "[0:a]anull[a]")
+    import grafo
+    monkeypatch.setattr(grafo, "montar", lambda *a, **k: ([], "[0:v]null[v]", None))
+    q = {"video": {"tem_audio": True}}
+    cod = {"fps": 24, "video": motor.params_encoder("maxima", "libx264")}
+    montar._render_imagem(q, tmp_path / "f.mov", None, None, 1080, 1920, None, None, None, {}, {},
+                          30.0, False, tmp_path / "final.mp4", tmp_path, lambda *a, **k: None,
+                          ass=tmp_path / "l.ass", codificacao=cod)
+    a = vistos["args"]
+    filtros = a[a.index("-filter_complex") + 1]
+    assert filtros.endswith(",fps=24[vo]") and "ass=" in filtros
+    assert a[a.index("-map") + 1] == "[vo]"
+    assert a[a.index("-crf") + 1] == "18" and "16" not in a[a.index("-crf") + 1]
+
+
 def test_etapas_da_exportacao_com_acento():
     import app as backend
     assert "Conferindo as configurações" in backend.ETAPAS_EXPORTAR
