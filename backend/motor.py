@@ -688,7 +688,58 @@ def ass_do_projeto(p: dict, transcript: Path, destino: Path,
     r = ferramenta("caption_styles", *args)
     if r.returncode != 0 or not destino.exists():
         raise RuntimeError("legenda falhou: " + (r.stderr or "")[-700:])
+    sem_sobreposicao(destino)
     return destino
+
+
+def _ass_t(s: str) -> float:
+    h, m, rest = s.strip().split(":")
+    return int(h) * 3600 + int(m) * 60 + float(rest)
+
+
+def _ass_fmt(t: float) -> str:
+    cs = int(round(max(0.0, t) * 100))
+    return "%d:%02d:%02d.%02d" % (cs // 360000, cs // 6000 % 60, cs // 100 % 60, cs % 100)
+
+
+def sem_sobreposicao(ass: Path) -> int:
+    """O fim de cada evento da legenda nunca passa do inicio do seguinte.
+
+    O caption_styles comeca cada bloco 60 ms antes da 1a palavra (entrada com
+    fade) e o fechar_buracos estica o bloco anterior ate o inicio da proxima
+    palavra: os dois ficavam 0,06 s na tela juntos, no mesmo lugar, e o
+    quadro saia "CUMPTERACESSO A ESSEPARA" (18,5 s, 12/10/2026). Vale para
+    todo ASS gerado aqui (exportacao do app e versoes do agente). Eventos que
+    comecam no MESMO instante (caixa + texto) nao se tocam. Devolve quantos
+    fins foram cortados."""
+    linhas = ass.read_text(encoding="utf-8-sig").splitlines()
+    eventos = []   # (indice, camada, estilo, ini, fim, campos)
+    for i, l in enumerate(linhas):
+        if not l.startswith("Dialogue:"):
+            continue
+        campos = l[len("Dialogue:"):].split(",", 9)
+        if len(campos) < 10:
+            continue
+        try:
+            eventos.append([i, campos[0].strip(), campos[3], _ass_t(campos[1]), _ass_t(campos[2]), campos])
+        except ValueError:
+            continue
+    cortes = 0
+    grupos: dict = {}
+    for e in eventos:
+        grupos.setdefault((e[1], e[2]), []).append(e)
+    for lista in grupos.values():
+        lista.sort(key=lambda e: e[3])
+        for e in lista:
+            seguinte = next((x[3] for x in lista if x[3] > e[3] + 1e-6), None)
+            if seguinte is not None and e[4] > seguinte + 1e-6:
+                e[4] = seguinte
+                e[5][2] = _ass_fmt(seguinte)
+                linhas[e[0]] = "Dialogue:" + ",".join(e[5])
+                cortes += 1
+    if cortes:
+        ass.write_text("\n".join(linhas) + "\n", encoding="utf-8")
+    return cortes
 
 
 def ass_para_ffmpeg(p: Path) -> str:

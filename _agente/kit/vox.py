@@ -36,6 +36,8 @@ VOX_TRABALHO). Caminhos relativos sao relativos a ela.
                                     a previa com vox quadros ANTES da versao final
     vox voltar vN                   nova versao igual a vN (sem renderizar de novo)
     vox qc VIDEO [--duracao S]      confere o arquivo (codec, pretos, duracao)
+    vox plano "passo 1" "passo 2"   mostra o plano no chat (antes do primeiro passo)
+    vox passo N ["texto"]           anuncia "Passo N/M" com o texto do plano
     vox evento "texto"              conta na tela o que voce esta fazendo
 """
 
@@ -507,6 +509,42 @@ def c_evento(a):
     print("ok")
 
 
+def c_plano(a):
+    """O plano do pedido, como MENSAGEM no chat (antes do passo 1). Visto em
+    12/10/2026: pedido so no prompt, o modelo ia direto aos comandos e o
+    plano nunca aparecia. Grava scripts/plano.json para o `vox passo`."""
+    passos = [s.strip() for s in a.passos if s.strip()]
+    if not passos:
+        raise Erro("passe os passos: vox plano \"cortar silencios\" \"legenda\" ...")
+    f = caminho("scripts/plano.json")
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({"passos": passos, "anunciados": []}, ensure_ascii=False, indent=1), encoding="utf-8")
+    texto = "\n".join("%d. %s" % (i + 1, s) for i, s in enumerate(passos))
+    evento("plano", texto, passos=passos)
+    print(texto)
+
+
+def c_passo(a):
+    """Anuncia "Passo N/M: <texto do plano>" e avisa passo pulado."""
+    f = caminho("scripts/plano.json")
+    if not f.exists():
+        raise Erro("rode `vox plano ...` antes do primeiro passo")
+    d = json.loads(f.read_text(encoding="utf-8"))
+    passos, feitos = d.get("passos") or [], d.get("anunciados") or []
+    if not 1 <= a.n <= len(passos):
+        raise Erro("o plano tem %d passos" % len(passos))
+    pulados = [i for i in range(1, a.n) if i not in feitos]
+    feitos = sorted(set(feitos) | {a.n})
+    d["anunciados"] = feitos
+    f.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+    texto = "Passo %d/%d: %s" % (a.n, len(passos), a.texto or passos[a.n - 1])
+    evento("passo", texto, n=a.n, total=len(passos))
+    print(texto)
+    if pulados:
+        print("ATENCAO: passo(s) %s nao anunciado(s); anuncie antes ou explique na entrega"
+              % ", ".join(str(i) for i in pulados))
+
+
 def c_corrigir(a):
     """Sugestoes de correcao do texto da legenda (erros tipicos do Whisper).
     Nao aplica nada: o agente confere e poe em `correcoes` no edicao.json."""
@@ -559,6 +597,8 @@ def main(argv=None) -> int:
     s = sp.add_parser("voltar"); s.add_argument("versao")
     s = sp.add_parser("qc"); s.add_argument("video"); s.add_argument("--duracao", type=float)
     s = sp.add_parser("evento"); s.add_argument("texto")
+    s = sp.add_parser("plano"); s.add_argument("passos", nargs="+")
+    s = sp.add_parser("passo"); s.add_argument("n", type=int); s.add_argument("texto", nargs="?", default="")
     a = ap.parse_args(argv)
     if not a.cmd or a.cmd == "ajuda":
         print(__doc__)

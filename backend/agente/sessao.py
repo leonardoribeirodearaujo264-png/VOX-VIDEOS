@@ -799,7 +799,7 @@ def _sse(tipo: str, **dados) -> str:
     return "data: %s\n\n" % json.dumps({"tipo": tipo, **dados}, ensure_ascii=False)
 
 
-GUARDAR_NO_HISTORICO = {"passo", "quadro", "previa", "versao", "resultados", "asset", "motion", "bloqueado",
+GUARDAR_NO_HISTORICO = {"plano", "passo", "quadro", "previa", "versao", "resultados", "asset", "motion", "bloqueado",
                         "aviso", "erro", "pergunta", "cancelado"}
 
 

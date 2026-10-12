@@ -95,3 +95,11 @@ describe("versões do agente", () => {
     expect(prepararModoMao({ id: "y", marca: { ativa: false, arroba: "@a" } }).marca.ativa).toBe(false);
   });
 });
+
+describe("plano do agente no chat", () => {
+  it("evento plano vira mensagem do editor com os passos", () => {
+    const m = mensagemDoEvento({ tipo: "plano", texto: "1. cortar\n2. legenda" });
+    expect(m.papel).toBe("ia");
+    expect(m.texto).toContain("1. cortar");
+  });
+});

@@ -31,6 +31,7 @@ const PACIENCIA_CANCELAR_MS = 25000;
 export function mensagemDoEvento(ev) {
   switch (ev.tipo) {
     case "etapa": return { papel: "etapa", texto: ev.rotulo };
+    case "plano": return { papel: "ia", texto: "**Plano**\n" + (ev.texto || "") };
     case "passo": return { papel: "etapa", texto: ev.texto, destaque: true };
     case "asset": case "motion":
       return { papel: "asset", texto: ev.texto, arquivo: ev.arquivo };

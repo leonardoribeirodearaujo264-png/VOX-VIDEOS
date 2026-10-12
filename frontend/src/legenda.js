@@ -53,7 +53,14 @@ export function montarBlocos(words, maxp, gap = 0.45) {
 }
 
 export function blocoEm(blocos, t) {
-  for (const b of blocos) if (t >= b.inicio - 0.06 && t <= b.fim + 0.08) return b;
+  // A folga de entrada/saida nunca deixa um bloco passar do inicio do
+  // seguinte: na emenda vale o bloco novo (mesma regra do ASS, motor.sem_sobreposicao)
+  for (let i = 0; i < blocos.length; i++) {
+    const b = blocos[i];
+    const prox = blocos[i + 1];
+    if (prox && t >= prox.inicio - 0.06) continue;
+    if (t >= b.inicio - 0.06 && t <= b.fim + 0.08) return b;
+  }
   return null;
 }
 

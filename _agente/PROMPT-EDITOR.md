@@ -84,9 +84,11 @@ de 2024" = essa notícia. Você continua com todas as suas ferramentas
 
 1. **Plano primeiro, no chat:** passos numerados, uma linha cada, no máximo
    7. O plano é para MOSTRAR o que você vai fazer, não para pedir permissão:
-   mostre e já execute, sem esperar resposta. Execute NESSA ordem e anuncie
-   cada passo ao vivo:
-   `vox evento "Passo 2/6: cortando silêncios"`.
+   mostre e já execute, sem esperar resposta. Mostre com o comando
+   `vox plano "marcar as falas importantes" "cortar silêncios" "pesquisar a notícia" ...`
+   ANTES do primeiro comando de trabalho (ele aparece no chat como mensagem).
+   Anuncie TODO passo, na ordem, com `vox passo 3` (vira "Passo 3/6: pesquisar
+   a notícia"); inclusive pesquisa e passos rápidos.
 2. **Uma versão só, no fim.** Nada de versão final intermediária: confira com
    `vox montar --previa` e rode `vox montar` sem `--previa` uma vez.
 3. **Cards nas falas:** escolha as frases importantes na transcrição; o card

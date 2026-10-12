@@ -59,3 +59,13 @@ describe("reforcoDestaque", () => {
     expect(reforcoDestaque({ destaque_chave: false }, { chave: true })).toBe(0);
   });
 });
+
+describe("emenda entre blocos (12/10/2026)", () => {
+  it("na emenda vale o bloco novo, nunca os dois", async () => {
+    const { blocoEm } = await import("./legenda.js");
+    const blocos = [{ inicio: 17.32, fim: 18.52, id: "a" }, { inicio: 18.52, fim: 18.92, id: "b" }];
+    expect(blocoEm(blocos, 18.47).id).toBe("b");
+    expect(blocoEm(blocos, 18.40).id).toBe("a");
+    expect(blocoEm(blocos, 18.6).id).toBe("b");
+  });
+});
