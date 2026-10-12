@@ -47,8 +47,16 @@ export function mensagemDoEvento(ev) {
   }
 }
 
+/** Se o pedido vindo de fora deve ser enviado agora: só com `enviar`, texto,
+ *  a conversa já lida, nenhuma rodada rodando e ainda não enviado. */
+export function deveEnviarSozinho(pedido, jaEnviado, { carregou, rodando }) {
+  if (!pedido?.enviar || !pedido.texto?.trim() || !carregou || rodando) return false;
+  return jaEnviado !== (pedido.em ?? pedido.texto);
+}
+
 export default function EditarComIA({ projeto, api, aoConfigurar, pedidoInicial, versaoAtual, aoVersoes }) {
   const [estado, setEstado] = useState(null);     // /api/agente/estado
+  const [carregou, setCarregou] = useState(false); // a conversa (historico) ja foi lida
   const [msgs, setMsgs] = useState([]);
   const [texto, setTexto] = useState("");
   const [rodando, setRodando] = useState(false);
@@ -87,7 +95,8 @@ export default function EditarComIA({ projeto, api, aoConfigurar, pedidoInicial,
           setMsgs(paraTela(ms));
         }
       })
-      .catch((e) => setMsgs([{ papel: "erro", texto: "não consegui ler a conversa: " + e.message }]));
+      .catch((e) => setMsgs([{ papel: "erro", texto: "não consegui ler a conversa: " + e.message }]))
+      .finally(() => setCarregou(true));
   }, [pid, api]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -108,7 +117,8 @@ export default function EditarComIA({ projeto, api, aoConfigurar, pedidoInicial,
   }, [msgs, status, pergunta]);
 
   useEffect(() => {
-    if (pedidoInicial?.texto) setTexto(pedidoInicial.texto);
+    // pedido com `enviar` vai sozinho (efeito mais abaixo): não fica no campo
+    if (pedidoInicial?.texto && !pedidoInicial.enviar) setTexto(pedidoInicial.texto);
   }, [pedidoInicial]);
 
   const lerStream = useCallback(async (corpo) => {
@@ -253,6 +263,16 @@ export default function EditarComIA({ projeto, api, aoConfigurar, pedidoInicial,
       setPergunta(null);
     }
   }, [texto, rodando, estado, lerStream, anexos]);
+
+  // pedido iniciado de fora com `enviar: true` (ex.: clique num modelo/estilo
+  // da galeria): manda sozinho, uma vez, depois que a conversa carregou e
+  // nenhuma rodada está em andamento
+  const enviouSozinho = useRef(null);
+  useEffect(() => {
+    if (!deveEnviarSozinho(pedidoInicial, enviouSozinho.current, { carregou, rodando })) return;
+    enviouSozinho.current = pedidoInicial.em ?? pedidoInicial.texto;
+    enviar(pedidoInicial.texto);
+  }, [pedidoInicial, carregou, rodando, enviar]);
 
   const parar = useCallback(async () => {
     const r = rodada.current;
