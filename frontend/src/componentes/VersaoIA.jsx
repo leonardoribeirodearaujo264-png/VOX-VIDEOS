@@ -7,29 +7,47 @@ import * as Ic from "../icones.jsx";
  * O agente não mexe no project.json: ele entrega versoes/vN/ com o final.mp4
  * e o edicao.json. Aqui o preview TOCA o final.mp4 (o que a pessoa vê é o
  * arquivo entregue, sem recomposição) e a linha do tempo desenha os cortes e
- * as camadas do edicao.json. "Ajustar à mão" cria um projeto novo com o vídeo
- * da versão como base e a legenda como camada editável.
+ * as camadas do edicao.json. "Ajustar à mão" põe o MESMO projeto em modo à
+ * mão: o editor recebe as camadas da versão (cortes, motion, imagens, @,
+ * legenda) e "Salvar versão à mão" grava vN com origem "mao" na mesma lista.
+ * Versão à mão ainda sem render (sem final.mp4) não toca: clicar nela volta
+ * ao modo à mão partindo dela.
  */
 
-export function BarraVersoes({ versoes, atual, aoEscolher, aoEditor, aoAjustar, ajustando }) {
+/** O texto do botão da versão: o rótulo do backend ("v4 à mão") ou o id. */
+export function rotuloVersao(v) {
+  return v?.rotulo || v?.versao || "";
+}
+
+export function BarraVersoes({ versoes, atual, base, aoEscolher, aoEditor, aoAjustar, ajustando }) {
   if (!versoes?.length) return null;
   return (
     <div className="flex shrink-0 items-center gap-1.5 border-b border-zinc-800 bg-zinc-900/80 px-3 py-1.5"
       data-barra-versoes>
-      <span className="text-[11px] text-zinc-500">Versões da IA</span>
-      {versoes.map((v) => (
-        <button key={v.versao} onClick={() => aoEscolher(v.versao)} aria-pressed={atual === v.versao}
-          title={[v.pedido, v.notas].filter(Boolean).join(" — ") || v.versao}
-          data-versao={v.versao}
-          className={`rounded-r1 px-2 py-0.5 text-[12px] transition
-            ${atual === v.versao ? "bg-emerald-700 text-white" : "text-zinc-300 hover:bg-zinc-800"}`}>
-          {v.versao}
-        </button>
-      ))}
+      <span className="text-[11px] text-zinc-500">Versões</span>
+      {versoes.map((v) => {
+        const semRender = !!v.sem_render;
+        const ativa = atual === v.versao || (!atual && base === v.versao);
+        return (
+          // versão sem render não tem final.mp4 para tocar: abre no modo à mão
+          <button key={v.versao} onClick={() => (semRender ? aoAjustar(v.versao) : aoEscolher(v.versao))}
+            aria-pressed={ativa} disabled={semRender && ajustando}
+            title={[rotuloVersao(v), v.pedido, v.notas, semRender ? "ainda sem render: abre no modo à mão; exporte para gerar o vídeo" : ""]
+              .filter(Boolean).join(" — ")}
+            data-versao={v.versao} data-origem={v.origem || "ia"} {...(semRender ? { "data-sem-render": "" } : {})}
+            className={`flex items-center gap-1 rounded-r1 px-2 py-0.5 text-[12px] transition
+              ${atual === v.versao ? "bg-emerald-700 text-white"
+                : ativa ? "bg-amber-900/60 text-amber-50 ring-1 ring-amber-600" : "text-zinc-300 hover:bg-zinc-800"}`}>
+            {v.origem === "mao" && <Ic.Lapis t={11} />}
+            {rotuloVersao(v)}
+            {semRender && <span className="h-1.5 w-1.5 rounded-full border border-amber-400" aria-label="sem render" />}
+          </button>
+        );
+      })}
       <span className="flex-1" />
       {atual && (
         <button onClick={() => aoAjustar(atual)} disabled={ajustando} data-ajustar-a-mao
-          title="Abre esta versão no editor: o vídeo editado vira a base e a legenda volta a ser camada"
+          title="Abre esta versão no editor deste projeto: cortes, camadas, @ e legenda ficam editáveis"
           className="flex items-center gap-1 rounded-r1 border border-zinc-700 px-2 py-0.5 text-[12px] text-zinc-200 hover:border-emerald-700 disabled:opacity-50">
           <Ic.Lapis t={12} /> {ajustando ? "abrindo…" : "Ajustar à mão"}
         </button>
@@ -37,6 +55,30 @@ export function BarraVersoes({ versoes, atual, aoEscolher, aoEditor, aoAjustar, 
       <button onClick={aoEditor} aria-pressed={!atual} data-editor-manual
         className={`rounded-r1 px-2 py-0.5 text-[12px] ${!atual ? "bg-zinc-800 text-zinc-100" : "text-zinc-400 hover:text-zinc-100"}`}>
         Editor
+      </button>
+    </div>
+  );
+}
+
+/** Faixa do modo à mão: deixa claro de qual versão a pessoa partiu e oferece
+ *  gravar o que está no editor como uma versão nova na lista. */
+export function BarraModoMao({ modo, aoSalvar, salvando }) {
+  if (!modo) return null;
+  return (
+    <div className="flex shrink-0 items-center gap-2 border-b border-amber-800/60 bg-amber-950/60 px-3 py-1.5 text-[12px]"
+      data-barra-modo-mao role="status">
+      <Ic.Lapis t={12} />
+      <span className="font-semibold text-amber-100">
+        Modo à mão{modo.base ? ` — partindo da ${modo.base}` : ""}
+      </span>
+      <span className="hidden truncate text-amber-200/70 md:inline">
+        salve para criar a versão; exportar renderiza o vídeo dela
+      </span>
+      <span className="flex-1" />
+      <button onClick={aoSalvar} disabled={salvando} data-salvar-mao
+        title="Grava o que está no editor como uma versão nova na lista (o vídeo sai ao exportar)"
+        className="rounded-r1 bg-amber-600 px-2.5 py-0.5 font-medium text-white hover:bg-amber-500 disabled:opacity-50">
+        {salvando ? "salvando…" : "Salvar versão à mão"}
       </button>
     </div>
   );
@@ -154,4 +196,33 @@ function Linha({ rotulo, children }) {
       <div className="min-w-0 flex-1">{children}</div>
     </div>
   );
+}
+
+/** O projeto que volta do modo-mao, pronto para o editor.
+ *
+ *  O backend converte o edicao.json para os campos do editor (contrato,
+ *  seção 3). Aqui só entram padrões seguros para o que a tela precisa e a
+ *  conversão pode não mandar: id estável, motion já renderizado ("ok", o
+ *  WebM veio da versão), escala/rot/opacidade das imagens e a @ ativa com
+ *  tamanho. Nada que já veio é trocado.
+ */
+export function prepararModoMao(p) {
+  if (!p) return p;
+  const num = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
+  const motion = (p.motion || []).map((m, i) => ({
+    ...m,
+    id: m.id ?? `k${i}`,
+    estado: m.estado ?? (m.arquivo ? "ok" : m.estado),
+    t0: num(m.t0, 0), t1: num(m.t1, num(m.t0, 0) + 3),
+  }));
+  const elementos = (p.elementos || []).map((e, i) => ({
+    ...e,
+    id: e.id ?? `e${i}`,
+    t0: num(e.t0, 0), t1: num(e.t1, num(e.t0, 0) + 3),
+    escala: num(e.escala, 0.8), rot: num(e.rot, 0), opacidade: num(e.opacidade, 1),
+  }));
+  const marca = p.marca && (p.marca.arroba || p.marca.logo)
+    ? { ativa: true, ...p.marca, tamanho: num(p.marca.tamanho, 34) }
+    : p.marca;
+  return { ...p, motion, elementos, ...(marca !== undefined ? { marca } : {}) };
 }
