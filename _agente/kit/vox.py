@@ -226,7 +226,8 @@ def c_quadro(a):
 def c_quadros(a):
     from PIL import Image, ImageDraw
     v = caminho(a.video, True)
-    tempos = [float(x) for x in str(a.tempos).replace(";", ",").split(",") if x.strip()]
+    # "2,5,12" ou "2 5 12" (visto em 12/10/2026: o agente mandou com espaco)
+    tempos = [float(x) for x in str(a.tempos).replace(";", ",").replace(" ", ",").split(",") if x.strip()]
     if not tempos:
         raise Erro("diga os tempos, ex.: \"1,5.5,9\"")
     tmp = TRABALHO / "previas" / "_tmp"
@@ -485,7 +486,17 @@ def c_resultados(a):
 def c_fonte(a):
     """Baixa uma familia do Google Fonts para assets/fontes/ (so Google Fonts)."""
     import fontes_google
-    feitos = fontes_google.baixar_familia(a.nome, a.pesos, caminho("assets/fontes"))
+    try:
+        feitos = fontes_google.baixar_familia(a.nome, a.pesos, caminho("assets/fontes"))
+    except fontes_google.FonteRecusada:
+        # "Montserrat Bold" (nome com peso, como fica no estilo salvo): o
+        # Google quer a familia e o peso a parte. "Archivo Black" e familia
+        # de verdade, por isso o nome inteiro vai primeiro.
+        familia, pesos = _familia_e_peso(a.nome)
+        if familia == a.nome:
+            raise
+        feitos = fontes_google.baixar_familia(familia, ",".join(str(x) for x in sorted(pesos)),
+                                              caminho("assets/fontes"))
     for f in feitos:
         registrar_fonte({"arquivo": rel(f["arquivo"]), "tipo": "fonte", "familia": f["familia"], "peso": f["peso"],
                          "url": f["url"], "fonte": "Google Fonts", "licenca": fontes_google.LICENCA})
@@ -498,22 +509,33 @@ def c_fonte(a):
                                    % (feitos[0]["familia"], feitos[0]["familia"])}, ensure_ascii=False))
 
 
-def comparar_imagens(ref: Path, quadro: Path, saida: Path, altura: int = 720) -> Path:
-    """Referencia a esquerda, quadro a direita, mesma altura, com rotulos."""
-    from PIL import Image, ImageDraw
-    a = Image.open(ref).convert("RGB")
-    b = Image.open(quadro).convert("RGB")
+def comparar_imagens(ref: Path, quadro: Path, saida: Path, largura: int = 405) -> Path:
+    """Referencia a esquerda, quadro a direita, na MESMA LARGURA (o tamanho
+    da letra se compara pela largura do quadro), com rotulos e marcas de 10%
+    da altura na lateral. Visto em 12/10/2026: com a mesma altura, o print
+    de celular (mais estreito) fazia a legenda da referencia parecer do
+    tamanho certo e a versao saiu com metade do tamanho."""
+    from PIL import Image, ImageDraw, ImageFont
     lados = []
-    for im in (a, b):
-        lados.append(im.resize((max(1, round(im.width * altura / im.height)), altura)))
+    for f in (ref, quadro):
+        im = Image.open(f).convert("RGB")
+        lados.append(im.resize((largura, max(1, round(im.height * largura / im.width)))))
+    altura = max(im.height for im in lados)
     faixa, vao = 34, 12
-    folha = Image.new("RGB", (lados[0].width + vao + lados[1].width, altura + faixa), (12, 12, 16))
+    folha = Image.new("RGB", (2 * largura + vao, altura + faixa), (12, 12, 16))
     d = ImageDraw.Draw(folha)
+    try:                                 # fonte com acento (a padrao do Pillow nao tem "ê")
+        fonte = ImageFont.truetype(str(RAIZ / "_fontes" / "Inter.ttf"), 18)
+    except OSError:
+        fonte = ImageFont.load_default()
     x = 0
     for im, rotulo in zip(lados, ("referência", "sua versão")):
         folha.paste(im, (x, faixa))
-        d.text((x + 8, 10), rotulo, fill=(235, 235, 245))
-        x += im.width + vao
+        d.text((x + 8, 7), rotulo, fill=(235, 235, 245), font=fonte)
+        for i in range(1, 10):           # marcas de 10% da altura de cada lado
+            y = faixa + round(im.height * i / 10)
+            d.line([(x, y), (x + 10, y)], fill=(255, 210, 0), width=2)
+        x += largura + vao
     saida.parent.mkdir(parents=True, exist_ok=True)
     folha.save(saida, quality=88)
     return saida
@@ -564,6 +586,18 @@ def c_estilo_meu(a):
     if faltam:
         print("ANTES DE APLICAR: baixe as fontes que faltam: %s"
               % "; ".join('vox fonte "%s"' % n for n in faltam))
+
+
+PESOS_NOME = {"thin": 100, "extralight": 200, "light": 300, "regular": 400, "medium": 500, "semibold": 600,
+              "bold": 700, "extrabold": 800, "black": 900, "heavy": 900}
+
+
+def _familia_e_peso(nome: str) -> tuple[str, set]:
+    """"Montserrat ExtraBold" -> ("Montserrat", {800}); sem peso no nome: 400 e 700."""
+    partes = nome.split()
+    if len(partes) > 1 and partes[-1].lower().replace("-", "") in PESOS_NOME:
+        return " ".join(partes[:-1]), {PESOS_NOME[partes[-1].lower().replace("-", "")]}
+    return nome, {400, 700}
 
 
 def c_qc(a):

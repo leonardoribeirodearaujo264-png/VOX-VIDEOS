@@ -20,7 +20,9 @@ Quando a pessoa manda 1 ou mais prints ("deixa a legenda igual a essa"), as imag
 
 1. Fonte que não está no VOX: `vox fonte "Poppins" --pesos 700,800` (só Google Fonts; o `vox montar` já usa).
 2. Parta do estilo mais próximo (`vox estilos`) e sobrescreva no `edicao.json`: `"legenda": {"estilo": "...", "ajustes": {"fonte": "Poppins ExtraBold", "tamanho": 84, "y_pct": 70, "max_palavras": 1, "cor": "FFFFFF", "cor_destaque": "FFD400", "contorno_px": 5, ...}}`. Qualquer chave do modelo pode ir em `ajustes`.
-3. `vox montar edicao.json --previa`, depois `vox comparar assets/ref.png previas/previa_vN.mp4 T` (T = um instante com legenda na tela). Olhe a imagem com Read, ajuste o que difere (fonte, tamanho, posição, cor) e repita até ficar próximo. Só então a versão final.
+3. `vox montar edicao.json --previa`, depois `vox comparar assets/ref.png previas/previa_vN.mp4 T` (T = um instante com legenda na tela). Os dois lados saem na MESMA LARGURA, com marcas amarelas a cada 10% da altura. Olhe com Read e **meça, não estime**: a altura da letra maiúscula (ou a largura de uma palavra) da referência e a da sua versão, em pixels da folha. Diferença de mais de 15% → mude `tamanho` na mesma proporção (ex.: a sua tem metade → dobre). Posição: leia pelas marcas. Ajuste o que difere (fonte, tamanho, posição, cor) e repita até ficar próximo (até 3 prévias). Só então a versão final.
+   - Print de tela de celular (com barra do app, botões, comentários): o vídeo ocupa a largura toda, então a proporção pela largura vale; ignore a interface do app.
+   - Posição que bateria no rosto ou num card: mantenha o tamanho e o resto do estilo, mude só a altura, e diga na entrega.
 4. Estilo salvo pela pessoa: `vox estilos-meus` e `vox estilo-meu NOME`; baixe as `fontes` que faltarem com `vox fonte` antes de aplicar.
 
 ## Regras

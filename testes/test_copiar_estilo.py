@@ -225,3 +225,43 @@ def test_mudanca_de_estilo_vai_para_a_rota_barata(pedido, leve):
 def test_estilo_sem_versao_continua_primeira_edicao():
     from agente import custo
     assert custo.rotear("usa o modelo Notícia Urgente", tem_versao=False)["leve"] is False
+
+
+def test_estilo_meu_sugere_familia_e_peso_do_google_fonts():
+    """'Montserrat Bold' guardado no estilo vira `vox fonte "Montserrat" --pesos 700`
+    (visto em 12/10/2026: o agente pediu "Montserrat Bold" e o Google recusou)."""
+    assert vox._familia_e_peso("Montserrat Bold") == ("Montserrat", {700})
+    assert vox._familia_e_peso("Poppins ExtraBold") == ("Poppins", {800})
+    assert vox._familia_e_peso("Bebas Neue") == ("Bebas Neue", {400, 700})
+
+
+def test_comparar_mesma_largura_e_rotulo_com_acento(tmp_path):
+    """Os dois lados na mesma largura (o tamanho da letra se compara pela
+    largura); print de celular mais estreito nao engana mais."""
+    from PIL import Image
+    ref, q = tmp_path / "ref.png", tmp_path / "q.png"
+    Image.new("RGB", (540, 1170), (200, 0, 0)).save(ref)
+    Image.new("RGB", (405, 720), (0, 0, 200)).save(q)
+    saida = vox.comparar_imagens(ref, q, tmp_path / "c.jpg")
+    im = Image.open(saida)
+    assert im.width == 2 * 405 + 12
+    assert im.height == 34 + round(1170 * 405 / 540)
+
+
+def test_vox_fonte_com_peso_no_nome_tenta_familia_e_peso(tmp_path, monkeypatch):
+    """`vox fonte "Montserrat Bold"`: o nome inteiro primeiro (pode ser familia,
+    como "Archivo Black"); se o Google recusar, "Montserrat" peso 700."""
+    pedidos = []
+
+    def falso(familia, pesos, destino):
+        pedidos.append((familia, pesos))
+        if familia == "Montserrat Bold":
+            raise fontes_google.FonteRecusada("HTTP 400")
+        return [{"arquivo": Path(destino) / "Montserrat-700.ttf", "familia": familia, "peso": 700, "url": "x"}]
+
+    monkeypatch.setattr(fontes_google, "baixar_familia", falso)
+    monkeypatch.setattr(vox, "registrar_fonte", lambda d: None)
+    monkeypatch.setattr(vox, "evento", lambda *a, **k: None)
+    monkeypatch.setattr(vox, "caminho", lambda r, *a: tmp_path / r)
+    assert vox.main(["fonte", "Montserrat Bold"]) == 0
+    assert pedidos[0][0] == "Montserrat Bold" and pedidos[1] == ("Montserrat", "700")
