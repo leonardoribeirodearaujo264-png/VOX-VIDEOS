@@ -62,6 +62,30 @@ _ACOES = ("sobe", "subir", "suba", "desce", "descer", "desca", "mais para cima",
           "volta", "voltar", "volte", "desfaz", "desfazer", "anterior")
 
 
+# Mudanca de ESTILO (legenda palavra por palavra, destaque, "usa o modelo X",
+# "aplica o estilo X", "deixa a legenda igual a essa" com print) e ajuste
+# barato: so a legenda/elementos mudam e o montar reaproveita o video sem
+# legenda. Vai para a rota leve, a menos que o mesmo pedido peca pesquisa,
+# noticia, internet, fundo ou cortes novos.
+_ESTILO_SINAIS = ("palavra por palavra", "destaque", "modelo", "estilo", "igual a essa", "igual essa",
+                  "igual a esta", "igual esta", "igual a da", "igual ao da", "igual da", "igual a imagem",
+                  "igual ao print", "igual a foto", "igual na imagem", "parecida com", "parecido com",
+                  "mesma legenda", "mesma fonte", "contorno", "maiuscul", "caixa alta")
+_ESTILO_PESADO = ("pesquis", "noticia", "manchete", "internet", "site", "link", "http", "www", "fundo", "cenario",
+                  "background", "corta", "cortar", "corte", "trecho", "do zero", "automatic", "edita esse",
+                  "edita o video", "edicao completa", "roteiro", "gancho", "musica", "trilha", "por que",
+                  "porque", "explica", "o que voce", "outra opcao")
+# o NOME do modelo/estilo nao conta como pedido (ex.: "usa o modelo Noticia Urgente")
+_NOME_DO_ESTILO = re.compile(r"\b(modelo|estilo)\s+(?:d[aoe]s?\s+)?[\"'“]?((?:(?!\b(?:e|com|mas|pesquis\w*)\b)\S+\s*){1,3})")
+
+
+def _so_estilo(p: str) -> bool:
+    if not any(k in p for k in _ESTILO_SINAIS):
+        return False
+    resto = _NOME_DO_ESTILO.sub(" ", p)
+    return not any(k in resto for k in _ESTILO_PESADO)
+
+
 def _normal(texto: str) -> str:
     t = unicodedata.normalize("NFKD", (texto or "").lower())
     return "".join(c for c in t if not unicodedata.combining(c))
@@ -83,6 +107,8 @@ def rotear(pedido: str, tem_versao: bool, modelo: str | None = None) -> dict:
         motivo = "primeira edicao"
     elif len(p) > 160 or p.count(".") + p.count("?") + p.count(" e depois ") > 2:
         motivo = "pedido longo"
+    elif _so_estilo(p):
+        leve, motivo = True, "mudanca de estilo"
     elif any(k in p for k in _PESADO) or "?" in p:
         motivo = "pedido que pede raciocinio ou pesquisa"
     elif re.search(r"\b(volta|voltar|volte|desfaz|desfazer)\b", p) and (

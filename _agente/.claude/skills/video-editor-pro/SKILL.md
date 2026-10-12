@@ -163,6 +163,8 @@ Antes de montar:
    original e avise a pessoa no resumo.
 
 Detalhes em `referencias/legendas.md`.
+Print de referência ("deixa a legenda igual a essa") ou estilo salvo: `referencias/copiar-estilo.md`
+(`vox fonte`, `vox comparar`, `vox estilos-meus`).
 
 ### 8. Montagem
 Escreva `scripts/edicao.json` (formato em `referencias/edicao-json.md`) e:
@@ -212,6 +214,7 @@ Nunca invente lei, artigo, jurisprudência, prazo, valor ou decisão, e nunca
 - `referencias/criterios-editoriais.md` — hook, storytelling, retenção, ritmo, zoom, B-roll, transições, design
 - `referencias/edicao-json.md` — o formato do edicao.json
 - `referencias/legendas.md` — estilos, ajustes, safe zones, legibilidade, correção do texto (`correcoes`)
+- `referencias/copiar-estilo.md` — copiar legenda/elementos de um print, fonte do Google Fonts, comparar com a referência
 - `referencias/motion.md` — o catálogo do `vox motion`, posição, duração, Python/Pillow
 - `referencias/noticias.md` — notícia real: pesquisar, conferir, print, card com fonte
 - `referencias/audio.md` — normalizar, reduzir ruído, melhorar voz

@@ -306,6 +306,7 @@ def _render(trab, ed, pj, q, src, dur, fps, formato, larg, alt, blocos, pngs, mo
         q["legenda"] = {"estilo": leg["estilo"], "ajustes": leg.get("ajustes") or {}, "ativa": True}
         ass = motor.ass_do_projeto(q, tr, vdir / "legenda.ass", larg, alt, blocos=blocos)
 
+    fontes = pasta_fontes(trab)          # VOX + as baixadas com `vox fonte`
     # ---- render: sem legenda primeiro; a legenda e queimada por cima ----
     sufixo = "_previa" if previa else ""
     sem_leg = vdir / ("sem_legenda%s.mp4" % sufixo)
@@ -319,14 +320,15 @@ def _render(trab, ed, pj, q, src, dur, fps, formato, larg, alt, blocos, pngs, mo
         # mais 26-31 s num segundo passo que decodificava, subia para 1080x1920,
         # queimava a legenda e reduzia de novo. A previa nao guarda sem_legenda.
         _render_imagem(q, src, marca_png, blocos, larg, alt, caminho_matte, caminho_fundo, ganho, pngs, motions,
-                       fps, previa, final, vdir, avisar, ass=ass)
+                       fps, previa, final, vdir, avisar, ass=ass, fontsdir=fontes)
         segundos = round(time.time() - t0, 1)
         return _fechar_versao(trab, ed, pj, tempo, blocos, dur, formato, larg, alt, resolvidas, final, final,
                               ass, marca_png, vdir, previa, segundos, avisar, None)
     if codificacao is not None:
         # exportacao com FPS/qualidade da tela: uma passada da fonte ao final
         _render_imagem(q, src, marca_png, blocos, larg, alt, caminho_matte, caminho_fundo, ganho, pngs, motions,
-                       fps, False, final, vdir, avisar, ass=ass, codificacao=codificacao)
+                       fps, False, final, vdir, avisar, ass=ass, codificacao=codificacao,
+                       fontsdir=fontes)
         try:
             motor.exigir_mp4_compativel(final)
         except RuntimeError as e:
@@ -339,11 +341,11 @@ def _render(trab, ed, pj, q, src, dur, fps, formato, larg, alt, blocos, pngs, mo
         _ligar(reuso, sem_leg)
     else:
         _render_imagem(q, src, marca_png, blocos, larg, alt, caminho_matte, caminho_fundo, ganho, pngs, motions,
-                       fps, previa, sem_leg, vdir, avisar)
+                       fps, previa, sem_leg, vdir, avisar, fontsdir=fontes)
     (vdir / "_chave.txt").write_text(chave, encoding="utf-8")
     if ass is not None:
         avisar("passo", "queimando a legenda")
-        vf2 = _filtro_ass(ass)
+        vf2 = _filtro_ass(ass, fontes)
         r2 = subprocess.run([caminhos.ffmpeg_exe(), "-hide_banner", "-y", "-i", str(sem_leg), "-vf", vf2,
                              "-c:v", "libx264", "-preset", "veryfast",
                              "-crf", "26" if previa else "17", "-pix_fmt", "yuv420p", "-profile:v", "high",
@@ -383,21 +385,57 @@ def args_marca(m: dict, saida: Path, larg: int, alt: int) -> list[str]:
     return args
 
 
-def _filtro_ass(ass: Path) -> str:
-    """Filtro ffmpeg que queima o ASS (com as fontes do VOX)."""
+EXTENSOES_FONTE = (".ttf", ".otf", ".ttc")
+
+
+def pasta_fontes(trab: Path, raiz_fontes: Path | None = None) -> Path:
+    """Pasta de fontes do render. O libass aceita UMA pasta (fontsdir); as
+    fontes do VOX ficam em RAIZ/_fontes e as baixadas pelo agente (`vox fonte`)
+    em <trabalho>/assets/fontes. Sem fonte baixada, usa RAIZ/_fontes direto;
+    com, junta as duas em previas/_fontes_render (link fisico; copia se o
+    disco for outro). A baixada pelo agente vale sobre a do VOX de mesmo nome."""
+    if raiz_fontes is None:
+        import caminhos
+        raiz_fontes = caminhos.RAIZ / "_fontes"
+    proprias = Path(trab) / "assets" / "fontes"
+    extras = sorted(f for f in proprias.glob("*") if f.suffix.lower() in EXTENSOES_FONTE) if proprias.is_dir() else []
+    if not extras:
+        return Path(raiz_fontes)
+    junta = Path(trab) / "previas" / "_fontes_render"
+    junta.mkdir(parents=True, exist_ok=True)
+    quer = {}
+    if Path(raiz_fontes).is_dir():
+        for f in Path(raiz_fontes).glob("*"):
+            if f.is_file() and f.suffix.lower() in EXTENSOES_FONTE:
+                quer[f.name] = f
+    for f in extras:
+        quer[f.name] = f
+    for velho in junta.glob("*"):          # so arquivos desta pasta; nada de apagar arvore
+        if velho.is_file() and (velho.name not in quer or velho.stat().st_size != quer[velho.name].stat().st_size):
+            velho.unlink()
+    for nome, origem in quer.items():
+        if not (junta / nome).exists():
+            _ligar(origem, junta / nome)
+    return junta
+
+
+def _filtro_ass(ass: Path, fontsdir: Path | None = None) -> str:
+    """Filtro ffmpeg que queima o ASS (com as fontes do VOX e as do projeto)."""
     import caminhos
     esc = str(ass).replace("\\", "/").replace(":", "\\:")
-    fonts = str(caminhos.RAIZ / "_fontes").replace("\\", "/").replace(":", "\\:")
+    fonts = str(fontsdir or (caminhos.RAIZ / "_fontes")).replace("\\", "/").replace(":", "\\:")
     return "ass='%s':fontsdir='%s'" % (esc, fonts)
 
 
 def _render_imagem(q, src, marca_png, blocos, larg, alt, caminho_matte, caminho_fundo, ganho, pngs, motions,
-                   fps, previa, sem_leg, vdir, avisar, ass=None, codificacao: dict | None = None) -> None:
+                   fps, previa, sem_leg, vdir, avisar, ass=None, codificacao: dict | None = None,
+                   fontsdir: Path | None = None) -> None:
     import caminhos
     import grafo
     import motor
+    fontsdir = fontsdir or (caminhos.RAIZ / "_fontes")
     entradas, vf, _ = grafo.montar(q, None, marca_png, blocos, larg, alt, caminho_matte, caminho_fundo, {}, ganho,
-                                   fontsdir=str(caminhos.RAIZ / "_fontes"), pngs_elementos=pngs, caminhos_motion=motions)
+                                   fontsdir=str(fontsdir), pngs_elementos=pngs, caminhos_motion=motions)
     af = motor.filtro_audio(q, blocos, fps)
     args = [caminhos.ffmpeg_exe(), "-hide_banner", "-y", "-i", str(src)]
     for e in entradas:
@@ -406,10 +444,10 @@ def _render_imagem(q, src, marca_png, blocos, larg, alt, caminho_matte, caminho_
     filtros = vf + (";" + af if tem_audio else "")
     if previa:
         # a legenda (so na previa) entra aqui, no tamanho da tela, antes de reduzir
-        filtros += ";[v]%sscale=540:-2[vp]" % ((_filtro_ass(ass) + ",") if ass is not None else "")
+        filtros += ";[v]%sscale=540:-2[vp]" % ((_filtro_ass(ass, fontsdir) + ",") if ass is not None else "")
     saida_v = "[vp]" if previa else "[v]"
     if codificacao is not None and not previa:
-        fim = ([_filtro_ass(ass)] if ass is not None else []) + (
+        fim = ([_filtro_ass(ass, fontsdir)] if ass is not None else []) + (
             ["fps=%s" % codificacao["fps"]] if codificacao.get("fps") else [])
         if fim:
             filtros += ";[v]%s[vo]" % ",".join(fim)

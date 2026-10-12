@@ -31,6 +31,10 @@ VOX_TRABALHO). Caminhos relativos sao relativos a ela.
     vox baixar URL --nome N --fonte F [--licenca L]   imagem -> assets/
     vox print URL                   print do titulo da noticia -> assets/
     vox resultados ARQ.json         mostra resultados de pesquisa como cards
+    vox fonte "Nome" [--pesos 400,700,800]   fonte do Google Fonts -> assets/fontes/ (o montar ja usa)
+    vox comparar REF.png VIDEO T [-o previas/comparar.jpg]   referencia x sua versao, lado a lado
+    vox estilos-meus                os estilos salvos pela pessoa ("Meus estilos")
+    vox estilo-meu NOME             o estilo salvo (legenda, marca, elementos, fontes) em JSON
     vox montar EDICAO.json [--previa]   renderiza a versao (final + sem legenda)
                                     --previa: 540 px, legenda no mesmo passo, ~1/4 do tempo; confira
                                     a previa com vox quadros ANTES da versao final
@@ -478,6 +482,90 @@ def c_resultados(a):
     print(pesquisa.texto_para_o_modelo(r))
 
 
+def c_fonte(a):
+    """Baixa uma familia do Google Fonts para assets/fontes/ (so Google Fonts)."""
+    import fontes_google
+    feitos = fontes_google.baixar_familia(a.nome, a.pesos, caminho("assets/fontes"))
+    for f in feitos:
+        registrar_fonte({"arquivo": rel(f["arquivo"]), "tipo": "fonte", "familia": f["familia"], "peso": f["peso"],
+                         "url": f["url"], "fonte": "Google Fonts", "licenca": fontes_google.LICENCA})
+    evento("asset", "fonte %s (%s) do Google Fonts" % (feitos[0]["familia"], ",".join(str(f["peso"]) for f in feitos)))
+    print(json.dumps({"familia": feitos[0]["familia"], "arquivos": [rel(f["arquivo"]) for f in feitos],
+                      "pesos": [f["peso"] for f in feitos],
+                      "como_usar": "na legenda: \"ajustes\": {\"fonte\": \"%s\"} (peso 700+ sai com negrito; "
+                                   "para um peso exato use o nome completo, ex. \"%s ExtraBold\"). "
+                                   "O vox montar ja junta assets/fontes com as fontes do VOX."
+                                   % (feitos[0]["familia"], feitos[0]["familia"])}, ensure_ascii=False))
+
+
+def comparar_imagens(ref: Path, quadro: Path, saida: Path, altura: int = 720) -> Path:
+    """Referencia a esquerda, quadro a direita, mesma altura, com rotulos."""
+    from PIL import Image, ImageDraw
+    a = Image.open(ref).convert("RGB")
+    b = Image.open(quadro).convert("RGB")
+    lados = []
+    for im in (a, b):
+        lados.append(im.resize((max(1, round(im.width * altura / im.height)), altura)))
+    faixa, vao = 34, 12
+    folha = Image.new("RGB", (lados[0].width + vao + lados[1].width, altura + faixa), (12, 12, 16))
+    d = ImageDraw.Draw(folha)
+    x = 0
+    for im, rotulo in zip(lados, ("referência", "sua versão")):
+        folha.paste(im, (x, faixa))
+        d.text((x + 8, 10), rotulo, fill=(235, 235, 245))
+        x += im.width + vao
+    saida.parent.mkdir(parents=True, exist_ok=True)
+    folha.save(saida, quality=88)
+    return saida
+
+
+def c_comparar(a):
+    ref = caminho(a.referencia, True)
+    v = caminho(a.video, True)
+    saida = caminho(a.saida or "previas/comparar.jpg")
+    tmp = _quadro(v, a.t, TRABALHO / "previas" / "_tmp" / "comparar_quadro.jpg", 720)
+    comparar_imagens(ref, tmp, saida)
+    tmp.unlink(missing_ok=True)
+    evento("quadro", "referência x sua versão (%s em %.2fs)" % (v.name, a.t), arquivo=rel(saida), t=a.t)
+    print(rel(saida))
+
+
+def _meus_estilos():
+    import meus_estilos          # backend/meus_estilos.py (os estilos salvos pela pessoa)
+    return meus_estilos
+
+
+def c_estilos_meus(a):
+    lista = _meus_estilos().listar()
+    if not lista:
+        print("(nenhum estilo salvo ainda; a pessoa salva em \"Meus estilos\")")
+        return
+    for e in lista:
+        print("%-24s %-28s %s" % (e.get("id") or "", e.get("nome") or "", e.get("criado_em") or ""))
+    print("(vox estilo-meu NOME mostra o estilo; fontes que faltarem: vox fonte \"Nome\")")
+
+
+def c_estilo_meu(a):
+    try:
+        est = _meus_estilos().carregar(a.nome)
+    except KeyError:
+        raise Erro("estilo '%s' nao existe; veja `vox estilos-meus`" % a.nome)
+    faltam = []
+    pasta = TRABALHO / "assets" / "fontes"
+    raiz = RAIZ / "_fontes"
+    for f in est.get("fontes") or []:
+        nome = (f.get("familia") if isinstance(f, dict) else str(f)) or ""
+        chave = nome.replace(" ", "").lower()
+        tem = any(chave and x.name.replace(" ", "").lower().startswith(chave)
+                  for d in (pasta, raiz) if d.is_dir() for x in d.iterdir())
+        if nome and not tem:
+            faltam.append(nome)
+    print(json.dumps(est, ensure_ascii=False, indent=1))
+    if faltam:
+        print("ANTES DE APLICAR: baixe as fontes que faltam: %s"
+              % "; ".join('vox fonte "%s"' % n for n in faltam))
+
+
 def c_qc(a):
     v = caminho(a.video, True)
     r = rodar([_ffprobe(), "-v", "error", "-show_entries", "stream=codec_name,width,height,r_frame_rate,pix_fmt:format=duration",
@@ -593,6 +681,11 @@ def main(argv=None) -> int:
     s.add_argument("--fonte", default=""); s.add_argument("--licenca", default="")
     s = sp.add_parser("print"); s.add_argument("url"); s.add_argument("--largura", type=int, default=1200)
     s = sp.add_parser("resultados"); s.add_argument("arquivo")
+    s = sp.add_parser("fonte"); s.add_argument("nome"); s.add_argument("--pesos", default="400,700")
+    s = sp.add_parser("comparar"); s.add_argument("referencia"); s.add_argument("video"); s.add_argument("t", type=float)
+    s.add_argument("-o", "--saida")
+    sp.add_parser("estilos-meus")
+    s = sp.add_parser("estilo-meu"); s.add_argument("nome")
     s = sp.add_parser("montar"); s.add_argument("arquivo"); s.add_argument("--previa", action="store_true")
     s = sp.add_parser("voltar"); s.add_argument("versao")
     s = sp.add_parser("qc"); s.add_argument("video"); s.add_argument("--duracao", type=float)

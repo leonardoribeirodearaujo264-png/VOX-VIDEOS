@@ -63,3 +63,8 @@ que você não tem certeza. O kit recusa toda correção em que os números do
 `de` e do `para` não são iguais ("artigo 51" → "artigo 52", "sete" → "7").
 Nesses casos mantenha o original e avise a pessoa no resumo, com o tempo
 (ex.: "aos 19,4 s você cita o artigo 51 do CDC; confirme").
+
+## Copiar de uma referência
+
+Print de legenda mandado pela pessoa, fonte que não está no VOX (`vox fonte`) e
+comparação lado a lado (`vox comparar`): ver `referencias/copiar-estilo.md`.
