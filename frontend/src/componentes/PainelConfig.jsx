@@ -451,8 +451,62 @@ export default function PainelConfig({ api, aoFechar, aoMudar }) {
             </div>
           </dl>
         </Secao>
+
+        <DetalhesTecnicos api={api} />
       </div>
     </div>
+  );
+}
+
+
+/**
+ * Encoder e placa de vídeo: detalhe técnico que não aparece na barra do
+ * topo (o cliente não precisa ler "libx264"). Fica aqui, recolhido, para
+ * suporte e para quem quiser conferir. Os dados vêm de /api/capacidades.
+ */
+export function DetalhesTecnicos({ api }) {
+  const [caps, setCaps] = useState(null);
+  const [erro, setErro] = useState("");
+  useEffect(() => {
+    let vivo = true;
+    api.capacidades?.()
+      .then((c) => { if (vivo) setCaps(c); })
+      .catch((e) => { if (vivo) setErro(e.message); });
+    return () => { vivo = false; };
+  }, [api]);
+  const hw = caps?.hardware || [];
+  const tps = Number(caps?.tempo_por_segundo);
+  return (
+    <details className="mt-4 rounded-lg border border-zinc-800 bg-zinc-950/40 p-3" data-detalhes-tecnicos>
+      <summary className="cursor-pointer select-none text-[12px] font-semibold text-zinc-300">
+        Detalhes técnicos
+      </summary>
+      {erro ? (
+        <p className="mt-2 text-[12px] text-red-300">{erro}</p>
+      ) : !caps ? (
+        <p className="mt-2 text-[12px] text-zinc-500">carregando…</p>
+      ) : (
+        <dl className="mt-2 space-y-1 text-[12px]">
+          <div className="flex justify-between gap-3">
+            <dt className="text-zinc-500">encoder em uso</dt>
+            <dd className="font-mono text-zinc-300">{caps.escolhido}{caps.nome && caps.nome !== caps.escolhido ? ` (${caps.nome})` : ""}</dd>
+          </div>
+          <div className="flex justify-between gap-3">
+            <dt className="text-zinc-500">placa de vídeo encontrada</dt>
+            <dd className="text-right text-zinc-300">
+              {hw.length ? hw.map((h) => h.nome || h.encoder).join(", ") : "nenhuma (usa o processador)"}
+            </dd>
+          </div>
+          <div className="flex justify-between gap-3">
+            <dt className="text-zinc-500">tempo de exportação</dt>
+            <dd className="text-zinc-300">
+              {Number.isFinite(tps) && tps > 0
+                ? `~${tps.toLocaleString("pt-BR")} s por segundo de vídeo` : "—"}
+            </dd>
+          </div>
+        </dl>
+      )}
+    </details>
   );
 }
 

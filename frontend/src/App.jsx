@@ -554,7 +554,7 @@ export default function App() {
     const escolha = escolherExportacao({ versaoIA, modoMao: projeto.modo_mao });
     try {
       const t0 = escolha.tipo === "versao"
-        ? await api.exportarVersao(projeto.id, escolha.versao)
+        ? await api.exportarVersao(projeto.id, escolha.versao, opc)
         : await api.exportar(projeto.id, opc);
       const t = await acompanhar(t0.id, setTarefa, 400);
       setTarefa(t);
@@ -1565,7 +1565,7 @@ function funde(dst, src) {
   return out;
 }
 
-function Cabecalho({ saude, projeto, sujo, salvando, navegavel, andarHistorico,
+export function Cabecalho({ saude, projeto, sujo, salvando, navegavel, andarHistorico,
   configIA, aoSalvar, aoExportar, aoConfigurar, aoRenomear, atualizacao, gaveta, aoGaveta }) {
   const [editandoNome, setEditandoNome] = useState(false);
   const [nome, setNome] = useState("");
@@ -1579,9 +1579,11 @@ function Cabecalho({ saude, projeto, sujo, salvando, navegavel, andarHistorico,
       <span className="text-[13px] font-extrabold tracking-wide">
         VOX <span className="text-emerald-400">VIDEOS</span>
       </span>
-      <span className="hidden text-[11px] text-zinc-600 sm:inline" title="encoder disponível">
-        {saude?.ok ? saude.encoder : "backend fora do ar"}
-      </span>
+      {/* o nome do encoder (ex.: libx264) e detalhe técnico: fica em
+          Configurações > Detalhes técnicos; aqui só o aviso se o backend cair */}
+      {saude && !saude.ok && (
+        <span className="hidden text-[11px] text-amber-400 sm:inline">servidor fora do ar</span>
+      )}
       <div className="h-5 w-px bg-zinc-800" />
       {projeto ? (
         editandoNome ? (

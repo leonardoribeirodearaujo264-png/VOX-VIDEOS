@@ -163,3 +163,39 @@ describe("projeto antigo da edição à mão", () => {
     expect(renderToStaticMarkup(<AvisoProjetoAntigo info={null} />)).toBe("");
   });
 });
+
+describe("Exportação (C): opções do modal na versão e encoder fora do topo", () => {
+  it("exportarVersao envia fps/qualidade/hardware escolhidos no modal", async () => {
+    const { api } = await import("../api.js");
+    const chamadas = [];
+    const f = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, opc) => {
+      chamadas.push([url, JSON.parse(opc.body)]);
+      return { ok: true, headers: { get: () => "application/json" }, json: async () => ({ id: "t1" }) };
+    });
+    await api.exportarVersao("p1", "v3", { fps: 24, qualidade: "maxima", hardware: "auto" });
+    await api.exportarVersao("p1", "v3");
+    expect(chamadas[0][0]).toBe("/api/projetos/p1/agente/exportar-versao");
+    expect(chamadas[0][1]).toEqual({ versao: "v3", fps: 24, qualidade: "maxima", hardware: "auto" });
+    expect(chamadas[1][1]).toEqual({ versao: "v3", fps: null, qualidade: null, hardware: "auto" });
+    f.mockRestore();
+  });
+
+  it("a barra do topo não mostra o nome do encoder", async () => {
+    const { Cabecalho } = await import("../App.jsx");
+    const h = renderToStaticMarkup(
+      <Cabecalho saude={{ ok: true, encoder: "libx264 (CPU)" }} projeto={PROJ} sujo={false} salvando={false}
+        navegavel={{ atras: false, frente: false }} andarHistorico={() => {}} configIA={null}
+        aoSalvar={() => {}} aoExportar={() => {}} aoConfigurar={() => {}} aoRenomear={() => {}}
+        atualizacao={null} gaveta={null} aoGaveta={() => {}} />);
+    expect(h).toContain("data-barra-topo");
+    expect(h).not.toContain("libx264");
+  });
+
+  it("Configurações tem a seção recolhida Detalhes técnicos", async () => {
+    const { DetalhesTecnicos } = await import("./PainelConfig.jsx");
+    const h = renderToStaticMarkup(<DetalhesTecnicos api={{ capacidades: () => new Promise(() => {}) }} />);
+    expect(h).toContain("<details");
+    expect(h).toContain("Detalhes técnicos");
+    expect(h).toContain("data-detalhes-tecnicos");
+  });
+});

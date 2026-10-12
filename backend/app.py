@@ -3312,6 +3312,24 @@ def agente_exportar_versao(pid: str, corpo: dict):
         return exportar(pid, {**{k: v for k, v in (corpo or {}).items()
                                  if k in ("qualidade", "fps", "hardware")}, "_versao": versao})
 
+    # FPS/qualidade do modal (antes ignorados). A versao sai do kit com CRF 17
+    # no FPS da fonte: "alta" (ou nada) e FPS original aceitam a copia rapida;
+    # outra escolha renderiza de novo da FONTE (nunca recodifica o final.mp4,
+    # que seria uma segunda geracao).
+    try:
+        fps = float((corpo or {}).get("fps") or 0) or None
+    except (TypeError, ValueError):
+        raise HTTPException(400, "FPS inválido")
+    qualidade = (corpo or {}).get("qualidade") or None
+    if qualidade is not None and qualidade not in motor.CRF_QUALIDADE:
+        raise HTTPException(400, "qualidade inválida")
+    hardware = (corpo or {}).get("hardware") or "auto"
+    if fps is not None and pronto:
+        fps_versao = float(dados_video(final_v).get("fps") or 0)
+        if fps_versao and abs(fps - fps_versao) < 0.5:
+            fps = None                      # o mesmo FPS da versao = original
+    copiar = pronto and fps is None and qualidade in (None, "alta")
+
     saida = d / "renders" / "final.mp4"
     saida.parent.mkdir(parents=True, exist_ok=True)
 
@@ -3319,13 +3337,19 @@ def agente_exportar_versao(pid: str, corpo: dict):
         t.etapa(0, "abrindo a %s" % versao)
         t.etapa(1, "conferindo o arquivo da versão")
         origem = final_v
-        if not pronto:
+        if not copiar:
             t.etapa(5, "renderizando a %s da fonte" % versao)
             montar = _kit_montar()
             destino = trab / "_exportar" / versao
             destino.mkdir(parents=True, exist_ok=True)
+            extra = {}
+            if fps is not None or qualidade not in (None, "alta"):
+                caps = motor.capacidades()
+                enc = caps["escolhido"] if hardware == "auto" else hardware
+                extra["codificacao"] = {"fps": fps,
+                                        "video": motor.params_encoder(qualidade or "alta", enc)}
             try:
-                montar.montar(trab, vdir / "edicao.json", destino=destino)
+                montar.montar(trab, vdir / "edicao.json", destino=destino, **extra)
             except montar.ErroMontar as e:
                 raise RuntimeError(str(e))
             origem = destino / "final.mp4"
@@ -3342,6 +3366,7 @@ def agente_exportar_versao(pid: str, corpo: dict):
                               "em": datetime.now().isoformat(timespec="seconds")}
         gravar(pid, q)
         return {"arquivo": "final.mp4", **info, "versao": versao,
+                "fps_pedido": fps, "qualidade": qualidade or "alta", "copiou": copiar,
                 "pasta": str(saida.parent), "avisos": []}
 
     return tarefas.iniciar("exportar", ETAPAS_EXPORTAR, trabalho, pid)

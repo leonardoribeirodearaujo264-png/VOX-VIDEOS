@@ -147,9 +147,14 @@ export const api = {
   }),
   // exporta a versão escolhida na barra: devolve a mesma tarefa da exportação
   // normal (acompanhar serve igual) e o resultado traz "versao"
-  exportarVersao: (id, versao) => j(`/api/projetos/${id}/agente/exportar-versao`, {
+  // opcoes = {fps, qualidade, hardware} do modal: iguais à versão -> cópia
+  // rápida; diferentes -> o servidor renderiza de novo da fonte
+  exportarVersao: (id, versao, opcoes = {}) => j(`/api/projetos/${id}/agente/exportar-versao`, {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ versao }),
+    body: JSON.stringify({
+      versao, fps: opcoes.fps ?? null, qualidade: opcoes.qualidade ?? null,
+      hardware: opcoes.hardware ?? "auto",
+    }),
   }),
   // sai do modo à mão: {projeto, versoes, salvou: "v9" | null}
   sairModoMao: (id) => j(`/api/projetos/${id}/agente/sair-modo-mao`, {
