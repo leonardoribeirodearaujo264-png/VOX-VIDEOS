@@ -1013,8 +1013,13 @@ com camada atrás; 3ª — cache da fila e "atrás" ilegível; cada uma está em
   importa `pywintypes` na carga e o pywin32 só entra no `sys.path` pelo
   `pywin32.pth`, que o `empacotar.py` cortava com todos os `.pth`. Agora só
   saem os `.pth` de pacote cortado; reproduzido e provado localmente, teste
-  que falha no código antigo (`678ddcc`, **v1.2.1** — mesmo conteúdo da
-  1.2.0).
+  que falha no código antigo (`678ddcc`, v1.2.1). (3) Com o pacote montado,
+  o teste de fumaça da esteira chamava `/auto` numa instalação limpa, que
+  agora recusa com 409 (Remotion obrigatório): o teste passou a provar a
+  trava, instalar o Remotion antes e só então editar no automático
+  (`18936bb`, **v1.2.2**, mesmo conteúdo da 1.2.0). Release publicada:
+  <https://github.com/leonardoribeirodearaujo264-png/vox-videos-releases/releases/tag/v1.2.2>
+  (`VOX-Videos-Setup-1.2.2.exe`, 682 MB, com `.sha256`).
 
 ## Checklist de 5 minutos
 
