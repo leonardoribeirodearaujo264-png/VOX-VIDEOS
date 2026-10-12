@@ -28,10 +28,10 @@ import TelaInicio from "./componentes/TelaInicio.jsx";
 import Trilho, { BIBLIOTECAS } from "./componentes/Trilho.jsx";
 import BibliotecaMotion, { useCatalogoMotion } from "./componentes/BibliotecaMotion.jsx";
 import GavetaIA from "./componentes/GavetaIA.jsx";
-import { BarraModoMao, BarraVersoes, PlayerVersao, TimelineVersao, prepararModoMao } from "./componentes/VersaoIA.jsx";
+import { BarraModoMao, BarraVersoes, PlayerVersao, TimelineVersao, prepararModoMao, sairDoModoMao } from "./componentes/VersaoIA.jsx";
 import PainelPropriedades from "./componentes/PainelPropriedades.jsx";
 import { caixaLegenda, encaixar as encaixarCamada, uniao as uniaoRosto } from "./arranjo.js";
-import { ModalExportar, ModalProgresso } from "./componentes/ModalExportar.jsx";
+import { ModalExportar, ModalProgresso, escolherExportacao } from "./componentes/ModalExportar.jsx";
 import * as Cortes from "./cortes.js";
 import { FUNDO_PADRAO } from "./composicao.js";
 
@@ -110,6 +110,7 @@ export default function App() {
   const [alvoVersao, setAlvoVersao] = useState(null);
   const [ajustandoIA, setAjustandoIA] = useState(false);
   const [salvandoMao, setSalvandoMao] = useState(false);
+  const [saindoMao, setSaindoMao] = useState(false);
   const [carregandoLista, setCarregandoLista] = useState(true);
   const [erroLista, setErroLista] = useState(null);
   // trilha de rosto do projeto aberto (motor/rosto.py), para o layout
@@ -534,22 +535,27 @@ export default function App() {
   const exportar = useCallback(async (opc) => {
     if (sujo) await gravar(projeto);
     setModal("progresso");
+    // a exportação segue a seleção: versão tocando na barra -> o vídeo dela;
+    // sem versão (editor ou modo à mão) -> a exportação normal do editor
+    const escolha = escolherExportacao({ versaoIA, modoMao: projeto.modo_mao });
     try {
-      const t0 = await api.exportar(projeto.id, opc);
+      const t0 = escolha.tipo === "versao"
+        ? await api.exportarVersao(projeto.id, escolha.versao)
+        : await api.exportar(projeto.id, opc);
       const t = await acompanhar(t0.id, setTarefa, 400);
       setTarefa(t);
       if (t.estado === "ok") {
         aplicarProjeto(await api.projeto(projeto.id));
         // no modo à mão a exportação liga o final.mp4 à versão à mão: a
         // lista volta sem a marca de "sem render"
-        if (projeto.modo_mao) {
+        if (projeto.modo_mao || escolha.tipo === "versao") {
           api.agenteVersoes(projeto.id).then((d) => setVersoesIA(d.versoes || [])).catch(() => { });
         }
       }
     } catch (e) {
       setTarefa({ estado: "erro", erro: e.message, etapas: [] });
     }
-  }, [projeto, sujo, gravar, aplicarProjeto]);
+  }, [projeto, sujo, gravar, aplicarProjeto, versaoIA]);
 
   const salvarTranscricao = useCallback(async (novas) => {
     setPalavras(novas);
@@ -1061,6 +1067,33 @@ export default function App() {
     }
   }, [projeto?.id, gravarPendente, avisar]);
 
+  // "Sair do modo à mão": o backend guarda as mudanças como vN à mão (se
+  // houver) e devolve o projeto fora do modo. O desfazer recomeça, como no
+  // ajustarAMao, e o player mostra a versão mais nova da lista.
+  const sairModoMao = useCallback(async () => {
+    if (!projeto?.id) return;
+    setSaindoMao(true);
+    try {
+      await gravarPendente();
+      const r = await sairDoModoMao(api, projeto.id);
+      const p = r.projeto;
+      setTocando(false); setSelecao(null); setTempoAtual(0);
+      if (p) {
+        aplicarProjeto(p);
+        historico.current = { pilha: [JSON.stringify(p)], pos: 0 };
+        sincronizarHistorico();
+        setSujo(false);
+      }
+      setVersoesIA(r.versoes);
+      if (r.aviso) avisar(r.aviso);
+      if (r.mostrar) escolherVersaoIA(r.mostrar); else setVersaoIA(null);
+    } catch (e) {
+      avisar("não consegui sair do modo à mão: " + e.message, "erro");
+    } finally {
+      setSaindoMao(false);
+    }
+  }, [projeto?.id, gravarPendente, aplicarProjeto, sincronizarHistorico, avisar, escolherVersaoIA]);
+
   // Esc fecha o que estiver aberto, do mais perto para o mais longe: modal
   // (FecharComEsc), selecao, gaveta da IA, biblioteca. Toda tela tem saida.
   useEffect(() => {
@@ -1299,7 +1332,8 @@ export default function App() {
                       aoEscolher={escolherVersaoIA}
                       aoEditor={() => setVersaoIA(null)} aoAjustar={ajustarAMao} ajustando={ajustandoIA} />
                     {!versaoIA && (
-                      <BarraModoMao modo={projeto.modo_mao} aoSalvar={salvarMao} salvando={salvandoMao} />
+                      <BarraModoMao modo={projeto.modo_mao} aoSalvar={salvarMao} salvando={salvandoMao}
+                        aoSair={sairModoMao} saindo={saindoMao} />
                     )}
                     {versaoIA ? (
                       <PlayerVersao versao={versaoIA} tempo={tempoVersao} aoTempo={setTempoVersao} alvo={alvoVersao}
@@ -1426,7 +1460,7 @@ export default function App() {
         </div>
       )}
       {modal === "exportar" && (
-        <ModalExportar projeto={projeto} capacidades={caps}
+        <ModalExportar projeto={projeto} capacidades={caps} versao={versaoIA}
           aoFechar={() => setModal(null)}
           aoExportar={(opc) => exportar(opc)} />
       )}

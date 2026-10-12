@@ -145,6 +145,17 @@ export const api = {
     method: "POST", headers: { "content-type": "application/json" },
     body: "{}",
   }),
+  // exporta a versão escolhida na barra: devolve a mesma tarefa da exportação
+  // normal (acompanhar serve igual) e o resultado traz "versao"
+  exportarVersao: (id, versao) => j(`/api/projetos/${id}/agente/exportar-versao`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ versao }),
+  }),
+  // sai do modo à mão: {projeto, versoes, salvou: "v9" | null}
+  sairModoMao: (id) => j(`/api/projetos/${id}/agente/sair-modo-mao`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: "{}",
+  }),
   elementos3d: () => j("/api/elementos-3d"),
   rosto: (id) => j(`/api/projetos/${id}/rosto`),
 
