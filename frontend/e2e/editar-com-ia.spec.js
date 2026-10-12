@@ -180,3 +180,18 @@ test("gaveta reaberta no meio de uma rodada se reconecta e acompanha até o fim"
   await expect(page.locator('[data-player-versao="v1"]')).toBeVisible();
   expect(reconectou).toBe(1);
 });
+
+test("projeto do Ajustar à mão mostra a conversa do projeto de origem", async ({ page }) => {
+  await montarApiFalsa(page, { projeto: projetoFalso() });
+  await apiDoAgente(page, { versoes: [V1] });
+  await page.route(`**/api/projetos/${PID}/agente`, (r) => r.fulfill({
+    status: 200, contentType: "application/json",
+    body: JSON.stringify({ mensagens: [{ papel: "eu", texto: "edita no automático" },
+      { papel: "ia", texto: "Pronto, a versão 1 está no preview." }],
+    versoes: [V1], ativa: false, projeto_agente: "origem-1", nome_projeto_agente: "Vídeo saidinha" }),
+  }));
+  await abrirGaveta(page);
+  await expect(page.locator("[data-conversa-de]")).toContainText("Vídeo saidinha");
+  await expect(page.getByText("Pronto, a versão 1 está no preview.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "nova conversa" })).toBeVisible();
+});

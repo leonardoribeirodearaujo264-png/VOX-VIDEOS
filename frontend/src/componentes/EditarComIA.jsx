@@ -57,6 +57,8 @@ export default function EditarComIA({ projeto, api, aoConfigurar, pedidoInicial,
   const [estimativa, setEstimativa] = useState(null);
   const [teto, setTeto] = useState(3);
   const [pergunta, setPergunta] = useState(null);
+  // projeto feito pelo "Ajustar à mão": a conversa é a do projeto de origem
+  const [dono, setDono] = useState(null);
   const fim = useRef(null);
   const projetoRef = useRef(projeto);
   useEffect(() => { projetoRef.current = projeto; }, [projeto]);
@@ -74,6 +76,7 @@ export default function EditarComIA({ projeto, api, aoConfigurar, pedidoInicial,
       .then((d) => {
         const ms = d.mensagens || [];
         aoVersoes?.(d.versoes || [], null);
+        setDono(d.projeto_agente && d.projeto_agente !== pid ? (d.nome_projeto_agente || d.projeto_agente) : null);
         if (d.ativa) {
           // a rodada em andamento vem inteira pelo /ao-vivo: mostra so o que veio antes dela
           const ultimoPedido = ms.map((m) => m.papel).lastIndexOf("eu");
@@ -318,6 +321,11 @@ export default function EditarComIA({ projeto, api, aoConfigurar, pedidoInicial,
       </header>
 
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
+        {dono && (
+          <p className="rounded-lg border border-zinc-800 bg-zinc-900/60 px-3 py-1.5 text-[11px] text-zinc-400" data-conversa-de>
+            Conversa do projeto “{dono}”, de onde veio esta edição. As versões e o que você pedir aqui continuam lá.
+          </p>
+        )}
         {estado && !estado.pronto && (
           <div className="rounded-lg border border-amber-900/60 bg-amber-950/30 px-3 py-2">
             <p className="text-[12px] text-amber-200">{estado.motivo}</p>

@@ -2871,8 +2871,26 @@ def agente_estado():
     return agente_sessao.estado()
 
 
+def _pid_agente(pid: str) -> str:
+    """O projeto dono da conversa e das versoes do agente.
+
+    "Ajustar a mao" cria um projeto NOVO (origem_agente = {projeto, versao}).
+    A conversa e as versoes ficam no projeto de origem; sem isto, abrir o
+    Editar com IA no projeto manual mostrava uma conversa vazia (12/10/2026).
+    Todas as rotas do agente passam por aqui, entao conversa, versoes,
+    rodadas e "Nova conversa" sao as mesmas nos dois projetos."""
+    try:
+        origem = (ler(pid).get("origem_agente") or {}).get("projeto")
+    except Exception:  # projeto ilegivel: a rota segue com o pid pedido e responde o erro dela
+        return pid
+    if origem and origem != pid and (PROJETOS / origem / "project.json").exists():
+        return origem
+    return pid
+
+
 @app.get("/api/projetos/{pid}/agente/estimativa")
 def agente_estimativa(pid: str, pedido: str = ""):
+    pid = _pid_agente(pid)
     d, ctx = _ctx_chat(pid)
     trab = agente_trabalho.pasta(d)
     tem_versao = bool(trab.exists() and agente_trabalho.versoes(trab))
@@ -2895,6 +2913,7 @@ def _transcrever_para_agente(pid: str) -> None:
 @app.post("/api/projetos/{pid}/agente")
 async def agente_rodar(pid: str, corpo: dict):
     """Stream SSE de UMA rodada do agente."""
+    pid = _pid_agente(pid)
     from fastapi.responses import StreamingResponse
     texto = (corpo.get("texto") or "").strip()
     if not texto:
@@ -2922,6 +2941,7 @@ async def agente_rodar(pid: str, corpo: dict):
 async def agente_ao_vivo(pid: str):
     """Reconecta a tela a uma rodada em andamento (gaveta reaberta, pagina
     recarregada): o que ja aconteceu e depois ao vivo ate o fim."""
+    pid = _pid_agente(pid)
     from fastapi.responses import StreamingResponse
     return StreamingResponse(agente_sessao.acompanhar(pid), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
@@ -2929,12 +2949,14 @@ async def agente_ao_vivo(pid: str):
 
 @app.post("/api/projetos/{pid}/agente/cancelar")
 async def agente_cancelar(pid: str):
+    pid = _pid_agente(pid)
     return {"ok": await agente_sessao.cancelar(pid)}
 
 
 @app.post("/api/projetos/{pid}/agente/responder")
 def agente_responder(pid: str, corpo: dict):
     """A pessoa respondeu a pergunta do agente (AskUserQuestion)."""
+    pid = _pid_agente(pid)
     r = corpo.get("respostas")
     if not isinstance(r, dict):
         raise HTTPException(400, "respostas tem de ser um objeto {pergunta: resposta}")
@@ -2945,20 +2967,25 @@ def agente_responder(pid: str, corpo: dict):
 
 @app.get("/api/projetos/{pid}/agente")
 def agente_historico(pid: str):
+    pid = _pid_agente(pid)
     d = proj_dir(pid)
     trab = agente_trabalho.pasta(d)
     return {"mensagens": agente_sessao.historico(d), "ativa": agente_sessao.ativa(pid),
-            "versoes": agente_trabalho.versoes(trab) if trab.exists() else []}
+            "versoes": agente_trabalho.versoes(trab) if trab.exists() else [],
+            # o projeto dono da conversa (o de origem, quando este veio do "Ajustar a mao")
+            "projeto_agente": pid, "nome_projeto_agente": (ler(pid).get("nome") or "")}
 
 
 @app.delete("/api/projetos/{pid}/agente")
 def agente_limpar(pid: str):
+    pid = _pid_agente(pid)
     agente_sessao.limpar(proj_dir(pid))
     return {"ok": True}
 
 
 @app.get("/api/projetos/{pid}/agente/versoes")
 def agente_versoes(pid: str):
+    pid = _pid_agente(pid)
     trab = agente_trabalho.pasta(proj_dir(pid))
     return {"versoes": agente_trabalho.versoes(trab) if trab.exists() else []}
 
@@ -2976,6 +3003,7 @@ def _versao_dir(pid: str, v: str) -> Path:
 def agente_versao(pid: str, v: str):
     """O edicao.json resolvido da versao: cortes (tempo da fonte) e camadas
     com o tempo na saida -- a timeline desenha a partir disto."""
+    pid = _pid_agente(pid)
     p = _versao_dir(pid, v)
     return json.loads((p / "edicao.json").read_text(encoding="utf-8"))
 
@@ -2992,6 +3020,7 @@ _AGENTE_TIPOS = {".mp4": "video/mp4", ".webm": "video/webm", ".jpg": "image/jpeg
 def agente_arquivo(pid: str, caminho: str):
     """Arquivos que o agente produziu (versoes, previas, quadros, assets),
     para o preview e o chat. Video com Range (o player pula no tempo)."""
+    pid = _pid_agente(pid)
     trab = agente_trabalho.pasta(proj_dir(pid)).resolve()
     partes = Path(caminho).parts
     if not partes or partes[0] not in _AGENTE_SUBPASTAS or ".." in partes:
@@ -3012,6 +3041,7 @@ def agente_arquivo(pid: str, caminho: str):
 @app.get("/api/projetos/{pid}/agente/miniatura/{nome}")
 def agente_miniatura(pid: str, nome: str):
     """Miniatura de um resultado de pesquisa (cards do chat)."""
+    pid = _pid_agente(pid)
     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,120}", nome) or ".." in nome:
         raise HTTPException(400, "nome invalido")
     for base in (agente_trabalho.pasta(proj_dir(pid)) / "agente" / "miniaturas",
@@ -3028,6 +3058,7 @@ def agente_ajustar_a_mao(pid: str, corpo: dict):
     palavras no tempo da saida). Cortes, zoom, fundo e cards ja estao no
     video; tudo o que o editor manual tem (modelos, paineis, layout) vale
     daqui em diante. O projeto do agente fica intacto."""
+    pid = _pid_agente(pid)
     v = str(corpo.get("versao") or "")
     vdir = _versao_dir(pid, v)
     orig = com_padroes(ler(pid))

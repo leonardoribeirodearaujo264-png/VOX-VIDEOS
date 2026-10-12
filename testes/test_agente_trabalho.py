@@ -647,3 +647,78 @@ def test_ajuste_simples_abre_sessao_nova_e_conta_o_custo_certo(tmp_path, monkeyp
     linhas = [json.loads(x) for x in (locais.DADOS / "uso.jsonl").read_text(encoding="utf-8").splitlines()]
     assert [(x["modelo"], round(x["custo"], 2)) for x in linhas] == [
         ("agente/claude-opus-5-5", 0.76), ("agente/claude-sonnet-5-5", 0.09), ("agente/claude-opus-5-5", 0.3)]
+
+
+def _par_origem_e_manual(tmp_path):
+    """Projeto do agente com conversa e versao + o projeto do 'Ajustar a mao'."""
+    d, p = _projeto(tmp_path)
+    trab = trabalho.preparar(d, p)
+    v = trab / "versoes" / "v1"
+    v.mkdir(parents=True)
+    (v / "final.mp4").write_bytes(b"mp4")
+    (v / "edicao.json").write_text(json.dumps({"versao": "v1", "duracao_saida": 30.0, "pedido": "edita"}),
+                                   encoding="utf-8")
+    sessao.historico_add(d, {"papel": "eu", "texto": "edita no automatico"})
+    sessao.historico_add(d, {"papel": "ia", "texto": "Pronto, versao 1."})
+    m = tmp_path / "Projetos" / "p2"
+    m.mkdir(parents=True)
+    (m / "project.json").write_text(json.dumps({"id": "p2", "nome": "teste · v1 (à mão)",
+                                                "video": {"arquivo": "x.mp4", "duracao": 30},
+                                                "origem_agente": {"projeto": "p1", "versao": "v1"}}),
+                                    encoding="utf-8")
+    return d, m
+
+
+def test_conversa_continua_no_projeto_do_ajustar_a_mao(tmp_path, monkeypatch):
+    """Bug de 12/10/2026: depois do 'Ajustar a mao' o Editar com IA abria
+    vazio, porque a conversa e por projeto e o manual e um projeto novo."""
+    import app as backend
+    from starlette.testclient import TestClient
+    d, m = _par_origem_e_manual(tmp_path)
+    monkeypatch.setattr(backend, "PROJETOS", tmp_path / "Projetos")
+    c = TestClient(backend.app, raise_server_exceptions=False)
+    r = c.get("/api/projetos/p2/agente").json()
+    assert [x["texto"] for x in r["mensagens"]] == ["edita no automatico", "Pronto, versao 1."]
+    assert [v["versao"] for v in r["versoes"]] == ["v1"]
+    assert r["projeto_agente"] == "p1"
+    assert c.get("/api/projetos/p2/agente/arquivo/versoes/v1/final.mp4").status_code == 200
+    # e reabrir o app (nova leitura do disco) traz a mesma conversa
+    assert c.get("/api/projetos/p1/agente").json()["mensagens"] == r["mensagens"]
+    # "Nova conversa" no projeto manual limpa a conversa do agente, nao as versoes
+    assert c.delete("/api/projetos/p2/agente").status_code == 200
+    assert c.get("/api/projetos/p1/agente").json()["mensagens"] == []
+    assert (d / "_agente" / "trabalho" / "versoes" / "v1" / "final.mp4").exists()
+
+
+def test_voltar_depois_de_um_tempo_usa_o_resumo_e_nao_a_conversa_inteira(tmp_path, monkeypatch):
+    """Conversa fria (>55 min, cache esfriou): sessao nova com o resumo curto.
+    Conversa quente: retoma a mesma sessao."""
+    import locais
+    from datetime import datetime, timedelta
+    d, p, ctx = _preparar_falso(tmp_path, monkeypatch)
+    trab = trabalho.preparar(d, p)
+    v = trab / "versoes" / "v1"
+    v.mkdir(parents=True)
+    (v / "final.mp4").write_bytes(b"mp4")
+    (v / "edicao.json").write_text(json.dumps({"versao": "v1", "pedido": "edita", "notas": "card no peito"}),
+                                   encoding="utf-8")
+    conv = locais.DADOS / "agente" / "projects" / "x"
+    conv.mkdir(parents=True)
+    (conv / "s-1.jsonl").write_text("{}", encoding="utf-8")
+
+    def rodada(minutos_atras):
+        (d / "agente").mkdir(exist_ok=True)
+        (d / "agente" / "sessao_trabalho.json").write_text(json.dumps(
+            {"session_id": "s-1", "custo_acumulado_usd": 0.5,
+             "em": (datetime.now() - timedelta(minutes=minutos_atras)).isoformat(timespec="seconds")}),
+            encoding="utf-8")
+        r = sessao.Rodada("p1", d, ctx, "por que voce colocou o card ai?", None, None)
+        r.trab = trab
+        r._rotear()
+        return r
+    fria = rodada(120)
+    assert fria.sessao_retomada is None and fria.com_resumo
+    assert "card no peito" in fria._prompt() and "por que voce colocou" in fria._prompt()
+    quente = rodada(10)
+    assert quente.sessao_retomada == "s-1" and not quente.com_resumo
+    assert quente._prompt().startswith("por que voce colocou")

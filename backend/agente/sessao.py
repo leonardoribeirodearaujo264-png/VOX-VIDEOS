@@ -49,6 +49,7 @@ from agente import sem_janela as _sem_janela
 os.environ.setdefault("CLAUDE_CODE_STREAM_CLOSE_TIMEOUT", "300000")
 
 NOME_TELA = "Editar com IA"
+SESSAO_QUENTE_MIN = 55          # retomar a conversa inteira so com o cache de 1 h ainda valendo
 PASTA_AGENTE = caminhos.RAIZ / "_agente"          # skills, prompt, kit, estilos
 KIT = PASTA_AGENTE / "kit"
 MAX_TURNOS = 250
@@ -328,6 +329,7 @@ class Rodada:
         self.modelo_pedido = modelo          # a tela pode escolher; senao, rotear() escolhe
         self.modelo = modelo or _custo.MODELO_PRINCIPAL
         self.leve = False                    # ajuste simples: sessao nova com resumo
+        self.com_resumo = False              # sessao nova + resumo (ajuste leve ou conversa fria)
         self.motivo_rota = ""
         self.fila: asyncio.Queue = asyncio.Queue()
         self.cancelada = False
@@ -594,15 +596,32 @@ class Rodada:
         tem_versao = bool(trabalho.versoes(self.trab)) if self.trab is not None else False
         rota = _custo.rotear(self.pedido, tem_versao, self.modelo_pedido)
         self.modelo, self.leve, self.motivo_rota = rota["modelo"], rota["leve"], rota["motivo"]
+        self.com_resumo = self.leve
         if self.leve:
             self.sessao_retomada, self.acumulado_antes = None, 0.0
-        else:
-            self.sessao_retomada = self._sessao_anterior()
-            self.acumulado_antes = self._acumulado_anterior(self.sessao_retomada)
+            return
+        sid = self._sessao_anterior()
+        if sid and not self._sessao_quente():
+            # Voltar depois de um tempo (outro projeto, "Ajustar a mao", app
+            # fechado): o cache do modelo ja esfriou e retomar regravaria a
+            # conversa inteira. Sessao nova com o resumo curto -- mesmo contexto
+            # para a pessoa, sem pagar ~150 mil tokens de novo (12/10/2026).
+            sid, self.com_resumo = None, True
+        self.sessao_retomada = sid
+        self.acumulado_antes = self._acumulado_anterior(sid)
+
+    def _sessao_quente(self) -> bool:
+        """A ultima rodada desta conversa terminou ha menos de SESSAO_QUENTE_MIN
+        minutos (o cache de 1 h ainda vale e retomar sai barato)."""
+        try:
+            em = json.loads(self._arq_sessao().read_text(encoding="utf-8")).get("em")
+            return (datetime.now() - datetime.fromisoformat(em)).total_seconds() < SESSAO_QUENTE_MIN * 60
+        except (OSError, ValueError, TypeError):
+            return False
 
     def _prompt(self) -> str:
         p = self.pedido
-        if self.leve and self.trab is not None:
+        if self.com_resumo and self.trab is not None:
             p = resumo_sessao_nova(self.trab, self.pasta, self.versao_atual) + "\n\n## Pedido agora\n" + p
         if self.anexos:
             p += "\n\n(a pessoa enviou estas imagens, ja em assets/: %s)" % ", ".join(self.anexos)
@@ -634,7 +653,7 @@ class Rodada:
                    "tokens_entrada": linha["tokens_entrada"], "tokens_saida": linha["tokens_saida"],
                    "turnos": resultado.num_turns, "segundos": round(time.time() - self.inicio, 1),
                    "modelo": self.modelo,
-                   "contexto": "sessao nova (resumo)" if self.leve else "conversa retomada"}
+                   "contexto": "sessao nova (resumo)" if self.com_resumo else "conversa retomada"}
             self._guardar_sessao(resultado.session_id, total)
             if resultado.subtype and resultado.subtype != "success":
                 self.emitir({"tipo": "aviso", "texto": _motivo_parada(resultado)})
