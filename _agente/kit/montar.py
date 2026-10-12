@@ -101,6 +101,25 @@ def _ligar(origem: Path, destino: Path) -> None:
         shutil.copy2(origem, destino)
 
 
+def _transcricao_corrigida(trab: Path, ed: dict, vdir: Path, avisar) -> Path:
+    """A transcricao que a legenda usa: a da entrada com as `correcoes` do
+    edicao.json aplicadas (legenda_texto.aplicar_correcoes). Erro de ASR como
+    "saí da temporárias" sai da legenda sem mexer na transcricao original."""
+    tr = trab / "entrada" / "transcricao.json"
+    corr = ed.get("correcoes") or []
+    if not corr or not tr.exists():
+        return tr
+    import legenda_texto
+    dados = json.loads(tr.read_text(encoding="utf-8"))
+    palavras, notas = legenda_texto.aplicar_correcoes(dados.get("words") or [], corr)
+    destino = vdir / "transcricao_corrigida.json"
+    destino.write_text(json.dumps({**dados, "words": palavras}, ensure_ascii=False), encoding="utf-8")
+    if avisar:
+        for n in notas:
+            avisar("passo", "legenda: %s" % n)
+    return destino
+
+
 def _srt(palavras: list[dict], destino: Path, por_bloco: int = 4) -> None:
     def ts(s):
         ms = int(round(s * 1000))
@@ -265,7 +284,7 @@ def _render(trab, ed, pj, q, src, dur, fps, formato, larg, alt, blocos, pngs, mo
     # ---- legenda (ASS no tempo da saida, mesmo motor do app) ----
     ass = None
     leg = ed.get("legenda")
-    tr = trab / "entrada" / "transcricao.json"
+    tr = _transcricao_corrigida(trab, ed, vdir, avisar)
     if leg and leg.get("estilo") and tr.exists():
         q["legenda"] = {"estilo": leg["estilo"], "ajustes": leg.get("ajustes") or {}, "ativa": True}
         ass = motor.ass_do_projeto(q, tr, vdir / "legenda.ass", larg, alt, blocos=blocos)
@@ -354,7 +373,7 @@ def _fechar_versao(trab, ed, pj, tempo, blocos, dur, formato, larg, alt, resolvi
                    marca_png, vdir, previa, segundos, avisar, reuso) -> dict:
     import caminhos
     # ---- palavras na saida, srt, capa, edicao.json resolvido ----
-    tr = trab / "entrada" / "transcricao.json"
+    tr = _transcricao_corrigida(trab, ed, vdir, None)
     pal = []
     if tr.exists():
         pal = tempo.remapear_palavras(json.loads(tr.read_text(encoding="utf-8")).get("words") or [], blocos or [], dur)

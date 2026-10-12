@@ -258,3 +258,27 @@ def test_normalizar():
     assert lt.normalizar("-aberto") == "aberto"
     assert lt.normalizar("art. 51") == "art51"
     assert lt.normalizar("-") == ""
+
+
+def test_montar_usa_as_correcoes_na_legenda(tmp_path):
+    """Ligacao no montar: a legenda le a transcricao corrigida; a original fica."""
+    import json
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_agente" / "kit"))
+    import montar
+    trab = tmp_path / "t"
+    (trab / "entrada").mkdir(parents=True)
+    v = trab / "versoes" / "v1"
+    v.mkdir(parents=True)
+    orig = {"words": [{"text": "saí", "start": 8.84, "end": 9.04}, {"text": "da", "start": 9.04, "end": 9.14},
+                      {"text": "temporárias", "start": 9.14, "end": 9.98}, {"text": "pra", "start": 9.98, "end": 10.4}]}
+    (trab / "entrada" / "transcricao.json").write_text(json.dumps(orig, ensure_ascii=False), encoding="utf-8")
+    notas = []
+    tr = montar._transcricao_corrigida(trab, {"correcoes": [{"de": "saí da temporárias", "para": "saída temporária"}]},
+                                       v, lambda tipo, texto, **k: notas.append(texto))
+    textos = [w["text"] for w in json.loads(tr.read_text(encoding="utf-8"))["words"]]
+    assert textos == ["saída", "temporária", "pra"]
+    assert json.loads((trab / "entrada" / "transcricao.json").read_text(encoding="utf-8")) == orig
+    assert notas and notas[0].startswith("legenda:")
+    assert montar._transcricao_corrigida(trab, {}, v, None) == trab / "entrada" / "transcricao.json"

@@ -12,6 +12,7 @@ VOX_TRABALHO). Caminhos relativos sao relativos a ela.
     vox ajuda                       lista os comandos
     vox info                        o video de entrada, a transcricao, o formato
     vox transcricao [--de S --ate S]  palavras com tempo (fonte), agrupadas em frases
+    vox corrigir                    sugere correcoes de erros da transcricao (nao aplica)
     vox silencios [--minimo 0.4]    pausas (audio + transcricao)
     vox cortes MANTER.json [--intensidade normal|leve|agressiva]
                                     alinha cortes entre palavras, com folga
@@ -506,6 +507,13 @@ def c_evento(a):
     print("ok")
 
 
+def c_corrigir(a):
+    """Sugestoes de correcao do texto da legenda (erros tipicos do Whisper).
+    Nao aplica nada: o agente confere e poe em `correcoes` no edicao.json."""
+    import legenda_texto
+    print(legenda_texto.texto_sugestoes(legenda_texto.sugerir_correcoes(palavras())))
+
+
 def c_montar(a):
     import montar
     try:
@@ -531,6 +539,7 @@ def main(argv=None) -> int:
     sp.add_parser("info")
     s = sp.add_parser("transcricao"); s.add_argument("--de", type=float); s.add_argument("--ate", type=float)
     s.add_argument("--palavras", action="store_true")
+    sp.add_parser("corrigir")
     s = sp.add_parser("silencios"); s.add_argument("--minimo", type=float, default=0.4)
     s = sp.add_parser("cortes"); s.add_argument("arquivo"); s.add_argument("--intensidade", default="normal")
     s = sp.add_parser("quadro"); s.add_argument("video"); s.add_argument("t", type=float); s.add_argument("-o", "--saida")

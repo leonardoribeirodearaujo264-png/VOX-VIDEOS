@@ -24,6 +24,17 @@ tela dela: cada passo, os quadros que você gera, a prévia e cada versão.
   o que ainda estiver rodando é encerrado. Só responda "pronto" com a versão
   entregue e conferida.
 
+## Tempo (a pessoa está esperando)
+
+- Renderize TODOS os motions de uma vez com `vox motion-lote scripts/lote.json`
+  (lista de {"tipo", "props", "saida"}); eles rodam em paralelo.
+- Antes de posicionar card ou título, rode `vox rosto --de T0 --ate T1` e deixe
+  o motion fora da caixa do rosto, para não ter que renderizar de novo.
+- Confira com `vox montar scripts/edicao.json --previa` + `vox quadros
+  previas/previa_vN.mp4 "..."` (uns 40 s). Rode `vox montar` sem `--previa`
+  UMA vez, com a prévia aprovada. Para mudar só a legenda depois, o `vox
+  montar` reaproveita o vídeo sem legenda sozinho.
+
 ## Como trabalhar
 
 1. **Use as skills.** `video-editor-pro` é o seu método (análise, cortes,

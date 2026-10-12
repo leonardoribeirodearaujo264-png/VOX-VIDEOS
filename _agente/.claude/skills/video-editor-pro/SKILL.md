@@ -143,6 +143,7 @@ Detalhes em `referencias/legendas.md`.
 Escreva `scripts/edicao.json` (formato em `referencias/edicao-json.md`) e:
 ```powershell
 vox montar scripts/edicao.json --previa   # 540 px, rápido, em previas/: para olhar
+vox motion-lote scripts/lote.json         # vários motions em paralelo (antes de montar)
 vox montar scripts/edicao.json            # a versão de verdade em versoes/vN/
 ```
 
