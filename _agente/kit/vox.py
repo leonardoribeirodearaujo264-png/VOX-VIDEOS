@@ -22,12 +22,17 @@ VOX_TRABALHO). Caminhos relativos sao relativos a ela.
     vox modelos [NOME]              guias de estilo (cores, fontes, ritmo); com NOME, o guia inteiro
     vox motions                     catalogo de motion graphics do Remotion
     vox motion TIPO --props JSON -o assets/x.webm   renderiza um motion
+    vox motion-lote LOTE.json [--paralelos 3]   VARIOS motions de uma vez, em paralelo
+                                    LOTE.json: [{"tipo":"titulo","props":{...},"saida":"assets/t.webm"}, ...]
+                                    (valida todos antes; 3 motions ~1x o tempo do mais lento, nao a soma)
     vox cenarios                    cenarios licenciados da biblioteca
     vox cenario ID                  copia o cenario para previas/ (para olhar)
     vox baixar URL --nome N --fonte F [--licenca L]   imagem -> assets/
     vox print URL                   print do titulo da noticia -> assets/
     vox resultados ARQ.json         mostra resultados de pesquisa como cards
     vox montar EDICAO.json [--previa]   renderiza a versao (final + sem legenda)
+                                    --previa: 540 px, legenda no mesmo passo, ~1/4 do tempo; confira
+                                    a previa com vox quadros ANTES da versao final
     vox voltar vN                   nova versao igual a vN (sem renderizar de novo)
     vox qc VIDEO [--duracao S]      confere o arquivo (codec, pretos, duracao)
     vox evento "texto"              conta na tela o que voce esta fazendo
@@ -40,6 +45,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -55,6 +61,9 @@ TRABALHO = Path(os.environ.get("VOX_TRABALHO") or os.getcwd()).resolve()
 
 class Erro(RuntimeError):
     pass
+
+
+_TRAVA_EVENTOS = threading.Lock()   # o motion-lote escreve eventos de varias threads
 
 
 # ------------------------------------------------------------------ base ----
@@ -287,13 +296,20 @@ def c_motions(a):
                  json.dumps(t["args"], ensure_ascii=False)[:600]))
 
 
-def c_motion(a):
+def _preparar_motion(tipo: str, props_arg, saida_arg: str) -> tuple[str, dict, Path]:
+    """Valida UM motion (props JSON inline, arquivo .json ou dict) sem renderizar."""
     import motion_lib
-    import remotion
-    try:
-        args = json.loads(a.props) if not os.path.exists(a.props) else json.loads(caminho(a.props, True).read_text(encoding="utf-8"))
-    except ValueError as e:
-        raise Erro("--props precisa ser JSON: %s" % e)
+    if isinstance(props_arg, dict):
+        args = dict(props_arg)
+    else:
+        try:
+            # arquivo e relativo a pasta de trabalho (nao ao diretorio atual)
+            texto = str(props_arg)
+            if not texto.lstrip().startswith("{") and caminho(texto).exists():
+                texto = caminho(texto, True).read_text(encoding="utf-8")
+            args = json.loads(texto)
+        except ValueError as e:
+            raise Erro("--props precisa ser JSON: %s" % e)
     pj = projeto()
     p = {"formato": pj.get("formato") or "9:16", "video": {"duracao": pj["duracao"]}, "tema": pj.get("tema") or {}}
     dur = float(args.pop("duracao", args.pop("segundos", 3.5)))
@@ -301,20 +317,78 @@ def c_motion(a):
     args.setdefault("t1", dur)
     if args.get("imagem") and not str(args["imagem"]).startswith("data:"):
         args["imagem"] = str(caminho(args["imagem"], True))
-    props = motion_lib.validar(a.tipo, args, p)
-    saida = caminho(a.saida)
-    evento("passo", "renderizando %s no Remotion" % a.tipo)
+    props = motion_lib.validar(tipo, args, p)
+    return tipo, props, caminho(saida_arg)
+
+
+def _renderizar_motion(tipo: str, props: dict, saida: Path, licenca) -> dict:
+    """Renderiza um motion ja validado; grava o .props.json ao lado e conta na tela."""
+    import remotion
+    evento("passo", "renderizando %s no Remotion" % tipo)
     t0 = time.time()
-    import cofre
-    r = remotion.renderizar(a.tipo, props, saida, licenca=cofre.chave_remotion())
+    r = remotion.renderizar(tipo, props, saida, licenca=licenca)
     json_props = saida.with_suffix(".props.json")
-    json_props.write_text(json.dumps({"tipo": a.tipo, "props": props}, ensure_ascii=False, indent=1), encoding="utf-8")
-    evento("motion", "%s pronto (%.0fs)" % (a.tipo, time.time() - t0), arquivo=rel(saida))
-    print(json.dumps({"arquivo": rel(saida), "props": rel(json_props), "segundos": round(time.time() - t0, 1),
-                      "cache": bool(r.get("cache")),
-                      "como_usar": "WebM com alfa DO TAMANHO DA TELA, ja posicionado em props.x/props.y. No edicao.json: "
-                                   "{\"tipo\":\"motion\",\"arquivo\":\"%s\",\"t0\":..,\"t1\":..} (tempos da fonte)" % rel(saida)},
-                     ensure_ascii=False))
+    json_props.write_text(json.dumps({"tipo": tipo, "props": props}, ensure_ascii=False, indent=1), encoding="utf-8")
+    evento("motion", "%s pronto (%.0fs)" % (tipo, time.time() - t0), arquivo=rel(saida))
+    return {"arquivo": rel(saida), "props": rel(json_props), "segundos": round(time.time() - t0, 1),
+            "cache": bool((r or {}).get("cache")),
+            "como_usar": "WebM com alfa DO TAMANHO DA TELA, ja posicionado em props.x/props.y. No edicao.json: "
+                         "{\"tipo\":\"motion\",\"arquivo\":\"%s\",\"t0\":..,\"t1\":..} (tempos da fonte)" % rel(saida)}
+
+
+def c_motion(a):
+    import cofre
+    tipo, props, saida = _preparar_motion(a.tipo, a.props, a.saida)
+    print(json.dumps(_renderizar_motion(tipo, props, saida, cofre.chave_remotion()), ensure_ascii=False))
+
+
+# Medido em 12/10/2026 (edicao automatica de 35 s): 3 motions um depois do
+# outro custaram 52 + 86 + 101 = 239 s, quase um quarto da edicao. Cada
+# render e um Node + Chrome proprio, com arquivo de pedido proprio e cache
+# gravado de forma atomica (tmp + os.replace): da para rodar lado a lado.
+PARALELOS_PADRAO = 3
+
+
+def c_motion_lote(a):
+    """Varios motions de uma vez, em paralelo. ARQ.json:
+    [{"tipo": "titulo", "props": {...} ou "scripts/t.json", "saida": "assets/t.webm"}, ...]
+    (ou {"motions": [...]}). Valida TODOS antes de renderizar o primeiro."""
+    from concurrent.futures import ThreadPoolExecutor
+    import cofre
+    dados = json.loads(caminho(a.arquivo, True).read_text(encoding="utf-8"))
+    itens = dados.get("motions") if isinstance(dados, dict) else dados
+    if not isinstance(itens, list) or not itens:
+        raise Erro("o lote precisa ser uma lista de {\"tipo\", \"props\", \"saida\"}")
+    pedidos, saidas = [], set()
+    for i, it in enumerate(itens):
+        if not isinstance(it, dict) or not it.get("tipo") or not it.get("saida") or it.get("props") is None:
+            raise Erro("item %d do lote: precisa de \"tipo\", \"props\" e \"saida\"" % (i + 1))
+        try:
+            pedido = _preparar_motion(str(it["tipo"]), it["props"], str(it["saida"]))
+        except (Erro, ValueError) as e:
+            raise Erro("item %d do lote (%s): %s" % (i + 1, it["tipo"], e))
+        if pedido[2] in saidas:
+            raise Erro("item %d do lote: a saida %s se repete" % (i + 1, rel(pedido[2])))
+        saidas.add(pedido[2])
+        pedidos.append(pedido)
+    licenca = cofre.chave_remotion()
+    paralelos = max(1, min(int(a.paralelos or PARALELOS_PADRAO), len(pedidos)))
+    t0 = time.time()
+
+    def um(pedido):
+        tipo, props, saida = pedido
+        try:
+            return {"tipo": tipo, "ok": True, **_renderizar_motion(tipo, props, saida, licenca)}
+        except Exception as e:  # noqa: BLE001 -- um motion que falha nao derruba os outros
+            return {"tipo": tipo, "ok": False, "arquivo": rel(saida), "erro": "%s: %s" % (type(e).__name__, e)}
+    with ThreadPoolExecutor(max_workers=paralelos) as ex:
+        resultados = list(ex.map(um, pedidos))
+    print(json.dumps({"motions": resultados, "paralelos": paralelos, "segundos": round(time.time() - t0, 1)},
+                     ensure_ascii=False, indent=1))
+    falhas = [r for r in resultados if not r["ok"]]
+    if falhas:
+        raise Erro("%d de %d motions falharam (os outros ficaram prontos): %s"
+                   % (len(falhas), len(resultados), "; ".join("%s: %s" % (r["tipo"], r["erro"]) for r in falhas)))
 
 
 def c_cenarios(a):
@@ -467,6 +541,7 @@ def main(argv=None) -> int:
     s = sp.add_parser("cenario"); s.add_argument("id")
     s = sp.add_parser("motion"); s.add_argument("tipo"); s.add_argument("--props", required=True)
     s.add_argument("-o", "--saida", required=True)
+    s = sp.add_parser("motion-lote"); s.add_argument("arquivo"); s.add_argument("--paralelos", type=int)
     s = sp.add_parser("baixar"); s.add_argument("url"); s.add_argument("--nome", required=True)
     s.add_argument("--fonte", default=""); s.add_argument("--licenca", default="")
     s = sp.add_parser("print"); s.add_argument("url"); s.add_argument("--largura", type=int, default=1200)
@@ -479,7 +554,7 @@ def main(argv=None) -> int:
     if not a.cmd or a.cmd == "ajuda":
         print(__doc__)
         return 0
-    fn = globals()["c_" + a.cmd]
+    fn = globals()["c_" + a.cmd.replace("-", "_")]
     try:
         fn(a)
         return 0
