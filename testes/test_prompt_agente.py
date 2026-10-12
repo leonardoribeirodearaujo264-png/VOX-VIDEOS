@@ -35,7 +35,7 @@ P, PR, G, N = (_uma_linha(t) for t in (PROMPT, PRO, GUIA, NOT))
 def test_prompt_tem_secao_pedidos_grandes():
     assert "## Pedidos grandes" in PROMPT
     assert "passos numerados" in P and "no máximo 7" in P
-    assert 'vox evento "Passo 2/6: cortando silêncios"' in P
+    assert '`vox plano' in P and '`vox passo 3`' in P and 'Passo 3/6' in P
     assert "Uma versão só, no fim" in P and "vox montar --previa" in P
 
 
