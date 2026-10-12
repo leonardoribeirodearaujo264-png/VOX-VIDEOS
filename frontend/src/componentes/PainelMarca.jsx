@@ -47,7 +47,7 @@ export default function PainelMarca({ marca, aoMudar, tempoAtual, aoEnviarLogo, 
         <div className="grid grid-cols-2 gap-1.5">
           {ESTILOS.map((o) => (
             <button key={o.v} title={o.d} onClick={() => aoMudar({ estilo: o.v })}
-              className={`rounded-md border px-2 py-1.5 text-[10px] transition
+              className={`rounded-md border px-2 py-1.5 text-[11px] transition
                 ${estilo === o.v
                   ? "border-emerald-400 bg-emerald-500/15 text-emerald-300"
                   : "border-zinc-800 text-zinc-400 hover:border-zinc-600"}`}>
@@ -55,7 +55,7 @@ export default function PainelMarca({ marca, aoMudar, tempoAtual, aoEnviarLogo, 
             </button>
           ))}
         </div>
-        <p className="text-[10px] leading-relaxed text-zinc-600">
+        <p className="text-[11px] leading-relaxed text-zinc-600">
           {ESTILOS.find((o) => o.v === estilo)?.d}
         </p>
       </Secao>
@@ -74,7 +74,7 @@ export default function PainelMarca({ marca, aoMudar, tempoAtual, aoEnviarLogo, 
               if (f) aoEnviarLogo(f);
               e.target.value = "";
             }} />
-          <p className="text-[10px] leading-relaxed text-zinc-600">
+          <p className="text-[11px] leading-relaxed text-zinc-600">
             PNG com fundo transparente fica melhor. O @ ao lado é opcional —
             deixe em branco para só a imagem.
           </p>
@@ -121,7 +121,7 @@ export default function PainelMarca({ marca, aoMudar, tempoAtual, aoEnviarLogo, 
       </Secao>
 
       <Secao titulo="Posição">
-        <p className="text-[10px] leading-relaxed text-zinc-500">
+        <p className="text-[11px] leading-relaxed text-zinc-500">
           Arraste o @ para qualquer ponto do preview; as alças giram e
           redimensionam, as setas movem 1 px (Shift: 10 px). Posição, rotação e
           opacidade em números ficam no painel que abre ao selecionar.
@@ -133,7 +133,7 @@ export default function PainelMarca({ marca, aoMudar, tempoAtual, aoEnviarLogo, 
           ]} />
         </Linha>
         {marca.x != null && (
-          <p className="text-[10px] text-zinc-500">
+          <p className="text-[11px] text-zinc-500">
             posição livre: x {Number(marca.x).toFixed(3)} · y {Number(marca.y).toFixed(3)}
             {marca.rot ? ` · ${Number(marca.rot).toFixed(0)}°` : ""}
           </p>
@@ -147,7 +147,7 @@ export default function PainelMarca({ marca, aoMudar, tempoAtual, aoEnviarLogo, 
             opcoes={[{ v: "sempre", r: "O tempo todo" }, { v: "trechos", r: "Só em certos trechos" }]} />
         </Linha>
         {(marca.trechos || []).map(([a, b], i) => (
-          <div key={i} className="flex items-center gap-1 px-3 text-[10px] text-zinc-400">
+          <div key={i} className="flex items-center gap-1 px-3 text-[11px] text-zinc-400">
             de
             <input type="number" step={0.1} min={0} value={a}
               onChange={(e) => aoMudar({ trechos: marca.trechos.map((t, j) => (j === i ? [+e.target.value, t[1]] : t)) })}
@@ -163,7 +163,7 @@ export default function PainelMarca({ marca, aoMudar, tempoAtual, aoEnviarLogo, 
         ))}
         {(marca.trechos || []).length > 0 && (
           <button onClick={() => aoMudar({ trechos: [...marca.trechos, [+(tempoAtual || 0).toFixed(1), +((tempoAtual || 0) + 5).toFixed(1)]] })}
-            className="mx-3 mt-1 rounded border border-zinc-700 px-2 py-0.5 text-[10px] text-zinc-300 hover:border-emerald-700">
+            className="mx-3 mt-1 rounded border border-zinc-700 px-2 py-0.5 text-[11px] text-zinc-300 hover:border-emerald-700">
             + trecho no tempo atual
           </button>
         )}
@@ -171,7 +171,7 @@ export default function PainelMarca({ marca, aoMudar, tempoAtual, aoEnviarLogo, 
 
       <div className="px-3">
         <p className="rounded-md border border-zinc-800 bg-zinc-900/60 p-2.5
-          text-[10px] leading-relaxed text-zinc-500">
+          text-[11px] leading-relaxed text-zinc-500">
           O ícone "Instagram" é um desenho simplificado de câmera feito pelo
           VOX, não a logo oficial (que é marca registrada da Meta, com regras
           próprias). Para a logo oficial ou a sua, use o estilo

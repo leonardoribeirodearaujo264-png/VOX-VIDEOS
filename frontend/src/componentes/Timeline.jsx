@@ -47,22 +47,46 @@ function useDestaque(atual, ms = DESTAQUE_MS) {
   return acesos;
 }
 
-// Anel grosso em amarelo: destoa do azul dos cortes, do violeta do audio, do
+// Anel grosso em amarelo: destoa do azul dos cortes, do roxo do audio, do
 // ambar dos elementos e do verde da selecao, entao nao se confunde com "este
 // esta selecionado".
 const ACESO = "ring-2 ring-amber-300 ring-offset-1 ring-offset-[#0d0d10] z-10";
 
-/** Timeline com regua, playhead e tres trilhas. Os blocos de legenda sao os
+/** Miniaturas (tira) e onda do audio: carregadas uma vez por projeto e
+ *  refeitas quando o proxy muda. Falha vira so a ausencia: a timeline
+ *  continua funcionando com os clipes lisos. */
+function useTiraEOnda(api, pid, proxyPronto) {
+  const [tira, setTira] = useState(null);
+  const [onda, setOnda] = useState(null);
+  useEffect(() => {
+    if (!api || !pid || !proxyPronto) { setTira(null); setOnda(null); return; }
+    let vivo = true;
+    let tentativas = 0;
+    const buscarTira = () => api.tira(pid).then((t) => {
+      if (!vivo) return;
+      if (t?.pronta) setTira(t);
+      else if (tentativas++ < 20) setTimeout(buscarTira, 3000);
+    }).catch(() => { /* sem tira: clipe liso */ });
+    buscarTira();
+    api.onda(pid).then((o) => { if (vivo && o?.picos?.length) setOnda(o); }).catch(() => { /* sem onda */ });
+    return () => { vivo = false; };
+  }, [api, pid, proxyPronto]);
+  return { tira, onda };
+}
+
+/** Timeline com regua, playhead e quatro trilhas. Os blocos de legenda sao os
  *  mesmos que o render vai desenhar: vem do agrupamento do preset, nao de uma
  *  lista separada que poderia sair de sincronia. */
 export default function Timeline({
   projeto, preset, palavras, tempoAtual, aoMudarTempo, cortes, aoMudarCortes,
-  selecao, aoSelecionar, ops, menu,
+  selecao, aoSelecionar, ops, menu, api, trilhas, aoMudarTrilhas, aoSoltar, aoMais,
 }) {
   const faixa = useRef(null);
   const [larg, setLarg] = useState(900);
   const [zoom, setZoom] = useState(1);
   const dur = projeto?.video?.duracao || 1;
+  const tr = { V1: {}, A1: {}, EL: {}, CC: {}, ...(trilhas || {}) };
+  const { tira, onda } = useTiraEOnda(api, projeto?.id, !!projeto?.etapas?.proxy);
 
   useLayoutEffect(() => {
     const el = faixa.current;
@@ -112,18 +136,45 @@ export default function Timeline({
 
   const faixas = fatiar(cortes, dur);
   // sem isto o botao ficava habilitado em t=0 e simplesmente nao fazia nada
-  const podeDividir = faixas.some(
+  const podeDividir = !tr.V1.travada && faixas.some(
     (c) => tempoAtual > c.inicio + 0.05 && tempoAtual < c.fim - 0.05);
+  const v1Travada = !!tr.V1.travada;
+  const elTravada = !!tr.EL.travada;
 
   // O que acabou de mudar. Com a IA editando, isto acende ação por ação --
   // os cortes aparecendo, o elemento entrando, a trilha de legenda trocando.
   const aceso = useDestaque(assinaturas(projeto, faixas, blocos));
 
+  const mudarTrilha = (nome, campo) => aoMudarTrilhas?.({ ...tr, [nome]: { ...tr[nome], [campo]: !tr[nome][campo] } });
+
+  // soltar um item da biblioteca: entra no instante do ponto onde caiu
+  const soltar = (e) => {
+    const bruto = e.dataTransfer?.getData("application/x-vox-item");
+    if (!bruto) return;
+    e.preventDefault();
+    const r = faixa.current?.getBoundingClientRect();
+    const t = r ? emT(e.clientX - r.left + faixa.current.scrollLeft) : tempoAtual;
+    try { aoSoltar?.(JSON.parse(bruto), t); } catch { /* item invalido */ }
+  };
+
+  const fundoTira = (c) => {
+    if (!tira?.pronta) return undefined;
+    // a tira tem uma miniatura por segundo, lado a lado; o clipe mostra o
+    // trecho dele: desloca a imagem pelo inicio e escala pela densidade
+    const escala = (px * tira.passo) / tira.larg;          // px da tela por px da tira
+    return {
+      backgroundImage: `url("${tira.url}")`,
+      backgroundRepeat: "repeat-x",
+      backgroundSize: `${tira.n * tira.larg * escala}px ${ALTURA.V1 - 2}px`,
+      backgroundPosition: `${-emX(c.inicio)}px 0`,
+    };
+  };
+
   return (
-    <section className="flex h-full flex-col bg-[#0d0d10]">
+    <section className="flex h-full flex-col bg-[#0d0d10]" data-timeline>
       <div className="flex shrink-0 items-center gap-1.5 border-b border-zinc-800 px-3 py-1.5">
         {menu && <MenuAdicionar {...menu} />}
-        <span className="mx-1 text-[10px] font-semibold uppercase tracking-[.14em] text-zinc-500">
+        <span className="mx-1 text-[11px] font-semibold uppercase tracking-[.14em] text-zinc-500">
           Timeline
         </span>
         {/* Conta o que esta aceso agora. Numa rodada de IA isto pisca a cada
@@ -131,46 +182,48 @@ export default function Timeline({
             preview em vez da timeline. */}
         {aceso.size > 0 && (
           <span className="rounded-full border border-amber-400/50 bg-amber-500/15
-            px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-amber-200">
+            px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-amber-200">
             {aceso.size} mudança{aceso.size === 1 ? "" : "s"} agora
           </span>
         )}
         <IconeBotao icone={Ic.Tesoura}
-          dica={podeDividir ? "Dividir no playhead (S)"
-            : "Mova o playhead para dentro de um trecho para poder dividir"}
+          dica={v1Travada ? "Trilha de vídeo travada: destrave para cortar"
+            : podeDividir ? "Dividir no cursor (S)"
+              : "Mova o cursor para dentro de um trecho para poder dividir (S)"}
           onClick={ops.dividir} disabled={!podeDividir} />
         <IconeBotao icone={Ic.Lixeira} dica="Excluir trecho selecionado (Delete)"
-          onClick={ops.excluir} disabled={!selecao?.startsWith?.("corte:")} />
-        <button onClick={ops.ripple} disabled={!selecao?.startsWith?.("corte:")}
-          title="Remove o trecho e puxa o resto para trás"
-          className="rounded-md border border-zinc-700 bg-zinc-800/70 px-2 py-1
-            text-[10px] text-zinc-300 transition hover:bg-zinc-700
+          onClick={ops.excluir} disabled={v1Travada || !selecao?.startsWith?.("corte:")} />
+        <button onClick={ops.ripple} disabled={v1Travada || !selecao?.startsWith?.("corte:")}
+          title="Remove o trecho e puxa o resto para trás (R)"
+          className="rounded-r1 border border-zinc-700 bg-zinc-800/70 px-2 py-1
+            text-[11px] text-zinc-300 transition hover:bg-zinc-700
             disabled:opacity-30">Ripple</button>
-        <button onClick={ops.definirInicio} disabled={tempoAtual >= dur - 0.3}
-          title="Define o início do vídeo no playhead"
-          className="rounded-md border border-zinc-700 bg-zinc-800/70 px-2 py-1
-            text-[10px] text-zinc-300 transition hover:bg-zinc-700
+        <button onClick={ops.definirInicio} disabled={v1Travada || tempoAtual >= dur - 0.3}
+          title="Define o início do vídeo no cursor (I)"
+          className="rounded-r1 border border-zinc-700 bg-zinc-800/70 px-2 py-1
+            text-[11px] text-zinc-300 transition hover:bg-zinc-700
             disabled:opacity-30">Início aqui</button>
-        <button onClick={ops.definirFim} disabled={tempoAtual <= 0.3}
-          title="Define o fim do vídeo no playhead"
-          className="rounded-md border border-zinc-700 bg-zinc-800/70 px-2 py-1
-            text-[10px] text-zinc-300 transition hover:bg-zinc-700
+        <button onClick={ops.definirFim} disabled={v1Travada || tempoAtual <= 0.3}
+          title="Define o fim do vídeo no cursor (O)"
+          className="rounded-r1 border border-zinc-700 bg-zinc-800/70 px-2 py-1
+            text-[11px] text-zinc-300 transition hover:bg-zinc-700
             disabled:opacity-30">Fim aqui</button>
         {cortes.length > 0 && (
-          <button onClick={() => { aoMudarCortes([]); aoSelecionar(null); }}
-            className="rounded-md border border-zinc-700 px-2 py-1 text-[10px]
-              text-zinc-400 hover:bg-zinc-800">Limpar cortes</button>
+          <button onClick={() => { aoMudarCortes([]); aoSelecionar(null); }} disabled={v1Travada}
+            title="Volta o vídeo inteiro, sem cortes"
+            className="rounded-r1 border border-zinc-700 px-2 py-1 text-[11px]
+              text-zinc-400 hover:bg-zinc-800 disabled:opacity-30">Limpar cortes</button>
         )}
-        <span className="font-mono text-[10px] text-zinc-500">
-          corte em {tempoAtual.toFixed(2)}s
+        <span className="font-mono text-[11px] text-zinc-500">
+          cursor em {tempoAtual.toFixed(2)}s
         </span>
         <div className="flex-1" />
-        <IconeBotao icone={Ic.Menos} dica="Menos zoom"
+        <IconeBotao icone={Ic.Menos} dica="Menos zoom (-)"
           onClick={() => setZoom((z) => Math.max(1, z / 1.6))} />
-        <span className="w-10 text-center font-mono text-[10px] text-zinc-500">
+        <span className="w-10 text-center font-mono text-[11px] text-zinc-500">
           {zoom.toFixed(1)}x
         </span>
-        <IconeBotao icone={Ic.Mais} dica="Mais zoom"
+        <IconeBotao icone={Ic.Mais} dica="Mais zoom (+)"
           onClick={() => setZoom((z) => Math.min(40, z * 1.6))} />
       </div>
 
@@ -180,58 +233,84 @@ export default function Timeline({
           cortar -- parecia que o botao estava quebrado. */}
       <div className="flex min-h-0 flex-1">
         {/* Coluna de rotulos: fica FORA da area rolavel, senao ela empurraria
-            os clipes 52px para a direita e a regua deixaria de bater com eles. */}
-        <div className="w-[52px] shrink-0 border-r border-zinc-800 bg-[#0d0d10]">
+            os clipes para a direita e a regua deixaria de bater com eles. */}
+        <div className="w-[104px] shrink-0 border-r border-zinc-800 bg-[#0d0d10]">
           <div className="h-6 border-b border-zinc-800" />
           <div className="space-y-1 py-1.5">
-            <Rotulo rotulo="V1" icone={Ic.Filme} altura={ALTURA.V1} />
-            <Rotulo rotulo="A1" icone={Ic.Onda} altura={ALTURA.A1} />
-            <Rotulo rotulo="EL" icone={Ic.Faisca} altura={ALTURA.EL} />
-            <Rotulo rotulo="CC" icone={Ic.Texto} altura={ALTURA.CC} />
+            <Rotulo rotulo="V1" icone={Ic.Filme} altura={ALTURA.V1}
+              botoes={[["travada", tr.V1.travada, Ic.Cadeado, Ic.CadeadoAberto, "Travar a trilha de vídeo (sem cortar nem mover)"]]}
+              aoMudar={(c) => mudarTrilha("V1", c)} />
+            <Rotulo rotulo="A1" icone={Ic.Onda} altura={ALTURA.A1}
+              botoes={[["muda", tr.A1.muda, Ic.Mudo, Ic.Audio, "Mudo: sem som no preview e no vídeo exportado"]]}
+              aoMudar={(c) => mudarTrilha("A1", c)} />
+            <Rotulo rotulo="EL" icone={Ic.Faisca} altura={ALTURA.EL}
+              botoes={[["oculta", tr.EL.oculta, Ic.OlhoFechado, Ic.Olho, "Ocultar os elementos (preview e exportação)"],
+                       ["travada", tr.EL.travada, Ic.Cadeado, Ic.CadeadoAberto, "Travar os elementos (ninguém move)"]]}
+              aoMudar={(c) => mudarTrilha("EL", c)} />
+            <Rotulo rotulo="CC" icone={Ic.Texto} altura={ALTURA.CC}
+              botoes={[["oculta", tr.CC.oculta, Ic.OlhoFechado, Ic.Olho, "Ocultar a legenda (preview e exportação)"]]}
+              aoMudar={(c) => mudarTrilha("CC", c)} />
           </div>
         </div>
 
       <div ref={faixa} className="relative min-h-0 flex-1 overflow-x-auto overflow-y-hidden"
-        onMouseDown={(e) => { arrastando.current = true; mover(e); }}>
+        onMouseDown={(e) => { arrastando.current = true; mover(e); }}
+        onDragOver={(e) => { if (e.dataTransfer?.types?.includes("application/x-vox-item")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } }}
+        onDrop={soltar}>
         <div className="relative" style={{ width: Math.max(larg, dur * px), minHeight: "100%" }}>
           {/* regua */}
           <div className="sticky top-0 z-20 h-6 cursor-pointer border-b border-zinc-800 bg-[#0d0d10]">
             {marcas.map((t) => (
               <div key={t} className="absolute top-0 h-full border-l border-zinc-700/70 pl-1
-                font-mono text-[9px] leading-6 text-zinc-500" style={{ left: emX(t) }}>
+                font-mono text-[11px] leading-6 text-zinc-500" style={{ left: emX(t) }}>
                 {tempo(t)}
               </div>
             ))}
           </div>
 
           <div className="space-y-1 px-0 py-1.5">
-            {/* V1 */}
-            <Trilha altura={ALTURA.V1}>
-              {faixas.map((c) => (
-                <div key={c.id} onMouseDown={() => aoSelecionar("corte:" + c.id)}
-                  className={`absolute top-0 flex h-full items-center overflow-hidden rounded
-                    border bg-gradient-to-b from-sky-500/35 to-sky-600/25 px-2
-                    transition-shadow duration-200
-                    ${selecao === "corte:" + c.id
-                      ? "border-emerald-400 ring-1 ring-emerald-400"
-                      : "border-sky-400/40 hover:border-sky-300"}
-                    ${aceso.has("corte:" + c.id) ? ACESO : ""}`}
-                  style={{ left: emX(c.inicio), width: Math.max(2, emX(c.fim - c.inicio)) }}>
-                  <span className="truncate text-[10px] text-sky-100">
-                    {projeto?.video?.arquivo}
-                  </span>
+            {/* V1: o clipe mostra as miniaturas do proprio video */}
+            <Trilha altura={ALTURA.V1} className={v1Travada ? "opacity-80" : ""}>
+              {faixas.map((c, i) => (
+                <div key={c.id}>
+                  <div onMouseDown={() => aoSelecionar("corte:" + c.id)}
+                    className={`absolute top-0 flex h-full items-end overflow-hidden rounded
+                      border bg-sky-950 px-2 transition-shadow duration-200
+                      ${selecao === "corte:" + c.id
+                        ? "border-emerald-400 ring-1 ring-emerald-400"
+                        : "border-sky-400/40 hover:border-sky-300"}
+                      ${aceso.has("corte:" + c.id) ? ACESO : ""}`}
+                    style={{ left: emX(c.inicio), width: Math.max(2, emX(c.fim - c.inicio)), ...fundoTira(c) }}
+                    data-clipe={c.id}>
+                    <span className="mb-0.5 truncate rounded bg-black/55 px-1 text-[11px] text-sky-100">
+                      {projeto?.video?.arquivo}
+                    </span>
+                  </div>
+                  {/* "+" entre segmentos: abre a biblioteca no instante da emenda */}
+                  {i < faixas.length - 1 && aoMais && (
+                    <button title={`Acrescentar algo em ${c.fim.toFixed(1)}s`}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={(e) => { e.stopPropagation(); aoMais(c.fim); }}
+                      className="absolute z-20 grid h-5 w-5 -translate-x-1/2 place-items-center rounded-full
+                        border border-zinc-600 bg-zinc-900 text-emerald-300 hover:border-emerald-400"
+                      style={{ left: emX(c.fim), top: (ALTURA.V1 - 20) / 2 }} data-mais={c.id}>
+                      <Ic.Mais t={11} />
+                    </button>
+                  )}
                 </div>
               ))}
             </Trilha>
 
-            {/* A1 */}
-            <Trilha altura={ALTURA.A1}>
+            {/* A1: a onda do audio da fonte, cortada como o video */}
+            <Trilha altura={ALTURA.A1} className={tr.A1.muda ? "opacity-40" : ""}>
               {projeto?.video?.tem_audio ? faixas.map((c) => (
-                <div key={c.id} className="absolute top-0 h-full rounded border
-                  border-violet-400/40 bg-gradient-to-b from-violet-500/30 to-violet-600/20"
-                  style={{ left: emX(c.inicio), width: Math.max(2, emX(c.fim - c.inicio)) }} />
+                <div key={c.id} className="absolute top-0 h-full overflow-hidden rounded border
+                  border-violet-400/40 bg-violet-950/60"
+                  style={{ left: emX(c.inicio), width: Math.max(2, emX(c.fim - c.inicio)) }}>
+                  {onda && <Onda onda={onda} inicio={c.inicio} fim={c.fim} px={px} altura={ALTURA.A1 - 2} />}
+                </div>
               )) : (
-                <span className="pl-2 text-[10px] leading-[30px] text-zinc-600">
+                <span className="pl-2 text-[11px] leading-[30px] text-zinc-600">
                   sem faixa de áudio
                 </span>
               )}
@@ -244,15 +323,16 @@ export default function Timeline({
 
             {/* Elementos: estavam no projeto mas nao na timeline, entao nao
                 dava para ver quando cada um entra sem abrir o painel. */}
-            <Trilha altura={ALTURA.EL}>
-              {(projeto?.elementos || []).length === 0 && (
-                <span className="pl-2 text-[10px] leading-[34px] text-zinc-600">
-                  use o + para acrescentar ícones, cenas e B-roll
+            <Trilha altura={ALTURA.EL} className={tr.EL.oculta ? "opacity-40" : ""}>
+              {(projeto?.elementos || []).length === 0 && (projeto?.motion || []).length === 0
+                && (projeto?.elementos3d || []).length === 0 && (projeto?.cenas || []).length === 0 && (
+                <span className="pl-2 text-[11px] leading-[34px] text-zinc-600">
+                  arraste um item das bibliotecas para cá, ou use o +
                 </span>
               )}
               {(projeto?.elementos || []).map((el) => (
                 <div key={el.id} title={el.icone || el.arquivo}
-                  onMouseDown={(e) => { e.stopPropagation(); aoSelecionar("elemento:" + el.id); }}
+                  onMouseDown={(e) => { e.stopPropagation(); if (!elTravada) aoSelecionar("elemento:" + el.id); }}
                   className={`absolute top-0 flex h-full items-center gap-1
                     overflow-hidden rounded-sm border px-1.5
                     transition-shadow duration-200
@@ -261,18 +341,20 @@ export default function Timeline({
                       : "border-amber-400/40 bg-amber-500/20 hover:bg-amber-500/30"}
                     ${aceso.has("el:" + el.id) ? ACESO : ""}`}
                   style={{ left: emX(el.t0), width: Math.max(8, emX(el.t1 - el.t0)) }}>
-                  <span className="truncate text-[9px] text-amber-100">
+                  <span className="truncate text-[11px] text-amber-100">
                     {el.icone || (el.arquivo?.startsWith("manchete_") ? "manchete" : "imagem")}
                   </span>
                 </div>
               ))}
               {(projeto?.motion || []).map((m) => (
                 <div key={m.id}
+                  onMouseDown={(e) => { e.stopPropagation(); if (!elTravada) aoSelecionar("motion:" + m.id); }}
                   title={m.estado === "falhou" ? `${m.tipo}: ${m.erro || "render falhou"}`
                     : m.estado === "ok" ? m.tipo : `${m.tipo}: renderizando…`}
                   className={`absolute top-0 h-full overflow-hidden rounded-sm border px-1.5
                     transition-shadow duration-200
-                    ${m.estado === "falhou" ? "border-red-400/50 bg-red-500/20"
+                    ${selecao === "motion:" + m.id ? "border-emerald-400 bg-emerald-500/25"
+                      : m.estado === "falhou" ? "border-red-400/50 bg-red-500/20"
                       : m.estado === "ok" ? "border-fuchsia-400/40 bg-fuchsia-500/20"
                         : "border-fuchsia-400/30 bg-fuchsia-500/10 border-dashed"}
                     ${aceso.has("motion:" + m.id) ? ACESO : ""}`}
@@ -281,7 +363,7 @@ export default function Timeline({
                     <span className="absolute inset-y-0 left-0 bg-fuchsia-400/25"
                       style={{ width: `${Math.round((m.progresso || 0) * 100)}%` }} />
                   )}
-                  <span className="relative truncate text-[9px] leading-[34px] text-fuchsia-100">
+                  <span className="relative truncate text-[11px] leading-[34px] text-fuchsia-100">
                     {m.tipo === "lower_third" ? "lower third" : m.tipo}
                     {m.estado === "fila" ? " · na fila" : m.estado === "renderizando"
                       ? ` · ${Math.round((m.progresso || 0) * 100)}%` : m.estado === "falhou" ? " · falhou" : ""}
@@ -290,12 +372,14 @@ export default function Timeline({
               ))}
               {(projeto?.elementos3d || []).map((e) => (
                 <div key={e.id} title={`${e.elemento} ${e.texto || ""}`}
+                  onMouseDown={(ev) => { ev.stopPropagation(); if (!elTravada) aoSelecionar("3d:" + e.id); }}
                   className={`absolute top-0 h-full overflow-hidden rounded-sm border
                     border-violet-400/40 bg-violet-500/20 px-1.5
                     transition-shadow duration-200
+                    ${selecao === "3d:" + e.id ? "border-emerald-400 bg-emerald-500/25" : ""}
                     ${aceso.has("3d:" + e.id) ? ACESO : ""}`}
                   style={{ left: emX(e.t0), width: Math.max(8, emX(e.t1 - e.t0)) }}>
-                  <span className="truncate text-[9px] leading-[34px] text-violet-100">
+                  <span className="truncate text-[11px] leading-[34px] text-violet-100">
                     3D {e.texto || e.elemento}
                   </span>
                 </div>
@@ -307,7 +391,7 @@ export default function Timeline({
                     transition-shadow duration-200
                     ${aceso.has("cena:" + c.id) ? ACESO : ""}`}
                   style={{ left: emX(c.t0), width: Math.max(8, emX(c.t1 - c.t0)) }}>
-                  <span className="truncate text-[9px] leading-[34px] text-sky-100">
+                  <span className="truncate text-[11px] leading-[34px] text-sky-100">
                     {c.modo === "cobrir" ? "B-roll" : "cena"}
                   </span>
                 </div>
@@ -318,19 +402,19 @@ export default function Timeline({
                 muda os quarenta de uma vez, e acender todos nao diria mais
                 do que acender a faixa. */}
             <Trilha altura={ALTURA.CC}
-              className={aceso.has("legenda") ? ACESO + " rounded" : ""}>
+              className={`${aceso.has("legenda") ? ACESO + " rounded" : ""} ${tr.CC.oculta ? "opacity-40" : ""}`}>
               {blocos.length === 0 && (
-                <span className="pl-2 text-[10px] leading-[26px] text-zinc-600">
+                <span className="pl-2 text-[11px] leading-[26px] text-zinc-600">
                   transcreva para ver os blocos de legenda
                 </span>
               )}
               {blocos.map((b, i) => (
-                <div key={i} title={b.palavras.map((w) => w.text).join(" ")}
-                  onMouseDown={(e) => { e.stopPropagation(); aoMudarTempo(b.inicio); }}
+                <div key={i} title={b.palavras.map((w) => w.text).join(" ")} data-bloco-legenda
+                  onMouseDown={(e) => { e.stopPropagation(); aoMudarTempo(b.inicio); aoSelecionar("legenda"); }}
                   className="absolute top-0 h-full overflow-hidden rounded-sm border
                     border-emerald-400/40 bg-emerald-500/25 px-1 hover:bg-emerald-500/40"
                   style={{ left: emX(b.inicio), width: Math.max(2, emX(b.fim - b.inicio)) }}>
-                  <span className="truncate text-[9px] leading-[24px] text-emerald-100">
+                  <span className="truncate text-[11px] leading-[24px] text-emerald-100">
                     {b.palavras.map((w) => w.text).join(" ")}
                   </span>
                 </div>
@@ -350,15 +434,36 @@ export default function Timeline({
   );
 }
 
+/** A onda de um clipe: um polígono simétrico a partir dos picos (0..1) da
+ *  fonte entre `inicio` e `fim`. Um ponto por pico, no mesmo passo do
+ *  envelope (50 ms); em zoom baixo o navegador simplifica sozinho. */
+function Onda({ onda, inicio, fim, px, altura }) {
+  const i0 = Math.max(0, Math.floor(inicio / onda.passo));
+  const i1 = Math.min(onda.picos.length, Math.ceil(fim / onda.passo));
+  if (i1 <= i0) return null;
+  const w = Math.max(1, (fim - inicio) * px);
+  const meio = altura / 2;
+  const pts = [];
+  for (let i = i0; i < i1; i++) {
+    const x = ((i * onda.passo) - inicio) * px;
+    pts.push([Math.max(0, x), Math.max(1, onda.picos[i] * meio * 0.95)]);
+  }
+  const cima = pts.map(([x, h]) => `${x.toFixed(1)},${(meio - h).toFixed(1)}`).join(" ");
+  const baixo = pts.slice().reverse().map(([x, h]) => `${x.toFixed(1)},${(meio + h).toFixed(1)}`).join(" ");
+  return (
+    <svg width={w} height={altura} className="absolute left-0 top-0" preserveAspectRatio="none" aria-hidden="true">
+      <polygon points={`${cima} ${baixo}`} fill="rgba(196, 160, 255, 0.55)" />
+    </svg>
+  );
+}
+
 /**
  * Faixa de conteudo de uma trilha. NAO desenha o rotulo.
  *
- * O rotulo saiu daqui de proposito. Antes ele era um irmao de 52px dentro da
- * area rolavel, entao os clipes comecavam 52px a direita enquanto a regua, o
- * playhead e o clique usavam a origem do container. Eram dois sistemas de
- * coordenadas: um item em t=0 aparecia sob a marca de 1,5s (em zoom 1x), e o
- * erro em segundos mudava com o zoom. Agora os rotulos ficam numa coluna
- * FORA da rolagem e tudo que mede tempo compartilha a mesma origem X.
+ * O rotulo saiu daqui de proposito. Antes ele era um irmao dentro da area
+ * rolavel, entao os clipes comecavam deslocados enquanto a regua, o playhead
+ * e o clique usavam a origem do container. Agora os rotulos ficam numa
+ * coluna FORA da rolagem e tudo que mede tempo compartilha a mesma origem X.
  */
 function Trilha({ altura, children, className = "" }) {
   return (
@@ -367,12 +472,23 @@ function Trilha({ altura, children, className = "" }) {
   );
 }
 
-/** Rotulo fixo, na coluna de fora. A altura casa com a faixa correspondente. */
-function Rotulo({ rotulo, icone: Ico, altura }) {
+/** Rotulo fixo, na coluna de fora, com os botoes da trilha (travar, ocultar,
+ *  mudo). A altura casa com a faixa correspondente. */
+function Rotulo({ rotulo, icone: Ico, altura, botoes = [], aoMudar }) {
   return (
-    <div className="flex items-center gap-1 px-2 text-[10px] font-semibold
-      text-zinc-500" style={{ height: altura }}>
-      <Ico t={11} />{rotulo}
+    <div className="flex items-center gap-1 px-2 text-[11px] font-semibold text-zinc-500" style={{ height: altura }}>
+      <Ico t={11} /><span className="w-5">{rotulo}</span>
+      <span className="flex-1" />
+      {botoes.map(([campo, ligado, IcoOn, IcoOff, dica]) => {
+        const I = ligado ? IcoOn : IcoOff;
+        return (
+          <button key={campo} title={dica} aria-pressed={!!ligado} onClick={() => aoMudar(campo)}
+            data-trilha={`${rotulo}:${campo}`}
+            className={`grid h-6 w-6 place-items-center rounded transition ${ligado ? "bg-amber-500/20 text-amber-300" : "text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"}`}>
+            <I t={12} />
+          </button>
+        );
+      })}
     </div>
   );
 }

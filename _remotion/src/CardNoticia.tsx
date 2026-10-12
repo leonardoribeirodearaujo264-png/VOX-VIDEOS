@@ -56,7 +56,12 @@ export const CardNoticia: React.FC<CardNoticiaProps> = ({
   const fam = familia(fonte);
   const lateral = variante === 'lateral';
   const cheia = variante === 'tela_cheia';
-  const largCard = largura * (lateral ? Math.min(largura_frac, 0.5) : cheia ? 0.92 : largura_frac);
+  // A escala muda a LARGURA do cartao, nao so a letra: o editor, o layout
+  // (camadas.caixa_de: min(0.9, w * escala)) e o preview contam assim. Antes
+  // a largura era fixa em 90 % e "encolhe e joga para a direita" saia com o
+  // cartao inteiro passando da borda (uso real de 12/10/2026).
+  const fracBase = lateral ? Math.min(largura_frac, 0.5) : largura_frac;
+  const largCard = largura * (cheia ? 0.92 : Math.min(0.9, fracBase * escala));
   const pad = k * (lateral ? 34 : 44) * Math.min(1.3, Math.max(0.8, escala));
   const raio = k * 34;
   const largTexto = largCard - pad * 2;

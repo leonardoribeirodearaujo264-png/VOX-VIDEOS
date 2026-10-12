@@ -115,12 +115,6 @@ export const api = {
     body: JSON.stringify({ aplicar }),
   }),
 
-  // --- chat de edicao ---
-  // O POST do chat NAO passa por j(): a resposta e um stream SSE, lido
-  // direto no PainelChat. Aqui so o historico e a limpeza.
-  chatHistorico: (id) => j(`/api/projetos/${id}/chat`),
-  chatLimpar: (id) => j(`/api/projetos/${id}/chat`, { method: "DELETE" }),
-
   // --- Editar com IA (agente) ---
   // O POST da rodada tambem e SSE, lido direto em EditarComIA.
   agenteEstado: () => j("/api/agente/estado"),
@@ -131,6 +125,14 @@ export const api = {
   agenteResponder: (id, respostas) => j(`/api/projetos/${id}/agente/responder`, {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ respostas }),
+  }),
+  agenteVersoes: (id) => j(`/api/projetos/${id}/agente/versoes`),
+  agenteVersao: (id, v) => j(`/api/projetos/${id}/agente/versao/${v}`),
+  agenteArquivo: (id, caminho) => `/api/projetos/${id}/agente/arquivo/${caminho.split("/").map(encodeURIComponent).join("/")}`,
+  agenteMiniatura: (id, nome) => `/api/projetos/${id}/agente/miniatura/${encodeURIComponent(nome)}`,
+  ajustarAMao: (id, versao) => j(`/api/projetos/${id}/agente/ajustar-a-mao`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ versao }),
   }),
   elementos3d: () => j("/api/elementos-3d"),
   rosto: (id) => j(`/api/projetos/${id}/rosto`),
@@ -170,6 +172,17 @@ export const api = {
   midia: (id, tipo) => `/api/projetos/${id}/midia/${tipo}`,
   cartao: (id) => `/api/projetos/${id}/cartao`,
   arquivo: (id, sub, nome) => `/api/projetos/${id}/arquivo/${sub}/${nome}`,
+
+  // --- redesenho (12/10/2026): bibliotecas, timeline e inicio ---
+  motionTipos: () => j("/api/motion/tipos"),
+  ferramenta: (id, nome, args = {}) => j(`/api/projetos/${id}/ferramenta/${nome}`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args),
+  }),
+  renomear: (id, nome) => j(`/api/projetos/${id}/nome`, {
+    method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ nome }),
+  }),
+  tira: (id) => j(`/api/projetos/${id}/tira`),
+  onda: (id) => j(`/api/projetos/${id}/onda`),
 };
 
 /** Acompanha uma tarefa ate terminar, chamando `aoAndar` a cada passo. */

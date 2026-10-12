@@ -11,6 +11,7 @@ project.json e so se materializa em renders/.
 from __future__ import annotations
 
 import json
+import math
 import logging
 import threading
 import os
@@ -34,7 +35,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "motor"))
 import caminhos  # noqa: E402
 LOG = logging.getLogger("vox")
 import cofre  # noqa: E402
-import chat as chat_ia  # noqa: E402
 import composicao  # noqa: E402
 import elementos  # noqa: E402
 import ferramentas  # noqa: E402
@@ -426,6 +426,11 @@ PROJETO_BASE = {
              # o zoom alternado disfarca a emenda trocando o enquadramento
              "corte_intensidade": "normal",
              "zoom_alternado": True, "zoom_alternado_intensidade": 1.07},
+    # trilhas da timeline (redesenho de 12/10/2026): travar impede mover na
+    # tela/timeline; ocultar tira a trilha do preview E da exportacao; mudo
+    # silencia o audio nos dois
+    "trilhas": {"V1": {"travada": False}, "A1": {"muda": False},
+                "EL": {"oculta": False, "travada": False}, "CC": {"oculta": False}},
     "cortes": [],
     "preview": {"qualidade": "equilibrada"},
     "fundo": dict(composicao.FUNDO_PADRAO),
@@ -445,7 +450,9 @@ PROJETO_BASE = {
 # abrir um projeto de 30 minutos (que gera proxy sozinho) passaria a
 # recusar "Transcrever" por 4 minutos, com um 409 que o cliente nao tem
 # como entender.
-TAREFAS_LEVES = ("proxy", "silencios")
+# "rosto" desde 12/10/2026: a tela dispara a trilha ao abrir o projeto, e
+# "Fazer tudo" logo depois recebia 409. A trilha so grava o proprio cache.
+TAREFAS_LEVES = ("proxy", "silencios", "rosto")
 
 
 def exigir_livre(pid: str) -> None:
@@ -849,6 +856,7 @@ def iniciar_proxy(pid: str, refazer: bool = False) -> dict:
         if ja_pronto:
             q = com_padroes(ler(pid))
             q["etapas"]["proxy"] = True
+            _tira_ao_fundo(pid)
             return gravar(pid, q)
         t.etapa(0, "preparando a copia de edicao")
         t0 = time.time()
@@ -876,6 +884,7 @@ def iniciar_proxy(pid: str, refazer: bool = False) -> dict:
         os.replace(parte, dst)
 
         info = dados_video(dst)
+        _tira_ao_fundo(pid)
         q = com_padroes(ler(pid))
         q["etapas"]["proxy"] = True
         q["proxy"] = {"arquivo": "preview.mp4",
@@ -951,6 +960,145 @@ def arquivo(pid: str, sub: str, nome: str):
     if not f.exists():
         raise HTTPException(404, nome)
     return FileResponse(f)
+
+
+# ---------------------------------------------------- tira e onda (timeline) ----
+TIRA_LARG, TIRA_ALT = 54, 96          # uma miniatura por segundo, vertical
+_TRAVA_TIRA = threading.Lock()
+
+
+def _pasta_tira(pid: str) -> Path:
+    return derivados(proj_dir(pid)) / "tira"
+
+
+def gerar_tira(pid: str) -> dict | None:
+    """Miniaturas do video, uma por segundo, num JPEG so (tile), a partir do
+    proxy. E o que a timeline desenha dentro do clipe. Cache em
+    derivados/tira; refeito quando o proxy muda (impressao do arquivo)."""
+    d = proj_dir(pid)
+    p = com_padroes(ler(pid))
+    fonte = derivados(d) / "proxy" / "preview.mp4"
+    if not fonte.exists():
+        fonte = d / "source" / p["video"]["arquivo"]
+    if not fonte.exists():
+        return None
+    dur = float(p["video"].get("duracao") or 0)
+    n = max(1, int(math.ceil(dur)))
+    f16 = (p.get("formato") or "9:16") == "16:9"
+    larg, alt = (TIRA_ALT, TIRA_LARG) if f16 else (TIRA_LARG, TIRA_ALT)
+    pasta = _pasta_tira(pid)
+    pasta.mkdir(parents=True, exist_ok=True)
+    chave = {"impressao": motor._impressao_arquivo(fonte), "n": n, "larg": larg, "alt": alt, "v": 1}
+    info_arq = pasta / "tira.json"
+    with _TRAVA_TIRA:
+        try:
+            info = json.loads(info_arq.read_text(encoding="utf-8"))
+            if info.get("chave") == chave and (pasta / "tira.jpg").exists():
+                return info
+        except (OSError, ValueError):
+            pass
+        tmp = pasta / "tira.parte.jpg"
+        r = motor.rodar([caminhos.ffmpeg_exe(), "-v", "error", "-y", "-i", str(fonte),
+                         "-vf", "fps=1,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,tile=%dx1"
+                         % (larg, alt, larg, alt, n),
+                         "-frames:v", "1", "-q:v", "5", str(tmp)], timeout=600)
+        if r.returncode != 0 or not tmp.exists():
+            logging.getLogger("vox").warning("tira de %s falhou: %s", pid, (r.stderr or "")[-300:])
+            return None
+        os.replace(tmp, pasta / "tira.jpg")
+        info = {"chave": chave, "n": n, "larg": larg, "alt": alt, "passo": 1.0}
+        info_arq.write_text(json.dumps(info), encoding="utf-8")
+        return info
+
+
+def _tira_ao_fundo(pid: str) -> None:
+    def _t():
+        try:
+            gerar_tira(pid)
+        except Exception as e:  # noqa: BLE001 -- a tira e conveniencia; fica no log
+            logging.getLogger("vox").warning("tira de %s: %s", pid, e)
+    threading.Thread(target=_t, daemon=True, name="tira-" + pid).start()
+
+
+@app.get("/api/projetos/{pid}/tira")
+def tira(pid: str):
+    """{pronta, n, larg, alt, passo, url}; gera na hora se nao existir."""
+    info = gerar_tira(pid)
+    if not info:
+        return {"pronta": False}
+    return {"pronta": True, "n": info["n"], "larg": info["larg"], "alt": info["alt"], "passo": info["passo"],
+            # versao curta e so de digitos: o dicionario cru da impressao
+            # (com aspas e espacos) quebrava o url() do CSS na timeline
+            "url": "/api/projetos/%s/tira.jpg?v=%s" % (pid, _versao_tira(info))}
+
+
+def _versao_tira(info: dict) -> str:
+    import hashlib
+    return hashlib.sha1(json.dumps(info.get("chave"), sort_keys=True).encode("utf-8")).hexdigest()[:12]
+
+
+@app.get("/api/projetos/{pid}/tira.jpg")
+def tira_jpg(pid: str):
+    f = _pasta_tira(pid) / "tira.jpg"
+    if not f.exists():
+        raise HTTPException(404, "tira ainda nao gerada")
+    return FileResponse(f, media_type="image/jpeg")
+
+
+ONDA_PASSO_S = 0.05
+
+
+@app.get("/api/projetos/{pid}/onda")
+def onda(pid: str):
+    """Picos do audio (0..1) a cada 50 ms, do MESMO envelope de 10 ms que a
+    deteccao de silencio usa (cache por arquivo). A timeline desenha a onda."""
+    d = proj_dir(pid)
+    p = com_padroes(ler(pid))
+    if not (p.get("video") or {}).get("tem_audio", True):
+        return {"passo": ONDA_PASSO_S, "picos": []}
+    src = d / "source" / p["video"]["arquivo"]
+    dur = float(p["video"].get("duracao") or 0)
+    db = motor._envelope_audio(src, dur, cache_analise(pid).parent)
+    import numpy as np
+    arr = np.asarray(db, dtype=float)
+    k = max(1, int(round(ONDA_PASSO_S / 0.010)))
+    n = (len(arr) // k) * k
+    if n == 0:
+        return {"passo": ONDA_PASSO_S, "picos": []}
+    blocos = arr[:n].reshape(-1, k).max(axis=1)
+    lin = np.clip(np.power(10.0, blocos / 20.0), 0.0, 1.0)
+    return {"passo": ONDA_PASSO_S, "picos": [round(float(x), 3) for x in lin]}
+
+
+# rotas que a tela chama direto (biblioteca de motion): a MESMA ferramenta
+# que o chat e o agente usam, com a mesma validacao e a mesma pilha de desfazer
+FERRAMENTAS_DA_TELA = frozenset(("adicionar_motion", "adicionar_elemento", "ajustar_camada",
+                                 "apagar_camada", "duplicar_camada"))
+
+
+@app.post("/api/projetos/{pid}/ferramenta/{nome}")
+def ferramenta_da_tela(pid: str, nome: str, args: dict | None = None):
+    if nome not in FERRAMENTAS_DA_TELA:
+        raise HTTPException(404, "ferramenta nao exposta a tela: %s" % nome)
+    if nome == "adicionar_motion":
+        _exigir_remotion()
+    d, ctx = _ctx_chat(pid)
+    with _TRAVA_MOTION:
+        try:
+            resumo, patch = ferramentas.executar(nome, args or {}, ctx)
+        except ferramentas.ErroFerramenta as e:
+            raise HTTPException(400, str(e))
+    return {"resumo": resumo, "patch": patch, "projeto": ctx["projeto"]()}
+
+
+@app.patch("/api/projetos/{pid}/nome")
+def renomear(pid: str, corpo: dict):
+    nome = str(corpo.get("nome") or "").strip()[:120]
+    if not nome:
+        raise HTTPException(400, "nome vazio")
+    p = com_padroes(ler(pid))
+    p["nome"] = nome
+    return conferir_etapas(gravar(pid, p))
 
 
 # ------------------------------------------------------------ transcricao ----
@@ -1583,6 +1731,13 @@ def exportar(pid: str, opcoes: dict | None = None):
         larg, alt = dimensoes(q.get("formato"))
 
         t.etapa(2, "garantindo a transcricao")
+        # trilhas ocultas/mudas da timeline valem na exportacao, como no preview
+        tril = q.get("trilhas") or {}
+        if (tril.get("EL") or {}).get("oculta"):
+            q["elementos"], q["motion"], q["elementos3d"], q["cenas"] = [], [], [], []
+            q["divisoes"] = []
+        if (tril.get("CC") or {}).get("oculta"):
+            q["legenda"]["ativa"] = False
         quer_legenda = q["legenda"].get("ativa", True) and q["legenda"].get("estilo")
         if quer_legenda and not tr.exists():
             dados = motor.transcrever(src, tr,
@@ -2695,67 +2850,19 @@ def _ctx_chat(pid: str):
     return d, ctx
 
 
-@app.post("/api/projetos/{pid}/chat")
-def chat(pid: str, corpo: dict):
-    """Stream de eventos do chat (SSE).
-
-    `texto` comeca um pedido; `resultados` retoma um laco que parou
-    esperando o navegador executar uma ferramenta dele.
-
-    `rodada` e a chave de cancelamento. Vem do NAVEGADOR porque um pedido so
-    vira varias requisicoes (cada ferramenta do navegador reabre o stream), e
-    o botao Parar precisa de uma chave que valha para todas elas.
-    """
-    from fastapi.responses import StreamingResponse
-    d, ctx = _ctx_chat(pid)
-    gerador = chat_ia.conversar(
-        pasta=d, projeto_fn=ctx["projeto"], palavras_fn=ctx["palavras"],
-        tempo=float(corpo.get("tempo") or 0),
-        texto=(corpo.get("texto") or "").strip() or None,
-        resultados=corpo.get("resultados"), ctx=ctx,
-        rodada=(corpo.get("rodada") or "").strip() or None)
-    return StreamingResponse(gerador, media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache",
-                                      "X-Accel-Buffering": "no"})
-
-
-@app.post("/api/projetos/{pid}/chat/cancelar")
-def chat_cancelar(pid: str, corpo: dict):
-    """Pede para a rodada do chat parar.
-
-    Chega por OUTRA conexao enquanto o SSE da rodada ainda esta aberto -- e a
-    unica forma: o stream e de mao unica. A marca fica em `tarefas`, e o laco
-    do chat a le entre as etapas.
-    """
-    r = (corpo.get("rodada") or "").strip()
-    if not r:
-        raise HTTPException(400, "sem rodada para cancelar")
-    return {"ok": tarefas.pedir_cancelamento(r), "rodada": r}
-
-
-@app.get("/api/projetos/{pid}/chat")
-def chat_historico(pid: str):
-    return {"mensagens": chat_ia.historico(proj_dir(pid)),
-            "ferramentas": [{"nome": f["nome"], "onde": f["onde"]}
-                            for f in ferramentas.catalogo()]}
-
-
-@app.delete("/api/projetos/{pid}/chat")
-def chat_limpar(pid: str):
-    chat_ia.limpar(proj_dir(pid))
-    return {"ok": True}
-
-
 # ===========================================================================
-# Editar com IA (agente).
+# Editar com IA (agente independente, 12/10/2026).
 #
-# Mesmo `ctx` do chat Rapido, mesmas ferramentas por baixo. O que muda e
-# quem decide: um agente (Claude Agent SDK) que pesquisa, baixa imagem, usa
-# skills e ajudantes, e fala com a tela pelos mesmos eventos SSE. Tudo roda
-# no computador do cliente com a chave de API dele; nunca ha login.
+# O agente edita na pasta de trabalho do projeto (<projeto>/_agente/trabalho)
+# com o kit `vox`, como um editor no terminal, e entrega versoes em
+# versoes/vN/. O app NAO aplica nada no project.json: a tela toca a versao,
+# mostra os cortes e camadas do edicao.json dela, e "Ajustar a mao" cria um
+# projeto novo com o video da versao como base e a legenda como camada.
+# Tudo roda no computador do cliente com a chave de API dele; nunca ha login.
 # ===========================================================================
 from agente import sessao as agente_sessao  # noqa: E402
 from agente import custo as agente_custo  # noqa: E402
+from agente import trabalho as agente_trabalho  # noqa: E402
 
 
 @app.get("/api/agente/estado")
@@ -2767,7 +2874,22 @@ def agente_estado():
 @app.get("/api/projetos/{pid}/agente/estimativa")
 def agente_estimativa(pid: str, pedido: str = ""):
     d, ctx = _ctx_chat(pid)
-    return agente_custo.estimar(ctx["palavras"](), pedido)
+    trab = agente_trabalho.pasta(d)
+    tem_versao = bool(trab.exists() and agente_trabalho.versoes(trab))
+    return agente_custo.estimar(ctx["palavras"](), pedido, tem_versao)
+
+
+def _transcrever_para_agente(pid: str) -> None:
+    """A rodada do agente precisa da transcricao: faz aqui, igual ao botao."""
+    p = com_padroes(ler(pid))
+    d = proj_dir(pid)
+    src = d / "source" / p["video"]["arquivo"]
+    destino = d / "captions" / "transcript.json"
+    dados = motor.transcrever(src, destino, "pt", "small")
+    q = com_padroes(ler(pid))
+    q["etapas"]["transcricao"] = True
+    q["transcricao"] = {"palavras": len(dados["words"]), "idioma": dados["idioma"], "modelo": dados["modelo"]}
+    gravar(pid, q)
 
 
 @app.post("/api/projetos/{pid}/agente")
@@ -2777,19 +2899,32 @@ async def agente_rodar(pid: str, corpo: dict):
     texto = (corpo.get("texto") or "").strip()
     if not texto:
         raise HTTPException(400, "sem texto")
-    d, ctx = _ctx_chat(pid)
+    d = proj_dir(pid)
+    if not (d / "project.json").exists():
+        raise HTTPException(404, "projeto nao existe")
     teto = corpo.get("teto_usd")
     try:
         teto = float(teto) if teto is not None else None
     except (TypeError, ValueError):
         raise HTTPException(400, "teto_usd invalido")
+    versao = corpo.get("versao")
+    if versao is not None and not re.fullmatch(r"v\d{1,4}", str(versao)):
+        raise HTTPException(400, "versao invalida")
+    ctx = {"projeto": lambda: com_padroes(ler(pid)), "transcrever": lambda: _transcrever_para_agente(pid)}
     anexos = [str(a) for a in (corpo.get("anexos") or []) if isinstance(a, str) and a.strip()][:10]
-    gerador = agente_sessao.correr(pid, d, ctx, texto, float(corpo.get("tempo") or 0),
-                                   teto_usd=teto, modelo=corpo.get("modelo") or None,
-                                   anexos=anexos)
+    gerador = agente_sessao.correr(pid, d, ctx, texto, teto_usd=teto, modelo=corpo.get("modelo") or None,
+                                   versao_atual=versao, anexos=anexos)
     return StreamingResponse(gerador, media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache",
-                                      "X-Accel-Buffering": "no"})
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.get("/api/projetos/{pid}/agente/ao-vivo")
+async def agente_ao_vivo(pid: str):
+    """Reconecta a tela a uma rodada em andamento (gaveta reaberta, pagina
+    recarregada): o que ja aconteceu e depois ao vivo ate o fim."""
+    from fastapi.responses import StreamingResponse
+    return StreamingResponse(agente_sessao.acompanhar(pid), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @app.post("/api/projetos/{pid}/agente/cancelar")
@@ -2810,38 +2945,132 @@ def agente_responder(pid: str, corpo: dict):
 
 @app.get("/api/projetos/{pid}/agente")
 def agente_historico(pid: str):
-    return {"mensagens": agente_sessao.historico(proj_dir(pid))}
-
-
-_NOME_SEGURO = re.compile(r"[A-Za-z0-9_.-]{1,120}")
-
-
-def _arquivo_do_agente(pid: str, sub: str, nome: str):
-    """Miniaturas de pesquisa e quadros do chat: so nomes simples, so dentro
-    de <projeto>/agente/<sub>."""
-    from fastapi.responses import FileResponse
-    if not _NOME_SEGURO.fullmatch(nome) or ".." in nome:
-        raise HTTPException(400, "nome invalido")
-    p = proj_dir(pid) / "agente" / sub / nome
-    if not p.exists():
-        raise HTTPException(404, "nao encontrado")
-    return FileResponse(str(p))
-
-
-@app.get("/api/projetos/{pid}/agente/miniatura/{nome}")
-def agente_miniatura(pid: str, nome: str):
-    return _arquivo_do_agente(pid, "miniaturas", nome)
-
-
-@app.get("/api/projetos/{pid}/agente/quadro/{nome}")
-def agente_quadro(pid: str, nome: str):
-    return _arquivo_do_agente(pid, "quadros", nome)
+    d = proj_dir(pid)
+    trab = agente_trabalho.pasta(d)
+    return {"mensagens": agente_sessao.historico(d), "ativa": agente_sessao.ativa(pid),
+            "versoes": agente_trabalho.versoes(trab) if trab.exists() else []}
 
 
 @app.delete("/api/projetos/{pid}/agente")
 def agente_limpar(pid: str):
     agente_sessao.limpar(proj_dir(pid))
     return {"ok": True}
+
+
+@app.get("/api/projetos/{pid}/agente/versoes")
+def agente_versoes(pid: str):
+    trab = agente_trabalho.pasta(proj_dir(pid))
+    return {"versoes": agente_trabalho.versoes(trab) if trab.exists() else []}
+
+
+def _versao_dir(pid: str, v: str) -> Path:
+    if not re.fullmatch(r"v\d{1,4}", v or ""):
+        raise HTTPException(400, "versao invalida")
+    p = agente_trabalho.pasta(proj_dir(pid)) / "versoes" / v
+    if not (p / "final.mp4").exists() or not (p / "edicao.json").exists():
+        raise HTTPException(404, "versao %s nao existe" % v)
+    return p
+
+
+@app.get("/api/projetos/{pid}/agente/versao/{v}")
+def agente_versao(pid: str, v: str):
+    """O edicao.json resolvido da versao: cortes (tempo da fonte) e camadas
+    com o tempo na saida -- a timeline desenha a partir disto."""
+    p = _versao_dir(pid, v)
+    return json.loads((p / "edicao.json").read_text(encoding="utf-8"))
+
+
+# so estes tipos, so estas subpastas: o resto da pasta de trabalho (scripts,
+# entrada) nao sai pela rede
+_AGENTE_SUBPASTAS = ("versoes", "previas", "assets", "agente")
+_AGENTE_TIPOS = {".mp4": "video/mp4", ".webm": "video/webm", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                 ".png": "image/png", ".webp": "image/webp", ".srt": "text/plain; charset=utf-8",
+                 ".ass": "text/plain; charset=utf-8", ".json": "application/json"}
+
+
+@app.get("/api/projetos/{pid}/agente/arquivo/{caminho:path}")
+def agente_arquivo(pid: str, caminho: str):
+    """Arquivos que o agente produziu (versoes, previas, quadros, assets),
+    para o preview e o chat. Video com Range (o player pula no tempo)."""
+    trab = agente_trabalho.pasta(proj_dir(pid)).resolve()
+    partes = Path(caminho).parts
+    if not partes or partes[0] not in _AGENTE_SUBPASTAS or ".." in partes:
+        raise HTTPException(400, "caminho invalido")
+    f = (trab / caminho).resolve()
+    try:
+        f.relative_to(trab)
+    except ValueError:
+        raise HTTPException(400, "caminho invalido")
+    tipo = _AGENTE_TIPOS.get(f.suffix.lower())
+    if tipo is None:
+        raise HTTPException(400, "tipo de arquivo nao servido")
+    if not f.is_file():
+        raise HTTPException(404, "nao encontrado")
+    return FileResponse(str(f), media_type=tipo, headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/api/projetos/{pid}/agente/miniatura/{nome}")
+def agente_miniatura(pid: str, nome: str):
+    """Miniatura de um resultado de pesquisa (cards do chat)."""
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,120}", nome) or ".." in nome:
+        raise HTTPException(400, "nome invalido")
+    for base in (agente_trabalho.pasta(proj_dir(pid)) / "agente" / "miniaturas",
+                 proj_dir(pid) / "agente" / "miniaturas"):
+        if (base / nome).exists():
+            return FileResponse(str(base / nome))
+    raise HTTPException(404, "nao encontrado")
+
+
+@app.post("/api/projetos/{pid}/agente/ajustar-a-mao")
+def agente_ajustar_a_mao(pid: str, corpo: dict):
+    """Projeto NOVO a partir de uma versao do agente: o video sem legenda
+    vira a base, a legenda volta a ser camada (estilo e ajustes da versao,
+    palavras no tempo da saida). Cortes, zoom, fundo e cards ja estao no
+    video; tudo o que o editor manual tem (modelos, paineis, layout) vale
+    daqui em diante. O projeto do agente fica intacto."""
+    v = str(corpo.get("versao") or "")
+    vdir = _versao_dir(pid, v)
+    orig = com_padroes(ler(pid))
+    ed = json.loads((vdir / "edicao.json").read_text(encoding="utf-8"))
+    novo = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
+    d = PROJETOS / novo
+    try:
+        for sub in ("source", "captions", "renders", "midia"):
+            (d / sub).mkdir(parents=True, exist_ok=True)
+        for sub in ("proxy", "thumbnails"):
+            (locais.cache_do_projeto(novo) / sub).mkdir(parents=True, exist_ok=True)
+        nome_arq = "%s-%s.mp4" % (re.sub(r"[^\w.-]+", "-", Path(orig["video"]["arquivo"]).stem)[:60] or "video", v)
+        dst = d / "source" / nome_arq
+        try:
+            os.link(vdir / "sem_legenda.mp4", dst)
+        except OSError:
+            shutil.copy2(vdir / "sem_legenda.mp4", dst)
+        if (vdir / "palavras.json").exists():
+            pal = json.loads((vdir / "palavras.json").read_text(encoding="utf-8"))
+            pal.setdefault("idioma", "pt")
+            pal.setdefault("modelo", "agente %s" % v)
+            (d / "captions" / "transcript.json").write_text(json.dumps(pal, ensure_ascii=False), encoding="utf-8")
+        info = dados_video(dst)
+        base = json.loads(json.dumps(PROJETO_BASE))
+        leg = ed.get("legenda") or {}
+        base["legenda"] = {"estilo": leg.get("estilo"), "ajustes": leg.get("ajustes") or {},
+                           "ativa": bool(leg.get("estilo"))}
+        # ja esta tudo no video: nada de cortar, normalizar ou dar zoom de novo
+        base["auto"].update({"remover_silencios": False, "normalizar": False, "zoom_dinamico": False,
+                             "zoom_alternado": False, "cortar_pontas": False})
+        base["formato"] = ed.get("formato") or orig.get("formato") or "9:16"
+        base["etapas"]["transcricao"] = (d / "captions" / "transcript.json").exists()
+        p = {"id": novo, "nome": "%s · %s (à mão)" % (orig.get("nome") or "projeto", v),
+             "criado_em": datetime.now().isoformat(timespec="seconds"),
+             "video": {"arquivo": nome_arq, **info},
+             **base,
+             "tema": orig.get("tema") or {},
+             "origem_agente": {"projeto": pid, "versao": v}}
+        (d / "project.json").write_text(json.dumps(p, indent=2, ensure_ascii=False), encoding="utf-8")
+    except BaseException:
+        shutil.rmtree(d, ignore_errors=True)
+        raise
+    return conferir_etapas(com_padroes(p))
 
 
 @app.get("/api/elementos-3d")

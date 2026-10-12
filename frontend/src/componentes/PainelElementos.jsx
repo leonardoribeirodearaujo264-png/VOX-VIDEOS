@@ -42,7 +42,7 @@ export default function PainelElementos({ catalogo, elementos, selecao,
     <div className="pb-4">
       <div className="border-b border-zinc-800 px-3 pb-2 pt-3">
         <h2 className="text-[12px] font-semibold text-zinc-200">Ícones simples</h2>
-        <p className="mt-1 text-[10px] leading-relaxed text-zinc-500">
+        <p className="mt-1 text-[11px] leading-relaxed text-zinc-500">
           Ícones chapados, só para inserção manual: a edição automática e os
           modelos não os usam. Gráficos animados ficam com os motion graphics.
         </p>
@@ -55,7 +55,7 @@ export default function PainelElementos({ catalogo, elementos, selecao,
             className="w-full rounded-md border border-zinc-700 bg-zinc-900 py-1.5
               pl-7 pr-2 text-[11px] text-zinc-100 outline-none focus:border-emerald-500" />
         </div>
-        <p className="mt-1.5 text-[10px] leading-relaxed text-zinc-600">
+        <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-600">
           Passe o mouse para ver no vídeo. Clique para colocar em{" "}
           <span className="font-mono text-zinc-400">{tempoAtual.toFixed(1)}s</span>.
         </p>
@@ -71,11 +71,11 @@ export default function PainelElementos({ catalogo, elementos, selecao,
               <Ic.Baixo t={12} className={`text-zinc-600 transition
                 ${expandida ? "rotate-0" : "-rotate-90"}`} />
               <span className="text-[11px] font-semibold text-zinc-300">{c.nome}</span>
-              <span className="text-[10px] text-zinc-600">{c.itens.length}</span>
+              <span className="text-[11px] text-zinc-600">{c.itens.length}</span>
             </button>
             {expandida && (
               <div className="px-3 pb-3">
-                <p className="mb-2 text-[10px] leading-relaxed text-zinc-600">
+                <p className="mb-2 text-[11px] leading-relaxed text-zinc-600">
                   {c.descricao}
                 </p>
                 <div className="grid grid-cols-5 gap-1.5">
@@ -100,7 +100,7 @@ export default function PainelElementos({ catalogo, elementos, selecao,
 
       <Secao titulo={`No vídeo (${(elementos || []).length})`}>
         {!(elementos || []).length && (
-          <p className="text-[10px] leading-relaxed text-zinc-600">
+          <p className="text-[11px] leading-relaxed text-zinc-600">
             Nenhum ainda. Clique num ícone acima para colocar.
           </p>
         )}
@@ -112,8 +112,8 @@ export default function PainelElementos({ catalogo, elementos, selecao,
                 ${selecao === e.id ? "border-emerald-400 bg-emerald-500/10"
                                    : "border-zinc-800 hover:border-zinc-600"}`}>
               <ImagemSegura src={urlIcone(e.icone, e.cor, 48)} className="h-4 w-4" />
-              <span className="truncate text-[10px] text-zinc-300">{e.icone}</span>
-              <span className="ml-auto shrink-0 font-mono text-[9px] text-zinc-600">
+              <span className="truncate text-[11px] text-zinc-300">{e.icone}</span>
+              <span className="ml-auto shrink-0 font-mono text-[11px] text-zinc-600">
                 {e.t0.toFixed(1)}–{e.t1.toFixed(1)}s
               </span>
             </button>
@@ -161,7 +161,7 @@ export default function PainelElementos({ catalogo, elementos, selecao,
               <Slider valor={sel.y} aoMudar={(v) => aoMudar(sel.id, { y: v })}
                 min={0.05} max={0.95} passo={0.01} />
             </Linha>
-            <p className="text-[10px] leading-relaxed text-zinc-600">
+            <p className="text-[11px] leading-relaxed text-zinc-600">
               Arraste o elemento direto no preview. A área tracejada é a zona
               segura do Reels — fora dela o app corta ou a interface cobre.
             </p>

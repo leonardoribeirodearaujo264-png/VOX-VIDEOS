@@ -69,7 +69,7 @@ test("girar e redimensionar um ícone pelas alças, setas do teclado e desfazer"
   const painel = page.locator('[data-painel="propriedades"]');
   await expect(painel).toBeVisible();
   // rotação pelo campo numérico
-  const rot = painel.locator('input[type="number"]').nth(3);
+  const rot = painel.getByLabel("rotação", { exact: true });
   await rot.fill("30");
   await rot.press("Tab");
   await page.waitForTimeout(900);

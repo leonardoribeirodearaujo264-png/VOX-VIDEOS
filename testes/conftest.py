@@ -33,3 +33,34 @@ def _remotion_liberado(request, monkeypatch):
         return
     monkeypatch.setattr(remotion, "bloqueio", lambda: None, raising=False)
     yield
+
+
+
+# ---------------------------------------------------------------------------
+# Trava: nenhum teste pode mudar a pasta padrao de projetos do computador.
+# Em 12/10/2026 um teste chamou locais.definir_base(<base de teste>), que
+# grava o ponteiro (base.txt na pasta do programa e em %APPDATA%): o atalho
+# do VOX passou a abrir a base de teste. Le os dois ponteiros no inicio e
+# falha a sessao se mudaram -- e os devolve como estavam.
+import pathlib as _pl
+import pytest as _pytest
+
+
+@_pytest.fixture(autouse=True, scope="session")
+def _ponteiro_da_base_intocado():
+    import sys as _sys
+    _sys.path.insert(0, str(_pl.Path(__file__).resolve().parent.parent / "motor"))
+    import locais as _locais
+    arqs = [_locais.PONTEIRO_LOCAL, _locais.PONTEIRO_APPDATA]
+    antes = {a: (a.read_text(encoding="utf-8") if a.exists() else None) for a in arqs}
+    yield
+    mudou = []
+    for a, v in antes.items():
+        agora = a.read_text(encoding="utf-8") if a.exists() else None
+        if agora != v:
+            mudou.append("%s: %r -> %r" % (a, v, agora))
+            if v is None:
+                a.unlink(missing_ok=True)
+            else:
+                a.write_text(v, encoding="utf-8")
+    assert not mudou, "um teste mudou a pasta padrao do computador (restaurada): " + "; ".join(mudou)

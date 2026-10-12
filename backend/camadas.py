@@ -28,8 +28,14 @@ import arranjo
 import rosto as _rosto
 
 TELAS = {"9:16": (1080, 1920), "16:9": (1920, 1080), "1:1": (1080, 1080)}
-TAM_MOTION = {"titulo": (0.9, 0.18), "lower_third": (0.6, 0.12), "contador": (0.7, 0.2),
-              "card": (0.86, 0.22), "checklist": (0.8, 0.32)}
+def tam_motion(cam: dict) -> tuple[float, float]:
+    """(w, h) de um motion a escala 1, do CATALOGO (motion_lib) com as
+    variantes -- a mesma conta de ferramentas._tam_motion. A tabela local
+    que existia aqui chamava o cartao de "card" (o tipo e "card_noticia") e
+    nao conhecia as variantes: "largura 0,5" virava escala 0,833 (75 % da
+    tela) e o card saia pela borda ao ir para a direita (uso real 12/10/2026)."""
+    from ferramentas import _tam_motion
+    return _tam_motion(str(cam.get("tipo") or ""), cam.get("props") or {})
 
 # Nomes de cor em portugues que a pessoa usa falando ("dourado", "vermelho").
 CORES = {
@@ -145,7 +151,7 @@ def caixa_de(p: dict, ctx: dict, tipo: str, cam: dict) -> list | None:
                 round(w, 4), round(h, 4)]
     if tipo == "motion":
         esc = float(cam.get("escala") or (cam.get("props") or {}).get("escala") or 1.0)
-        tw, th = TAM_MOTION.get(cam.get("tipo"), (0.6, 0.15))
+        tw, th = tam_motion(cam)
         # a composicao prende a largura em 90% do quadro (palavra gigante
         # com escala 2,4 nao "sai pelas laterais")
         w, h = min(0.9, tw * esc), th * esc
@@ -519,7 +525,7 @@ def ajustar(p: dict, ctx: dict, args: dict, posicionar) -> tuple[str, dict]:
         if args.get("escala") is not None:
             esc = float(args["escala"])
         else:
-            tw = TAM_MOTION.get(novo.get("tipo"), (0.6, 0.15))[0]
+            tw = tam_motion(novo)[0]
             esc = float(args["largura"]) / tw
         novo["escala"] = round(max(0.2, min(3.0, esc)), 3)
         mudou.append("escala %.2f" % novo["escala"])

@@ -1,0 +1,37 @@
+/* Tokens visuais do VOX Videos: UM arquivo. Cor, raio, espaco e tamanho de
+   letra vem daqui; os componentes usam as classes do Tailwind mapeadas para
+   estas variaveis (tailwind.config.js) ou as proprias variaveis.
+
+   Regras do redesenho (12/10/2026):
+   - uma cor de destaque so (--acento), para acao, selecao e foco;
+   - nada abaixo de 11 px (--t-1);
+   - raios 6/10/14 e espacos 4/8/12/16/24. */
+:root {
+  --fundo: #0B0B0F;
+  --painel: #121218;
+  --painel-2: #17171F;
+  --painel-3: #1E1E28;
+  --borda: #262633;
+  --borda-forte: #33334A;
+  --texto: #ECECF4;
+  --texto-2: #B4B4C6;
+  --mudo: #8A8AA0;
+  --acento: #2EE6A6;
+  --acento-escuro: #15B482;
+  --acento-tinta: #0B2A20;
+  --perigo: #F06A6A;
+  --aviso: #F2C14E;
+  --r-1: 6px;
+  --r-2: 10px;
+  --r-3: 14px;
+  --e-1: 4px;
+  --e-2: 8px;
+  --e-3: 12px;
+  --e-4: 16px;
+  --e-5: 24px;
+  --t-1: 11px;
+  --t-2: 12px;
+  --t-3: 13px;
+  --t-4: 15px;
+  --t-5: 20px;
+}

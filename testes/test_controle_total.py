@@ -346,24 +346,13 @@ def test_modelo_noticia_urgente_aplica_sem_mexer_em_cortes_e_textos(tmp_path, mo
 
 
 # ============================================================= expostas =====
-def test_ferramentas_novas_estao_no_catalogo_e_no_mcp(tmp_path):
+def test_ferramentas_novas_estao_no_catalogo(tmp_path):
     nomes = {f["nome"] for f in ferramentas.catalogo()}
     novas = {"listar_camadas", "trilha_rosto", "ajustar_camada", "apagar_camada", "duplicar_camada",
              "limpar_camadas", "conferir_quadro", "listar_modelos", "aplicar_modelo", "salvar_modelo",
              "apagar_modelo"}
     assert novas <= nomes
     assert {"ajustar_camada", "apagar_camada", "limpar_camadas", "aplicar_modelo"} <= ferramentas.MUTAM
-    from agente import mcp_vox
-    (tmp_path / "midia").mkdir()
-    _, mcp_nomes = mcp_vox.montar(Ctx(tmp_path).d(), tmp_path, lambda e: None, "ffmpeg")
-    assert {"mcp__vox__" + n for n in novas} <= set(mcp_nomes)
-    import chat
-    assert chat.rotulo_de("ajustar_camada") == "ajustando uma camada"
-    c = chat.conteudo_resultado("ok", None)
-    assert c == "ok"
-    png = tmp_path / "x.png"; png.write_bytes(b"\x89PNG\r\n\x1a\n")
-    c = chat.conteudo_resultado("ok", str(png))
-    assert c[0]["type"] == "text" and c[1]["type"] == "image" and c[1]["source"]["media_type"] == "image/png"
 
 
 # ============================================================ etapa 3 ======
@@ -699,3 +688,42 @@ def test_tela_dividida_com_camada_atras_compoe_sobre_a_pessoa_reenquadrada(tmp_p
     assert i_div < i_split, "o fundo tem de nascer da pessoa ja reenquadrada"
     assert "color=c=0x112233" in vf and "color=c=black" not in vf.split("[bg0]")[0]
     assert "[dva_b1]crop=" in vf                                                      # o alfa acompanha
+
+
+def test_na_tela_dividida_o_card_vai_para_o_lado_pedido(tmp_path, monkeypatch):
+    """Teste de uso real de 12/10/2026: "joga para o lado direito" com o card
+    na faixa de cima da tela dividida. O layout devolvia sempre o centro da
+    faixa; o agente forcava a posicao, a divisao caia e o card ia para cima do
+    rosto (conferencia reprovava). Na faixa de cima nao ha rosto: o x pedido
+    vale, preso as margens."""
+    import remotion
+    monkeypatch.setattr(remotion, "disponivel", lambda: True)
+    monkeypatch.setattr(remotion.FILA, "enfileirar", lambda *a, **k: {"posicao": 1})
+    import cofre
+    monkeypatch.setattr(cofre, "chave_remotion", lambda: None)
+    rosto_grande = {"amostras_por_s": 5, "caixas": [[0.08, 0.08, 0.84, 0.55]] * int(DUR * 5), "cobertura": 1.0}
+    ctx = Ctx(tmp_path, rosto=rosto_grande)
+    rodar(ctx, "adicionar_motion", {"tipo": "card_noticia", "titulo": "Manchete", "t0": 14, "t1": 17})
+    mo = ctx.p["motion"][-1]
+    assert mo["divisao"] == "dv1" and mo["x"] == pytest.approx(0.5, abs=0.01)
+    texto, _ = rodar(ctx, "ajustar_camada", {"id": mo["id"], "largura": 0.5, "x": 0.8})
+    mo = ctx.p["motion"][-1]
+    assert mo["divisao"] == "dv1", "continua na tela dividida"
+    w = 0.5
+    assert mo["x"] > 0.6 and mo["x"] + w / 2 <= 0.96 + 0.005, mo["x"]    # a direita, dentro da margem (escala arredondada)
+    assert ctx.p["divisoes"] and ctx.p["divisoes"][0]["id"] == "dv1"
+
+
+def test_largura_do_card_usa_o_catalogo(tmp_path):
+    """"largura 0,5" num card_noticia vira escala 0,5/0,9, nao 0,5/0,6 (a
+    tabela velha nao conhecia "card_noticia" e o card ficava em 75 %)."""
+    import camadas
+    cam = {"tipo": "card_noticia", "props": {"variante": "manchete"}}
+    assert camadas.tam_motion(cam) == (0.9, 0.26)
+    assert camadas.tam_motion({"tipo": "card_noticia", "props": {"variante": "print"}}) == (0.9, 0.42)
+    ctx = Ctx(tmp_path)
+    ctx.p["motion"] = [{"id": "mo1", "tipo": "card_noticia", "t0": 2, "t1": 5, "x": 0.5, "y": 0.2, "escala": 1.0,
+                        "estado": "ok", "arquivo": "x.webm", "props": {"x": 0.5, "y": 0.2, "escala": 1.0, "variante": "manchete"}}]
+    rodar(ctx, "ajustar_camada", {"id": "mo1", "largura": 0.45})
+    assert ctx.p["motion"][0]["escala"] == pytest.approx(0.5, abs=0.001)
+    assert camadas.caixa_de(ctx.p, ctx.ctx if hasattr(ctx, "ctx") else {}, "motion", ctx.p["motion"][0])[2] == pytest.approx(0.45, abs=0.01)

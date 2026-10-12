@@ -39,7 +39,7 @@ export default function PainelFundo({ fundo, aoMudar, aoEnviarArquivo,
         <div className="grid grid-cols-6 gap-1">
           {MODOS.map((o) => (
             <button key={o.v} title={o.d} onClick={() => aoMudar({ modo: o.v })}
-              className={`rounded-md border px-1 py-2 text-[9px] transition
+              className={`rounded-md border px-1 py-2 text-[11px] transition
                 ${fundo.modo === o.v
                   ? "border-emerald-400 bg-emerald-500/15 text-emerald-300"
                   : "border-zinc-800 text-zinc-400 hover:border-zinc-600"}`}>
@@ -47,19 +47,19 @@ export default function PainelFundo({ fundo, aoMudar, aoEnviarArquivo,
             </button>
           ))}
         </div>
-        <p className="text-[10px] leading-relaxed text-zinc-600">
+        <p className="text-[11px] leading-relaxed text-zinc-600">
           {MODOS.find((o) => o.v === fundo.modo)?.d}
         </p>
 
         {estadoRecorte?.carregando && (
-          <p className="flex items-center gap-1.5 text-[10px] text-emerald-400">
+          <p className="flex items-center gap-1.5 text-[11px] text-emerald-400">
             <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
             carregando o modelo de recorte…
           </p>
         )}
         {estadoRecorte?.delegado === "CPU" && !estadoRecorte?.erro && (
           <p className="mt-1 rounded border border-amber-500/30
-            bg-amber-950/40 px-2 py-1 text-[10px] leading-relaxed
+            bg-amber-950/40 px-2 py-1 text-[11px] leading-relaxed
             text-amber-300">
             Sua placa de vídeo não pôde ser usada, então o recorte está no
             modo lento. O preview fica mais pesado; o vídeo exportado não
@@ -68,7 +68,7 @@ export default function PainelFundo({ fundo, aoMudar, aoEnviarArquivo,
         )}
         {estadoRecorte?.erro && (
           <p className="rounded-md border border-red-500/40 bg-red-950/50 p-2
-            text-[10px] leading-relaxed text-red-300">{estadoRecorte.erro}</p>
+            text-[11px] leading-relaxed text-red-300">{estadoRecorte.erro}</p>
         )}
       </Secao>
 
@@ -117,7 +117,7 @@ export default function PainelFundo({ fundo, aoMudar, aoEnviarArquivo,
             <div className="flex gap-1">
               {ENCAIXES.map(([v, nome, dica]) => (
                 <button key={v} onClick={() => m("encaixe")(v)} title={dica}
-                  className={`flex-1 rounded-md border px-1.5 py-1 text-[10px]
+                  className={`flex-1 rounded-md border px-1.5 py-1 text-[11px]
                     transition ${modoDe(fundo, tipoPadraoEncaixe) === v
                       ? "border-emerald-600 bg-emerald-950/40 text-emerald-300"
                       : "border-zinc-700 text-zinc-400 hover:border-zinc-600"}`}>
@@ -175,7 +175,7 @@ export default function PainelFundo({ fundo, aoMudar, aoEnviarArquivo,
             <Slider valor={fundo.contencao} aoMudar={m("contencao")}
               min={0.2} max={0.9} passo={0.05} />
           </Linha>
-          <p className="text-[10px] leading-relaxed text-zinc-600">
+          <p className="text-[11px] leading-relaxed text-zinc-600">
             O preview usa um modelo leve, que roda a 30 quadros por segundo. A
             exportação usa um modelo melhor no cabelo, estabilizado entre
             quadros — a borda sai mais limpa no arquivo final do que aqui.
@@ -198,7 +198,7 @@ export default function PainelFundo({ fundo, aoMudar, aoEnviarArquivo,
         }}>Adicionar</Botao>
       }>
         {(!cenas || cenas.length === 0) && (
-          <p className="text-[10px] leading-relaxed text-zinc-600">
+          <p className="text-[11px] leading-relaxed text-zinc-600">
             Entra atrás da pessoa só no trecho escolhido, com transição suave.
             Use o mesmo recorte do fundo.
           </p>
@@ -242,11 +242,11 @@ function SecaoCenario({ fundo, aoMudar, enviando, aoEnviarArquivo }) {
   return (
     <Secao titulo="Cenário">
       {lista === null && !erro && (
-        <p className="text-[10px] text-zinc-500">carregando a biblioteca…</p>
+        <p className="text-[11px] text-zinc-500">carregando a biblioteca…</p>
       )}
       {erro && (
         <p className="rounded-md border border-red-500/40 bg-red-950/50 p-2
-          text-[10px] leading-relaxed text-red-300">{erro}</p>
+          text-[11px] leading-relaxed text-red-300">{erro}</p>
       )}
       {lista && lista.length > 0 && (
         <div className="grid grid-cols-3 gap-1.5">
@@ -263,14 +263,14 @@ function SecaoCenario({ fundo, aoMudar, enviando, aoEnviarArquivo }) {
                   <img src={c.miniatura} alt={c.nome} loading="lazy"
                     className="h-full w-full object-cover" />
                 </div>
-                <div className="truncate px-1 py-0.5 text-[9px] text-zinc-300">{c.nome}</div>
+                <div className="truncate px-1 py-0.5 text-[11px] text-zinc-300">{c.nome}</div>
               </button>
             );
           })}
         </div>
       )}
       {escolhido && (
-        <p className="text-[9px] leading-relaxed text-zinc-600">
+        <p className="text-[11px] leading-relaxed text-zinc-600">
           {escolhido.titulo || escolhido.nome} — {escolhido.autor}, {escolhido.licenca}
           {escolhido.tipo === "video" ? " · vídeo em loop" : ""}
         </p>
@@ -294,11 +294,11 @@ function SecaoCenario({ fundo, aoMudar, enviando, aoEnviarArquivo }) {
           e.target.value = "";
         }} />
       {!fundo.cenario_id && fundo.arquivo && (
-        <p className="text-[9px] text-zinc-600">seu arquivo: {fundo.arquivo}
+        <p className="text-[11px] text-zinc-600">seu arquivo: {fundo.arquivo}
           {fundo.tipo === "video" ? " (vídeo em loop)" : ""}</p>
       )}
       {!fundo.cenario_id && !fundo.arquivo && lista && (
-        <p className="text-[10px] leading-relaxed text-amber-300/80">
+        <p className="text-[11px] leading-relaxed text-amber-300/80">
           Escolha um cenário da biblioteca ou envie o seu: sem isso o fundo fica preto.
         </p>
       )}
@@ -315,14 +315,14 @@ function CartaoCena({ cena, duracao, aoMudar, aoRemover, aoEnviarArquivo }) {
             diferente: "na tela" cobre o quadro inteiro, "atrás" passa pelo
             recorte da pessoa. Sem a etiqueta nao havia como saber qual era
             qual depois de criado. */}
-        <span className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-semibold
+        <span className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold
           ${cena.modo === "cobrir"
-            ? "bg-sky-500/20 text-sky-300" : "bg-violet-500/20 text-violet-300"}`}>
+            ? "bg-sky-500/20 text-sky-300" : "bg-emerald-500/20 text-emerald-300"}`}>
           {cena.modo === "cobrir" ? "na tela" : "atrás"}
         </span>
         <button onClick={() => entrada.current?.click()}
           className="flex-1 truncate rounded border border-zinc-700 bg-zinc-900
-            px-2 py-1 text-left text-[10px] text-zinc-300 hover:border-emerald-500">
+            px-2 py-1 text-left text-[11px] text-zinc-300 hover:border-emerald-500">
           {cena.arquivo || "escolher vídeo ou imagem"}
         </button>
         <button onClick={aoRemover} title="remover cena"
@@ -355,7 +355,7 @@ function CartaoCena({ cena, duracao, aoMudar, aoRemover, aoEnviarArquivo }) {
         <div className="flex gap-1">
           {ENCAIXES.map(([v, nome, dica]) => (
             <button key={v} onClick={() => aoMudar({ encaixe: v })} title={dica}
-              className={`flex-1 rounded-md border px-1.5 py-1 text-[10px]
+              className={`flex-1 rounded-md border px-1.5 py-1 text-[11px]
                 transition ${modoDe(cena, "cena") === v
                   ? "border-emerald-600 bg-emerald-950/40 text-emerald-300"
                   : "border-zinc-700 text-zinc-400 hover:border-zinc-600"}`}>

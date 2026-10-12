@@ -65,6 +65,12 @@ def ultima() -> dict | None:
     tag = (d.get("tag_name") or "").strip()
     if not tag:
         return None
+    # `releases/latest` ja exclui pre-release e rascunho por definicao da
+    # API; a conferencia explicita e para nunca oferecer uma versao marcada
+    # como pre-release mesmo que a URL mude um dia
+    if d.get("prerelease") or d.get("draft"):
+        log.info("ultimo release e pre-release/rascunho (%s): nao oferecido", tag)
+        return None
 
     exe = soma = None
     for a in d.get("assets", []):

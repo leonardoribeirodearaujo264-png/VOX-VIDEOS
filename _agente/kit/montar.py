@@ -1,0 +1,405 @@
+"""vox montar: renderiza uma versao a partir do edicao.json do agente.
+
+O agente decide tudo (o que fica, onde cada camada entra, legenda, fundo,
+zoom) e escreve num edicao.json. Este modulo so EXECUTA, com o mesmo
+renderizador da exportacao do VOX (backend/grafo.py + motor.filtro_audio):
+corte por quadro e por amostra, fade nas emendas, legenda por ultimo,
+recorte da pessoa quando ha fundo trocado. Assim a versao que o agente
+entrega sai igual a uma exportacao do app.
+
+Formato do edicao.json (tempos SEMPRE da fonte, como na transcricao):
+
+    {
+      "manter":  [[0.0, 1.46], [2.18, 35.3]],          # trechos que ficam; vazio = inteiro
+      "legenda": {"estilo": "08-juridico-premium",      # vox estilos; null = sem legenda
+                  "ajustes": {"y_pct": 72, "cor_destaque": "C9A227"}},
+      "camadas": [
+        {"tipo": "motion", "arquivo": "assets/card.webm", "t0": 5.8, "t1": 10.8,
+         "rotulo": "card da noticia"},                 # WebM do `vox motion` (tela cheia, ja posicionado)
+        {"tipo": "imagem", "arquivo": "assets/logo.png", "t0": 1, "t1": 4,
+         "x": 0.5, "y": 0.18, "largura": 0.5,          # centro e largura em fracao da tela
+         "entrada": {"tipo": "aparecer", "dur": 0.3}, "saida": {"tipo": "aparecer", "dur": 0.3}}
+      ],
+      "fundo":   {"arquivo": "assets/escritorio.jpg", "desfoque": 4, "sombra": 0.4,
+                  "color_match": 0.45, "escala": 1, "pos_x": 0, "pos_y": 0},   # null = fundo original
+      "zoom":    {"alternado": true, "intensidade": 1.07,           # troca de enquadramento nos cortes
+                  "lento": false, "lento_intensidade": 1.04,       # aproximacao lenta no video inteiro
+                  "trechos": [{"t0": 12.0, "t1": 14.0, "intensidade": 1.12}]},
+      "audio":   {"normalizar": true, "reduzir_ruido": false, "melhorar_voz": true},
+      "marca":   {"arroba": "@perfil", "pos": "sup-esq"},                 # opcional
+      "notas":   "o que voce decidiu e por que"
+    }
+
+Saida em versoes/vN/: final.mp4, sem_legenda.mp4, legenda.ass, legenda.srt,
+palavras.json (tempo da SAIDA), edicao.json (o pedido + o que foi resolvido)
+e capa.jpg. Com --previa: 540 px, rapido, em previas/previa_vN.mp4.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import time
+from datetime import datetime
+from pathlib import Path
+
+
+class ErroMontar(RuntimeError):
+    pass
+
+
+def _proxima_versao(trab: Path) -> Path:
+    vs = [int(p.name[1:]) for p in (trab / "versoes").glob("v*") if p.is_dir() and p.name[1:].isdigit()]
+    return trab / "versoes" / ("v%d" % ((max(vs) if vs else 0) + 1))
+
+
+def _dentro(trab: Path, rel: str) -> Path:
+    q = Path(rel)
+    q = (q if q.is_absolute() else trab / q).resolve()
+    try:
+        q.relative_to(trab)
+    except ValueError:
+        raise ErroMontar("%s fica fora da pasta de trabalho" % rel)
+    if not q.exists():
+        raise ErroMontar("arquivo nao encontrado: %s" % rel)
+    return q
+
+
+def _chave_imagem(q: dict, blocos, motions: dict, pngs: dict, fundo, marca: dict | None) -> str:
+    """O que muda o video SEM a legenda. Duas versoes com a mesma chave tem o
+    mesmo sem_legenda.mp4: "sobe a legenda" so queima a legenda de novo."""
+    def assinatura(p):
+        try:
+            st = Path(p).stat()
+            return [str(p), st.st_size, int(st.st_mtime)]
+        except OSError:
+            return [str(p), None]
+    base = {"blocos": blocos, "auto": q.get("auto"), "fundo": q.get("fundo"), "formato": q.get("formato"),
+            "motion": q.get("motion"), "elementos": q.get("elementos"), "marca": marca or None,
+            "arquivos": sorted(assinatura(p) for p in list(motions.values()) + list(pngs.values()))
+                        + ([assinatura(fundo)] if fundo else [])}
+    return hashlib.sha1(json.dumps(base, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
+
+
+def _sem_legenda_igual(trab: Path, chave: str) -> Path | None:
+    for p in sorted((trab / "versoes").glob("v*/_chave.txt"), reverse=True):
+        try:
+            if p.read_text(encoding="utf-8").strip() == chave and (p.parent / "sem_legenda.mp4").exists():
+                return p.parent / "sem_legenda.mp4"
+        except OSError:
+            continue
+    return None
+
+
+def _ligar(origem: Path, destino: Path) -> None:
+    try:
+        os.link(origem, destino)
+    except OSError:
+        shutil.copy2(origem, destino)
+
+
+def _srt(palavras: list[dict], destino: Path, por_bloco: int = 4) -> None:
+    def ts(s):
+        ms = int(round(s * 1000))
+        return "%02d:%02d:%02d,%03d" % (ms // 3600000, ms // 60000 % 60, ms // 1000 % 60, ms % 1000)
+    linhas, n, bloco = [], 1, []
+    for w in palavras:
+        bloco.append(w)
+        fim_frase = str(w.get("text", "")).strip()[-1:] in ".!?,"
+        if len(bloco) >= por_bloco or fim_frase:
+            linhas += [str(n), "%s --> %s" % (ts(bloco[0]["start"]), ts(bloco[-1]["end"])),
+                       " ".join(str(x.get("text", "")).strip() for x in bloco), ""]
+            n += 1
+            bloco = []
+    if bloco:
+        linhas += [str(n), "%s --> %s" % (ts(bloco[0]["start"]), ts(bloco[-1]["end"])),
+                   " ".join(str(x.get("text", "")).strip() for x in bloco), ""]
+    destino.write_text("\n".join(linhas), encoding="utf-8")
+
+
+def montar(trab: Path, arquivo: Path, previa: bool = False, avisar=None) -> dict:
+    import composicao
+    import motor
+    import tempo
+    avisar = avisar or (lambda *a, **k: None)
+    trab = Path(trab).resolve()
+    ed = json.loads(Path(arquivo).read_text(encoding="utf-8"))
+    pj = json.loads((trab / "entrada" / "projeto.json").read_text(encoding="utf-8"))
+    src = _dentro(trab, pj["fonte"])
+    dur = float(pj["duracao"])
+    fps = float(pj.get("fps") or 30)
+    formato = ed.get("formato") or pj.get("formato") or "9:16"
+    larg, alt = {"16:9": (1920, 1080), "1:1": (1080, 1080)}.get(formato, (1080, 1920))
+
+    # ---- trechos que ficam ----
+    manter = [[float(a), float(b)] for a, b in (ed.get("manter") or [])]
+    cortes = [{"id": "c%d" % i, "inicio": a, "fim": b, "ativo": True} for i, (a, b) in enumerate(manter)]
+    if cortes:
+        cortes = [{**c, "inicio": tempo.quantizar(c["inicio"], fps), "fim": tempo.quantizar(c["fim"], fps)} for c in cortes]
+    blocos = sorted([[c["inicio"], c["fim"]] for c in cortes]) or None
+    if blocos and sum(b - a for a, b in blocos) < 0.25 * dur and not str(ed.get("corte_grande") or "").strip():
+        # Trava contra corte por engano (tempos errados). Escolher UM take entre
+        # varios gravados e legitimo: o agente diz o motivo em `corte_grande`.
+        # Visto em 12/10/2026: video com 9 gravacoes da mesma fala; a melhor era 11%.
+        raise ErroMontar("o 'manter' deixa menos de 25% do video. Se for de proposito (ex.: varias "
+                         "gravacoes e so a melhor fica), escreva o motivo em \"corte_grande\" no edicao.json")
+
+    zoom = ed.get("zoom") or {}
+    aud = ed.get("audio") or {}
+    q = {
+        "video": {"arquivo": src.name, "duracao": dur, "largura": int(pj.get("largura") or 1080),
+                  "altura": int(pj.get("altura") or 1920), "fps": fps, "rotacao": pj.get("rotacao", 0),
+                  "tem_audio": pj.get("tem_audio", True), "audio_inicio": float(pj.get("audio_inicio") or 0.0),
+                  "hdr": bool(pj.get("hdr"))},
+        "formato": formato, "cortes": cortes,
+        "auto": {"normalizar": aud.get("normalizar", True), "reduzir_ruido": aud.get("reduzir_ruido", False),
+                 "melhorar_voz": aud.get("melhorar_voz", False),
+                 "zoom_dinamico": bool(zoom.get("lento")),
+                 "zoom_intensidade": float(zoom.get("lento_intensidade") or 1.04),
+                 "zoom_trechos": zoom.get("trechos") or [],
+                 "zoom_alternado": bool(zoom.get("alternado")),
+                 "zoom_alternado_intensidade": float(zoom.get("intensidade") or 1.07)},
+        "legenda": {"estilo": None, "ajustes": {}, "ativa": False},
+        "marca": {"ativa": False}, "cenas": [], "elementos": [], "elementos3d": [], "motion": [],
+        "divisoes": [], "trilhas": {},
+    }
+
+    # ---- camadas ----
+    pngs, motions, resolvidas = {}, {}, []
+    for i, c in enumerate(ed.get("camadas") or []):
+        arq = _dentro(trab, c["arquivo"])
+        t0, t1 = float(c["t0"]), float(c["t1"])
+        cid = "k%d" % i
+        if c.get("tipo") == "motion" or arq.suffix.lower() == ".webm":
+            meta = arq.with_suffix(".props.json")
+            props = json.loads(meta.read_text(encoding="utf-8")).get("props", {}) if meta.exists() else {}
+            px, py = float(props.get("x", 0.5)), float(props.get("y", 0.5))
+            q["motion"].append({"id": cid, "tipo": c.get("tipo_motion") or "motion", "t0": t0, "t1": t1,
+                                "x": float(c.get("x", px)), "y": float(c.get("y", py)),
+                                "escala": float(c.get("escala", props.get("escala", 1.0))),
+                                "props": {"x": px, "y": py, "escala": float(props.get("escala", 1.0))},
+                                "estado": "ok", "arquivo": arq.name,
+                                **({k: c[k] for k in ("entrada", "saida", "opacidade") if k in c})})
+            motions[cid] = arq
+        else:
+            from PIL import Image
+            with Image.open(arq) as im:
+                prop = im.height / max(1, im.width)
+            q["elementos"].append({"id": cid, "arquivo": arq.name, "t0": t0, "t1": t1,
+                                   "x": float(c.get("x", 0.5)), "y": float(c.get("y", 0.3)),
+                                   "escala": float(c.get("largura", 0.6)), "proporcao": prop,
+                                   "rot": float(c.get("rot", 0)), "opacidade": float(c.get("opacidade", 1.0)),
+                                   **({k: c[k] for k in ("entrada", "saida") if k in c})})
+            pngs[cid] = arq
+        sa = tempo.fonte_para_saida(t0, blocos or [], dur)
+        sb = tempo.fonte_para_saida(t1, blocos or [], dur)
+        resolvidas.append({**c, "saida_t0": sa, "saida_t1": sb})
+
+    # ---- fundo trocado (recorte da pessoa) ----
+    caminho_matte = caminho_fundo = None
+    ganho = None
+    f = ed.get("fundo")
+    if f:
+        import cenarios
+        import matte
+        if f.get("cenario"):
+            caminho_fundo = cenarios.caminho(str(f["cenario"]))
+            if caminho_fundo is None:
+                raise ErroMontar("cenario '%s' nao existe; veja `vox cenarios`" % f["cenario"])
+        else:
+            caminho_fundo = _dentro(trab, f["arquivo"])
+        tipo = "video" if caminho_fundo.suffix.lower() in (".mp4", ".mov", ".webm", ".mkv") else "imagem"
+        q["fundo"] = {**composicao.FUNDO_PADRAO, "modo": "cenario", "tipo": tipo, "arquivo": caminho_fundo.name,
+                      "desfoque": float(f.get("desfoque", 4)), "sombra": float(f.get("sombra", 0.4)),
+                      "color_match": float(f.get("color_match", 0.45)), "escala": float(f.get("escala", 1)),
+                      "pos_x": float(f.get("pos_x", 0)), "pos_y": float(f.get("pos_y", 0)),
+                      "encaixe": f.get("encaixe", "cover")}
+        if not matte.disponivel():
+            raise ErroMontar("o modelo de recorte da pessoa nao esta instalado; sem ele nao da para trocar o fundo")
+        avisar("passo", "recortando a pessoa para trocar o fundo (sem GPU leva alguns minutos)")
+        caminho_matte = trab / "entrada" / "_alfa.mp4"
+        matte.gerar(src, caminho_matte, motor.ENV, dur, fps, float(q["fundo"]["contencao"]),
+                    float(q["fundo"]["borda"]), passo=3, suavizar=3, largura_tela=larg)
+        if q["fundo"]["color_match"] > 0:
+            inst = [dur * k for k in (0.15, 0.35, 0.55, 0.75)]
+            mp = matte.medias_de_cor(src, motor.ENV, inst)
+            mf = matte.medias_de_cor(caminho_fundo, motor.ENV, [0.0])
+            ganho = composicao.ganho_color_match(mp, mf, q["fundo"]["color_match"])
+    else:
+        q["fundo"] = {**composicao.FUNDO_PADRAO, "modo": "nenhum"}
+
+    # ---- marca d'agua (gerada em _render, dentro da pasta da versao) ----
+    m = ed.get("marca")
+    vdir = (trab / "previas") if previa else _proxima_versao(trab)
+    criada = not vdir.exists()
+    vdir.mkdir(parents=True, exist_ok=True)
+    try:
+        return _render(trab, ed, pj, q, src, dur, fps, formato, larg, alt, blocos, pngs, motions, resolvidas,
+                       caminho_matte, caminho_fundo, ganho, m, vdir, previa, avisar)
+    except BaseException:
+        # versao que nao terminou nao fica pela metade na pasta
+        if criada and not previa:
+            shutil.rmtree(vdir, ignore_errors=True)
+        raise
+
+
+def _render(trab, ed, pj, q, src, dur, fps, formato, larg, alt, blocos, pngs, motions, resolvidas,
+            caminho_matte, caminho_fundo, ganho, m, vdir, previa, avisar) -> dict:
+    import caminhos
+    import motor
+    import tempo
+    marca_png = None
+    if m and (m.get("arroba") or "").strip():
+        marca_png = vdir / "_marca.png"
+        r = motor.ferramenta("watermark", "--out", str(marca_png), "--arroba", m["arroba"],
+                             "--estilo", m.get("estilo") or "pilula", "--pos", m.get("pos") or "sup-esq",
+                             "--tamanho", str(int(m.get("tamanho") or 34)), "--opacidade", str(float(m.get("opacidade") or 0.85)),
+                             "--cor", m.get("cor") or "FFFFFF", "--cor-fundo", m.get("cor_fundo") or "000000",
+                             "--fonte", m.get("fonte") or "Montserrat ExtraBold", "--largura", str(larg), "--altura", str(alt))
+        if r.returncode != 0 or not marca_png.exists():
+            raise ErroMontar("marca d'agua falhou: " + (r.stderr or "")[-300:])
+
+    # ---- legenda (ASS no tempo da saida, mesmo motor do app) ----
+    ass = None
+    leg = ed.get("legenda")
+    tr = trab / "entrada" / "transcricao.json"
+    if leg and leg.get("estilo") and tr.exists():
+        q["legenda"] = {"estilo": leg["estilo"], "ajustes": leg.get("ajustes") or {}, "ativa": True}
+        ass = motor.ass_do_projeto(q, tr, vdir / "legenda.ass", larg, alt, blocos=blocos)
+
+    # ---- render: sem legenda primeiro; a legenda e queimada por cima ----
+    sufixo = "_previa" if previa else ""
+    sem_leg = vdir / ("sem_legenda%s.mp4" % sufixo)
+    final = vdir / ("final%s.mp4" % sufixo) if not previa else (trab / "previas" / ("previa_%s.mp4" % _proxima_versao(trab).name))
+    chave = _chave_imagem(q, blocos, motions, pngs, caminho_fundo, m)
+    reuso = None if previa else _sem_legenda_igual(trab, chave)
+    t0 = time.time()
+    if reuso is not None:
+        avisar("passo", "so a legenda mudou: reaproveitando o video da %s" % reuso.parent.name)
+        _ligar(reuso, sem_leg)
+    else:
+        _render_imagem(q, src, marca_png, blocos, larg, alt, caminho_matte, caminho_fundo, ganho, pngs, motions,
+                       fps, previa, sem_leg, vdir, avisar)
+    if not previa:
+        (vdir / "_chave.txt").write_text(chave, encoding="utf-8")
+    if ass is not None:
+        avisar("passo", "queimando a legenda")
+        esc = str(ass).replace("\\", "/").replace(":", "\\:")
+        fonts = str(caminhos.RAIZ / "_fontes").replace("\\", "/").replace(":", "\\:")
+        vf2 = "ass='%s':fontsdir='%s'" % (esc, fonts)
+        if previa:
+            vf2 = "scale=%d:%d," % (larg, alt) + vf2 + ",scale=540:-2"
+        r2 = subprocess.run([caminhos.ffmpeg_exe(), "-hide_banner", "-y", "-i", str(sem_leg), "-vf", vf2,
+                             "-c:v", "libx264", "-preset", "veryfast",
+                             "-crf", "26" if previa else "17", "-pix_fmt", "yuv420p", "-c:a", "copy",
+                             "-movflags", "+faststart", str(final)],
+                            capture_output=True, text=True, encoding="utf-8", errors="replace",
+                            env=motor.ENV, creationflags=caminhos.SEM_JANELA, timeout=7200)
+        if r2.returncode != 0 or not final.exists():
+            raise ErroMontar("a legenda nao entrou no video: %s" % (r2.stderr or "")[-800:])
+    else:
+        _ligar(sem_leg, final)
+    segundos = round(time.time() - t0, 1)
+    return _fechar_versao(trab, ed, pj, tempo, blocos, dur, formato, larg, alt, resolvidas, final, sem_leg,
+                          ass, marca_png, vdir, previa, segundos, avisar, reuso)
+
+
+def _render_imagem(q, src, marca_png, blocos, larg, alt, caminho_matte, caminho_fundo, ganho, pngs, motions,
+                   fps, previa, sem_leg, vdir, avisar) -> None:
+    import caminhos
+    import grafo
+    import motor
+    entradas, vf, _ = grafo.montar(q, None, marca_png, blocos, larg, alt, caminho_matte, caminho_fundo, {}, ganho,
+                                   fontsdir=str(caminhos.RAIZ / "_fontes"), pngs_elementos=pngs, caminhos_motion=motions)
+    af = motor.filtro_audio(q, blocos, fps)
+    args = [caminhos.ffmpeg_exe(), "-hide_banner", "-y", "-i", str(src)]
+    for e in entradas:
+        args += e
+    tem_audio = bool(q["video"].get("tem_audio"))
+    filtros = vf + (";" + af if tem_audio else "")
+    if previa:
+        filtros += ";[v]scale=540:-2[vp]"
+    args += ["-filter_complex", filtros, "-map", "[vp]" if previa else "[v]"]
+    if tem_audio:
+        args += ["-map", "[a]", "-c:a", "aac", "-b:a", "192k"]
+    # intermediario de alta qualidade e rapido (medido: medium 108 s x veryfast 24 s
+    # para 35 s de video neste i5; tamanho igual); a legenda e queimada por cima
+    args += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "26" if previa else "16",
+             "-pix_fmt", "yuv420p", "-shortest", "-movflags", "+faststart", str(sem_leg)]
+    avisar("passo", "renderizando %s" % ("a previa" if previa else "a versao %s" % vdir.name))
+    r = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       cwd=str(vdir), env=motor.ENV, creationflags=caminhos.SEM_JANELA, timeout=7200)
+    if r.returncode != 0 or not sem_leg.exists():
+        raise ErroMontar("o render falhou: %s" % (r.stderr or "")[-1200:])
+
+
+def _fechar_versao(trab, ed, pj, tempo, blocos, dur, formato, larg, alt, resolvidas, final, sem_leg, ass,
+                   marca_png, vdir, previa, segundos, avisar, reuso) -> dict:
+    import caminhos
+    # ---- palavras na saida, srt, capa, edicao.json resolvido ----
+    tr = trab / "entrada" / "transcricao.json"
+    pal = []
+    if tr.exists():
+        pal = tempo.remapear_palavras(json.loads(tr.read_text(encoding="utf-8")).get("words") or [], blocos or [], dur)
+    duracao_saida = round(tempo.duracao_saida(blocos or [], dur), 3)
+    resultado = {"arquivo": str(final.relative_to(trab)).replace("\\", "/"),
+                 "sem_legenda": str(sem_leg.relative_to(trab)).replace("\\", "/"),
+                 "duracao": duracao_saida, "segundos_render": segundos}
+    if previa:
+        avisar("previa", "previa pronta (%.1f s de video)" % duracao_saida, arquivo=resultado["arquivo"])
+        return resultado
+    (vdir / "palavras.json").write_text(json.dumps({"words": pal}, ensure_ascii=False), encoding="utf-8")
+    _srt(pal, vdir / "legenda.srt")
+    subprocess.run([caminhos.ffmpeg_exe(), "-v", "error", "-y", "-ss", "%.2f" % min(1.5, duracao_saida / 3), "-i", str(final),
+                    "-frames:v", "1", "-vf", "scale=360:-2", str(vdir / "capa.jpg")],
+                   creationflags=caminhos.SEM_JANELA, timeout=120)
+    resolvido = {**ed, "versao": vdir.name, "criado_em": datetime.now().isoformat(timespec="seconds"),
+                 "formato": formato, "largura": larg, "altura": alt, "fonte": pj["fonte"],
+                 "duracao_fonte": dur, "duracao_saida": duracao_saida, "segundos_render": segundos,
+                 "reaproveitou": reuso.parent.name if reuso is not None else None,
+
+                 "manter": blocos or [[0.0, dur]], "camadas": resolvidas,
+                 "arquivos": {"final": "final.mp4", "sem_legenda": "sem_legenda.mp4",
+                              "legenda_ass": "legenda.ass" if ass else None, "legenda_srt": "legenda.srt",
+                              "palavras": "palavras.json", "capa": "capa.jpg"}}
+    (vdir / "edicao.json").write_text(json.dumps(resolvido, ensure_ascii=False, indent=1), encoding="utf-8")
+    if marca_png and marca_png.exists():
+        marca_png.unlink()
+    resultado["versao"] = vdir.name
+    avisar("versao", "versao %s pronta (%.1f s)" % (vdir.name, duracao_saida), versao=vdir.name,
+           arquivo=resultado["arquivo"])
+    return resultado
+
+
+def voltar(trab: Path, nome: str, avisar=None) -> dict:
+    """"Volta para a versao anterior": uma versao NOVA igual a `nome`, sem
+    render (links fisicos). O historico nunca anda para tras: v4 = copia de v2."""
+    avisar = avisar or (lambda *a, **k: None)
+    trab = Path(trab).resolve()
+    nome = str(nome).strip().lower()
+    nome = nome if nome.startswith("v") else "v" + nome
+    origem = trab / "versoes" / nome
+    if not (origem / "final.mp4").exists() or not (origem / "edicao.json").exists():
+        raise ErroMontar("a versao %s nao existe (veja a pasta versoes/)" % nome)
+    destino = _proxima_versao(trab)
+    destino.mkdir(parents=True)
+    try:
+        for f in origem.iterdir():
+            if f.is_file():
+                if f.suffix.lower() == ".mp4":
+                    _ligar(f, destino / f.name)
+                else:
+                    shutil.copy2(f, destino / f.name)
+        ed = json.loads((destino / "edicao.json").read_text(encoding="utf-8"))
+        ed.update({"versao": destino.name, "criado_em": datetime.now().isoformat(timespec="seconds"),
+                   "copia_de": nome, "notas": "volta para a %s" % nome, "segundos_render": 0})
+        (destino / "edicao.json").write_text(json.dumps(ed, ensure_ascii=False, indent=1), encoding="utf-8")
+    except BaseException:
+        shutil.rmtree(destino, ignore_errors=True)
+        raise
+    avisar("versao", "versao %s = %s" % (destino.name, nome), versao=destino.name,
+           arquivo="versoes/%s/final.mp4" % destino.name)
+    return {"versao": destino.name, "copia_de": nome, "arquivo": "versoes/%s/final.mp4" % destino.name}

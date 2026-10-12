@@ -154,12 +154,24 @@ def filtros_motion(mo: dict, n: int, i_mo: int, janela: tuple, larg: int, alt: i
     conteudo centrado em props.x/y: mover = deslocar o quadro inteiro."""
     s0, s1 = janela
     props = mo.get("props") or {}
-    dx = (float(mo.get("x", props.get("x", 0.5))) - float(props.get("x", 0.5))) * larg
-    dy = (float(mo.get("y", props.get("y", 0.3))) - float(props.get("y", 0.3))) * alt
+    # O WebM e o que esta GRAVADO (props); x/y/escala do item sao o que a
+    # pessoa quer. Enquanto a fila re-renderiza, a diferenca e aplicada aqui
+    # -- deslocar E escalar em torno do ponto renderizado, a MESMA conta do
+    # Preview (CSS). Sem a escala, o quadro de conferencia e a exportacao
+    # mostravam o card no tamanho antigo durante os 47-213 s do render
+    # (teste de uso real de 12/10/2026: "aumenta o card" saia igual).
+    px, py = float(props.get("x", 0.5)), float(props.get("y", 0.3))
+    pe = float(props.get("escala") or 1.0) or 1.0
+    k = max(0.05, float(mo.get("escala") or pe) / pe)
+    if abs(k - 1.0) < 1e-3:
+        k = 1.0
+    lk, ak = max(2, int(round(larg * k / 2)) * 2), max(2, int(round(alt * k / 2)) * 2)
+    dx = float(mo.get("x", px)) * larg - px * lk
+    dy = float(mo.get("y", py)) * alt - py * ak
     op = max(0.0, min(1.0, float(mo.get("opacidade", 1.0))))
     anim = animacao.normalizar(mo, "motion")
     r = "%smo%d" % (prefixo, n)
-    cad = ["[%d:v]format=rgba" % i_mo, "scale=%d:%d" % (larg, alt)]
+    cad = ["[%d:v]format=rgba" % i_mo, "scale=%d:%d" % (lk, ak)]
     partes = []
     animado = anim["entrada"]["tipo"] != "nenhuma" or anim["saida"]["tipo"] != "nenhuma"
     if animado or op < 1.0:

@@ -452,7 +452,7 @@ export default function Palco({ video, fundo, cenas, camadasAtras, divisao, larg
         className="absolute inset-0 h-full w-full" />
       {erro && (
         <div className="absolute inset-x-3 bottom-3 rounded-md border
-          border-red-500/40 bg-red-950/90 px-2.5 py-1.5 text-[10px] text-red-200">
+          border-red-500/40 bg-red-950/90 px-2.5 py-1.5 text-[11px] text-red-200">
           {erro}
         </div>
       )}

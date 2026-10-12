@@ -20,6 +20,8 @@ esquerdo -- a mesma regua que o resto do layout usa.
 from __future__ import annotations
 
 import json
+import logging
+import threading
 import os
 import subprocess
 from pathlib import Path
@@ -161,11 +163,14 @@ def trilha(src: Path, largura_video: int, altura_video: int, duracao: float,
     if cache is not None:
         try:
             cache.parent.mkdir(parents=True, exist_ok=True)
-            tmp = cache.with_suffix(".parte")
+            # temporario unico: a trilha pode ser pedida em paralelo (tela e
+            # edicao automatica) e as duas gravacoes nao podem se atropelar
+            tmp = cache.with_name("%s.%d.%d.parte" % (cache.stem, os.getpid(), threading.get_ident()))
             tmp.write_text(json.dumps({"chave": chave, "trilha": t}), encoding="utf-8")
             os.replace(tmp, cache)
-        except OSError:
-            pass
+        except OSError as e:
+            # cache e conveniencia: a trilha calculada vale; so fica sem guardar
+            logging.getLogger("vox").warning("nao gravei o cache do rosto %s: %s", cache, e)
     return t
 
 

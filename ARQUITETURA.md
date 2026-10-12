@@ -1184,3 +1184,127 @@ conversas, reabre o projeto, 3 modelos, Configuração (< 1 s), entra/sai do
 Editar com IA, exporta e baixa o MP4. Prints e log em
 `_relatorios/uso-real-<data>/`. `testes/relatorio_cortes.py` lista cada
 emenda com as palavras em volta e monta a folha antes/depois.
+
+## Redesenho do editor (2026-10-12, Parte 3)
+
+Tela estática aprovada pela cliente antes de implementar
+(`_relatorios/redesenho-2026-10-12/proposta.html`).
+
+- **Tokens** em `frontend/src/tokens.css` (cor, raio, espaço, tamanho de
+  letra); `tailwind.config.js` mapeia `zinc`/`emerald` para a paleta, então
+  o código existente já usa os tokens. Uma cor de destaque (`--acento`),
+  nada abaixo de 11 px (varredura: `text-[9px]`/`text-[10px]` viraram
+  `text-[11px]`), raios 6/10/14, espaços 4/8/12/16/24.
+- **Barra de cima** (`App.Cabecalho`): logo, nome do projeto editável
+  (`PATCH /api/projetos/{pid}/nome`), estado de salvamento, desfazer/refazer,
+  Editar com IA (abre a gaveta), um único Exportar, engrenagem. A barra de
+  etapas (`BarraEtapas`, com "Fazer tudo") mora na biblioteca Mídia.
+- **Trilho da esquerda** (`componentes/Trilho.jsx`, `BIBLIOTECAS`): Mídia,
+  Motion, Cards, Texto, Legendas, Áudio, Fundo, Modelos; embaixo IA e
+  Projetos. A biblioteca aberta é um painel de 300 px; Esc fecha. Motion,
+  Cards e Texto vêm de `BibliotecaMotion.jsx` (catálogo de
+  `/api/motion/tipos`): clique coloca no instante atual, arrastar
+  (`application/x-vox-item`) solta no preview (instante atual) ou na
+  timeline (instante do ponto). Tudo entra por
+  `POST /api/projetos/{pid}/ferramenta/adicionar_motion`, a MESMA
+  `ferramentas.executar` do chat e do agente (layout inteligente, validação
+  e desfazer iguais).
+- **Propriedades** (`PainelPropriedades.jsx`, coluna da direita): largura,
+  grade de 9 posições + X/Y, rotação, opacidade, profundidade, cor/fundo/
+  destaque/fonte/estilo quando a camada tem (`camadaSel.cores`), início/fim,
+  entrada/saída, travar, duplicar, apagar. Sem seleção: formato de saída e
+  atalhos.
+- **Gaveta da IA** (`GavetaIA.jsx`): 420 px à direita do vídeo, abas Editar
+  com IA e Rápido; o preview continua visível. "Pesquisar notícia" na
+  biblioteca Cards abre a gaveta com o pedido pré-escrito.
+- **Timeline**: miniaturas do vídeo no clipe (`GET /api/projetos/{pid}/tira`,
+  um JPEG por segundo em tile, gerado ao fim do proxy e sob demanda), onda do
+  áudio (`/onda`, picos de 50 ms do mesmo envelope dos silêncios), botões por
+  trilha (`projeto.trilhas`: V1 travada, A1 muda, EL oculta/travada, CC
+  oculta; valem no preview E na exportação), dicas com atalho (S, Delete, R,
+  I, O, +/−), "+" entre segmentos abre a biblioteca Motion no instante da
+  emenda.
+- **Início** (`TelaInicio.jsx`): cards com miniatura, duração, data, modelo,
+  exportado; zona de novo projeto; estados carregando/vazio/erro
+  (`ui.Estado`, usado também nas bibliotecas).
+- **Esc** fecha, nesta ordem: modal, seleção, gaveta, biblioteca. Toda tela
+  tem voltar/fechar.
+- **Atualização automática**: `atualizacao.ultima()` usa `releases/latest`
+  (que a API do GitHub já restringe a releases publicados, sem pre-release e
+  sem rascunho) e ainda confere `prerelease`/`draft` explicitamente.
+
+## Editar com IA: agente independente na pasta do projeto (2026-10-12)
+
+O agente deixou de usar as ferramentas do app (servidor MCP, modelos
+prontos, layout automático, tela dividida). Ele edita como um editor no
+computador, sozinho, em `<projeto>/_agente/trabalho/`:
+
+```
+entrada/      video.<ext> (link físico), transcricao.json, projeto.json
+assets/       imagens, prints, motions + fontes.json (URL, veículo, data, licença)
+scripts/      edicao.json, notas.md, scripts .py do agente
+previas/      quadros, folhas de quadros, prévias em 540 px
+versoes/vN/   final.mp4, sem_legenda.mp4, legenda.ass/.srt, palavras.json, edicao.json, capa.jpg
+eventos.jsonl o passo a passo que a tela lê ao vivo
+.claude/skills  cópia das skills (só leitura), refeita a cada rodada
+```
+
+- **Kit `vox`** (`_agente/kit/vox.py`, `vox.cmd`): transcrição, silêncios,
+  cortes entre palavras (`motor/emendas`), quadros, rosto, estilos, guias de
+  estilo (`_agente/estilos/*.md`, gerados de `presets/modelos` por
+  `gerar_estilos.py`), motion do Remotion do usuário, cenários, download e
+  print seguros, cards de resultados, `montar` (mesmo renderizador da
+  exportação: `grafo` + `motor.filtro_audio`, legenda queimada por último),
+  `voltar` (versão nova igual a uma anterior, sem render) e `qc`.
+- **Reaproveitamento**: o `montar` grava a chave da imagem (`_chave.txt`);
+  versão nova que só muda a legenda liga o `sem_legenda.mp4` da anterior e
+  só queima o ASS. Medido: render completo 186 s → só legenda 24 s (35 s de
+  vídeo, i5-3470, preset veryfast).
+- **Sessão** (`backend/agente/sessao.py`): Claude Agent SDK com a chave do
+  cliente, `cwd` na pasta, PowerShell + Read/Write/Edit/Glob/Grep +
+  WebSearch/WebFetch + Skill + ajudante `pesquisador`; sem Bash (com Git Bash
+  instalado viriam curl/rm do MSYS). Ambiente MÍNIMO trocado no
+  `sem_janela` por ContextVar (o SDK herda o `os.environ` inteiro): PATH só
+  com kit, Python embutido, FFmpeg e o PowerShell; TEMP dentro da pasta;
+  casa falsa na base. Vigia: lê `eventos.jsonl` → SSE, teto de tempo
+  (20 min + 6× a duração, máx. 2 h) e de disco (6 GB). Parar e fim da rodada
+  rodam `taskkill /T /F` em cada processo aberto (árvore inteira).
+- **Cerca** (`backend/agente/guarda.py`): hook PreToolUse. Caminho fora da
+  pasta negado (arquivo, padrão de busca, texto de comando, conteúdo de
+  script gravado e de script executado); `.claude/` só leitura; programas
+  proibidos por nome (instalar, registro, desligar, credenciais, outro
+  shell, abrir programa, mexer em processo, rede direta); URL em comando só
+  no `vox`; WebFetch só http/https sem endereço interno; ferramenta fora da
+  lista negada; erro na análise = negar. A análise é de texto: contra
+  ofuscação deliberada valem o ambiente mínimo, o PATH e o Parar.
+- **Tela**: a gaveta tem só o "Editar com IA" (o chat Rápido saiu, com
+  `chat.py`, `mcp_vox.py` e `miniaturas.py`). Quadros, prévias e versões
+  entram no chat; com uma versão escolhida o centro toca o `final.mp4`
+  (`/agente/arquivo/...`, com Range) e a timeline desenha trechos, emendas,
+  camadas e legenda do `edicao.json` (`VersaoIA.jsx`). "Ajustar à mão" cria
+  um projeto novo: `sem_legenda.mp4` como fonte, `palavras.json` como
+  transcrição, legenda com estilo e ajustes da versão, sem cortar,
+  normalizar nem dar zoom de novo.
+
+### O que a aceitação de 12/10/2026 mudou
+
+- **A rodada não depende da tela.** Um distribuidor por rodada grava o
+  histórico e repassa os eventos a quantos ouvintes houver; fechar a gaveta,
+  recarregar ou cair a conexão só tira o ouvinte. Ao reabrir, a tela chama
+  `GET /agente/ao-vivo` e recebe o que já aconteceu e o resto ao vivo.
+- **Parar mata tudo.** Cada processo aberto pelo agente entra num Job Object
+  com "matar ao fechar"; o fim da rodada e o Parar encerram o Job (pega até o
+  neto órfão, que o `taskkill /T` não acha) e ainda rodam o `taskkill /T`.
+- **Nada em segundo plano.** A cerca recusa `run_in_background` e o comando
+  pode durar até 1 h (`BASH_MAX_TIMEOUT_MS`): o render com recorte da pessoa
+  leva ~5–15 min e, em segundo plano, sobrevivia ao fim da rodada.
+- **Custo por rodada.** O SDK devolve o custo acumulado da conversa
+  retomada; a sessão guarda o acumulado e mostra/registra só a diferença. O
+  teto do SDK já é por rodada.
+- **Retomada com aviso pendente** gera um resultado de 0 turnos antes do
+  pedido; a sessão lê de novo (até 2 min). Erro da API dentro da resposta e
+  rodada sem turnos viram aviso na tela.
+- **Corte grande** (menos de 25 % do vídeo) só com `corte_grande` explicando
+  o motivo (ex.: escolher 1 de 9 gravações).
+- **Inicialização da CLI**: `CLAUDE_CODE_STREAM_CLOSE_TIMEOUT` = 300 s (com a
+  CPU ocupada por transcrição, passou de 60 s).

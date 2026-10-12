@@ -183,7 +183,7 @@ export default function CaixaTransformacao({
               <span onMouseDown={(e) => comecar("girar", e)} title="girar (Shift: de 15 em 15°)"
                 className="absolute -top-7 left-1/2 h-3 w-3 -translate-x-1/2 cursor-grab rounded-full border-2 border-emerald-400 bg-zinc-950" />
             )}
-            <span className="absolute -top-6 right-0 rounded bg-emerald-400 px-1.5 py-0.5 text-[9px] font-semibold text-zinc-950">
+            <span className="absolute -top-6 right-0 rounded bg-emerald-400 px-1.5 py-0.5 text-[11px] font-semibold text-zinc-950">
               {travada ? "travado" : rotulo}
             </span>
           </>

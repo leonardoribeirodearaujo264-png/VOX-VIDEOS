@@ -322,7 +322,7 @@ export default function PainelConfig({ api, aoFechar, aoMudar }) {
             ].map(([r, v]) => (
               <div key={r} className="rounded-lg border border-zinc-800 bg-zinc-950 p-2">
                 <dd className="text-[15px] font-semibold text-zinc-200">{v}</dd>
-                <dt className="text-[10px] text-zinc-500">{r}</dt>
+                <dt className="text-[11px] text-zinc-500">{r}</dt>
               </div>
             ))}
           </dl>
@@ -643,7 +643,7 @@ function SecaoRemotion({ api, r, aoMudar }) {
               ["na fila", r.fila?.na_fila ?? 0]].map(([k, v]) => (
                 <div key={k} className="rounded-lg border border-zinc-800 bg-zinc-950 p-2">
                   <dd className="text-[15px] font-semibold text-zinc-200">{v}</dd>
-                  <dt className="text-[10px] text-zinc-500">{k}</dt>
+                  <dt className="text-[11px] text-zinc-500">{k}</dt>
                 </div>
               ))}
           </dl>

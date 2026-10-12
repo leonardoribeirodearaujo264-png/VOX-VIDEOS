@@ -23,7 +23,7 @@ export default function GaleriaModelos({ modelos, estilos, atual, aoAplicar, aoS
 
   return (
     <div className="p-3" data-galeria="modelos">
-      <p className="mb-2.5 text-[10px] leading-relaxed text-zinc-500">
+      <p className="mb-2.5 text-[11px] leading-relaxed text-zinc-500">
         Um modelo troca só o visual: legenda, @, cores, fonte, zoom e animações.
         Cortes e textos ficam. Clique para aplicar.
       </p>
@@ -113,7 +113,7 @@ export function CartaoModelo({ modelo, preset, passo, selecionado, ocupado, aoAp
             </div>
           )}
           {/* @ no estilo do modelo */}
-          <div className="absolute left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-1.5 text-[7px] font-bold"
+          <div className="absolute left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-1.5 text-[11px] font-bold"
             style={{ bottom: "12%", color: hexCss(marca.cor, "#fff"),
               background: ["pilula", "caixa", "barra", "selo"].includes(marca.estilo)
                 ? hexCss(marca.cor_fundo, "#000") + "cc" : "transparent",
@@ -125,14 +125,14 @@ export function CartaoModelo({ modelo, preset, passo, selecionado, ocupado, aoAp
         <div className="px-2 py-1.5">
           <div className="flex items-center gap-1">
             <span className="truncate text-[11px] font-semibold text-zinc-100">{modelo.nome}</span>
-            {modelo.origem === "meu" && <span className="rounded bg-zinc-800 px-1 text-[8px] text-zinc-400">meu</span>}
-            {modelo.referencia && <span className="rounded bg-zinc-800 px-1 text-[8px] text-zinc-400">{modelo.referencia}</span>}
+            {modelo.origem === "meu" && <span className="rounded bg-zinc-800 px-1 text-[11px] text-zinc-400">meu</span>}
+            {modelo.referencia && <span className="rounded bg-zinc-800 px-1 text-[11px] text-zinc-400">{modelo.referencia}</span>}
           </div>
-          <p className="mt-0.5 line-clamp-2 text-[9px] leading-snug text-zinc-500">{modelo.descricao}</p>
+          <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-zinc-500">{modelo.descricao}</p>
         </div>
       </button>
       {aoApagar && (
-        <button onClick={aoApagar} className="w-full border-t border-zinc-800 py-1 text-[9px] text-red-300 hover:bg-red-950"
+        <button onClick={aoApagar} className="w-full border-t border-zinc-800 py-1 text-[11px] text-red-300 hover:bg-red-950"
           title="apagar este modelo">apagar</button>
       )}
     </div>

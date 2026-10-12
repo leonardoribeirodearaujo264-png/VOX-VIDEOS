@@ -48,10 +48,10 @@ export default function Transcricao({
   return (
     <div className="p-2">
       <div className="mb-2 flex items-center justify-between px-1">
-        <span className="text-[10px] text-zinc-500">
+        <span className="text-[11px] text-zinc-500">
           {palavras.length} palavras · {blocos.length} blocos
         </span>
-        <span className="text-[10px] text-zinc-600">
+        <span className="text-[11px] text-zinc-600">
           {salvando ? "salvando…" : "clique para editar"}
         </span>
       </div>
@@ -64,7 +64,7 @@ export default function Transcricao({
               ${atual ? "border-emerald-400/50 bg-emerald-500/10"
                       : "border-transparent hover:bg-zinc-800/50"}`}>
             <button onClick={() => aoMudarTempo(b.inicio)}
-              className="mb-0.5 font-mono text-[9px] text-zinc-500 hover:text-emerald-400">
+              className="mb-0.5 font-mono text-[11px] text-zinc-500 hover:text-emerald-400">
               {tempo(b.inicio)}.{String(Math.floor((b.inicio % 1) * 100)).padStart(2, "0")}
             </button>
             <div className="flex flex-wrap gap-x-1 gap-y-0.5">
@@ -95,7 +95,7 @@ export default function Transcricao({
                     </button>
                     <button onClick={() => apagar(idx)} title="remover palavra"
                       className="absolute -right-1 -top-1 hidden h-3 w-3 place-items-center
-                        rounded-full bg-red-500 text-[8px] text-white group-hover/p:grid">×</button>
+                        rounded-full bg-red-500 text-[11px] text-white group-hover/p:grid">×</button>
                   </span>
                 );
               })}

@@ -2,6 +2,8 @@
    (/api/fontes.css). Nao entram aqui por @import porque o PostCSS tentaria
    resolve-las em build-time, e elas so existem com o servidor no ar. */
 
+@import "./tokens.css";
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -10,9 +12,10 @@
 html, body, #root { height: 100%; }
 body {
   margin: 0;
-  background: #0b0b0d;
-  color: #e7e7ea;
-  font-family: "Segoe UI", system-ui, sans-serif;
+  background: var(--fundo);
+  color: var(--texto);
+  font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+  font-size: var(--t-3);
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
   overscroll-behavior: none;

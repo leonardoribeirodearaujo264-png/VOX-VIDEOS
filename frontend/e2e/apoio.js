@@ -46,17 +46,13 @@ export function projetoFalso(extra = {}) {
   };
 }
 
-/** Monta um corpo SSE igual ao que a rota `/chat` do backend emite. */
+/** Monta um corpo SSE igual ao que as rotas de stream do backend emitem. */
 export function sse(eventos) {
   return eventos.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("");
 }
 
 /**
  * Falsifica a API inteira.
- *
- * `opcoes.respostaChat` e a lista de eventos SSE que o POST do chat devolve.
- * O padrao reproduz o caso real que derrubava o editor: a IA termina o
- * pedido devolvendo o PROJETO INTEIRO (`tipo: "fim"` com `projeto`).
  */
 export async function montarApiFalsa(page, opcoes = {}) {
   const projeto = opcoes.projeto || projetoFalso();
@@ -70,11 +66,6 @@ export async function montarApiFalsa(page, opcoes = {}) {
     delete p.proxy;
     return p;
   };
-  const respostaChat = opcoes.respostaChat || [
-    { tipo: "texto", delta: "Pronto, ajustei o que você pediu." },
-    { tipo: "fim", uso: { acoes: 1, tokens_entrada: 10, tokens_saida: 5 },
-      projeto: projetoFalso() },
-  ];
 
   await page.route("**/api/**", async (rota) => {
     const req = rota.request();
@@ -141,17 +132,6 @@ export async function montarApiFalsa(page, opcoes = {}) {
       return json({ words: opcoes.palavras || [] });
     }
     if (rota_ === `/api/projetos/${PID}/versoes`) return json([]);
-    if (rota_ === `/api/projetos/${PID}/chat`) {
-      if (req.method() === "POST") {
-        return rota.fulfill({
-          status: 200,
-          headers: { "content-type": "text/event-stream" },
-          body: sse(respostaChat),
-        });
-      }
-      return json({ mensagens: [] });
-    }
-
     return json({});
   });
 }

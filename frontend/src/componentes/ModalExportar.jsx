@@ -46,7 +46,7 @@ export function ModalExportar({ projeto, capacidades, aoFechar, aoExportar }) {
 
       {capacidades?.aviso && (
         <p className="mt-3 rounded-md border border-amber-500/25 bg-amber-500/5 p-2.5
-          text-[10px] leading-relaxed text-amber-200/80">{capacidades.aviso}</p>
+          text-[11px] leading-relaxed text-amber-200/80">{capacidades.aviso}</p>
       )}
 
       <div className="mt-5 flex justify-end gap-2">
@@ -103,7 +103,7 @@ export function ModalProgresso({ tarefa, projeto, aoFechar, aoAbrirPasta, aoNova
             <div className="h-full rounded-full bg-emerald-400 transition-all duration-300"
               style={{ width: `${pct}%` }} />
           </div>
-          <p className="mt-1.5 flex justify-between font-mono text-[10px] text-zinc-500">
+          <p className="mt-1.5 flex justify-between font-mono text-[11px] text-zinc-500">
             <span>{tarefa?.mensagem}</span><span>{pct}%</span>
           </p>
         </div>
@@ -111,7 +111,7 @@ export function ModalProgresso({ tarefa, projeto, aoFechar, aoAbrirPasta, aoNova
 
       {erro && (
         <pre className="mt-3 max-h-40 overflow-auto whitespace-pre-wrap rounded-md
-          border border-red-500/30 bg-red-500/5 p-2.5 text-[10px] leading-relaxed
+          border border-red-500/30 bg-red-500/5 p-2.5 text-[11px] leading-relaxed
           text-red-300">{tarefa.erro}</pre>
       )}
 
@@ -121,7 +121,7 @@ export function ModalProgresso({ tarefa, projeto, aoFechar, aoAbrirPasta, aoNova
             <video controls className="w-full bg-black"
               src={`/api/projetos/${projeto.id}/midia/render?t=${selo}`} />
           </div>
-          <p className="mt-2 font-mono text-[10px] text-zinc-500">
+          <p className="mt-2 font-mono text-[11px] text-zinc-500">
             {tarefa.resultado?.largura}×{tarefa.resultado?.altura} ·{" "}
             {tarefa.resultado?.duracao}s · {tarefa.resultado?.tamanho_mb} MB ·{" "}
             {tarefa.resultado?.encoder}

@@ -1013,6 +1013,16 @@ def posicionar(ctx: dict, p: dict, t0: float, t1: float, w: float, h: float,
         d["y_pct_legenda"] = _dv.y_pct_legenda(d["altura"], caixa_rosto if trilha else None, enq)
         if r["modo"] == "tela_dividida":
             r["x"], r["y"] = _dv.centro_elemento(d["altura"])
+            # Na faixa de cima nao ha rosto (a pessoa foi para a de baixo):
+            # o lado pedido vale, preso as margens. Antes o card voltava
+            # sempre ao centro e "joga para a direita" virava forcar a
+            # posicao -- a divisao caia e o card ia para cima do rosto
+            # (teste de uso real, 12/10/2026).
+            if preferido and preferido[0] is not None:
+                meia = min(0.5, float(w) / 2.0)
+                lo, hi = arranjo.MARGEM_LATERAL + meia, 1.0 - arranjo.MARGEM_LATERAL - meia
+                if hi > lo:
+                    r["x"] = round(max(lo, min(hi, float(preferido[0]))), 4)
         p["divisoes"] = divs
         ctx["aplicar"]({"divisoes": divs})
         r["divisao"] = d["id"]

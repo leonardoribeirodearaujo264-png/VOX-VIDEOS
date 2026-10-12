@@ -37,7 +37,7 @@ export default function EditorLegenda({ preset, aoMudar, ativa, aoAtivar, aoSalv
         <Linha rotulo="Mostrar legenda">
           <Interruptor ligado={ativa} aoMudar={aoAtivar} />
         </Linha>
-        <p className="text-[10px] leading-relaxed text-zinc-600">
+        <p className="text-[11px] leading-relaxed text-zinc-600">
           Base: <span className="text-zinc-400">{preset.nome}</span>
         </p>
       </Secao>
@@ -116,7 +116,7 @@ export default function EditorLegenda({ preset, aoMudar, ativa, aoAtivar, aoSalv
           <Slider valor={preset.margem_lateral_pct} aoMudar={m("margem_lateral_pct")}
             min={2} max={20} passo={0.1} sufixo="%" />
         </Linha>
-        <p className="text-[10px] leading-relaxed text-zinc-600">
+        <p className="text-[11px] leading-relaxed text-zinc-600">
           A faixa de 68% a 78% é a que funciona em Reels: acima some atrás do
           rosto, abaixo colide com os controles do app.
         </p>
@@ -151,7 +151,7 @@ export default function EditorLegenda({ preset, aoMudar, ativa, aoAtivar, aoSalv
       <div className="px-3 pt-3">
         <Botao variante="normal" icone={Ic.Salvar} onClick={aoSalvarPadrao}
           className="w-full justify-center">Salvar como meu padrão</Botao>
-        <p className="mt-1.5 text-[10px] leading-relaxed text-zinc-600">
+        <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-600">
           Vira o primeiro estilo oferecido nos próximos vídeos.
         </p>
       </div>

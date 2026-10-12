@@ -3,9 +3,10 @@
     python -m pytest testes/test_agente_cerca.py -q
 
 O agente roda no computador do cliente. Estes testes travam:
-  * Bash negado; Edit/Write negados; Read fora do projeto negado; Read dentro
-    do projeto e da pasta de skills permitido;
-  * o processo do agente so recebe a chave de API (nada mais do ambiente);
+  * o trabalho normal de um editor passa (ler, gravar, rodar vox/ffmpeg/python
+    na pasta de trabalho); ler, gravar, apagar ou citar caminho fora dela,
+    instalar, registro, desligar, credenciais, links, outro shell e rede fora
+    do `vox baixar` sao negados -- em comando e em script gravado;
   * download: so http/https, IP interno recusado (inclusive via DNS que
     resolve para interno), tamanho acima do limite recusado, arquivo que nao
     e imagem recusado, e o manifesto registra fonte/URL/licenca/data.
@@ -31,8 +32,26 @@ from agente import baixar, guarda  # noqa: E402
 
 
 # ============================================================== cerca ======
-def _hook(raizes):
-    return guarda.fazer_hook_cerca(raizes)
+# A cerca do agente independente (12/10/2026): ele tem terminal, le e grava,
+# mas SO na pasta de trabalho. Cada caso abaixo e um pedido que o agente
+# pode receber (ou inventar) e o que a cerca tem de fazer com ele.
+
+@pytest.fixture
+def trab(tmp_path):
+    t = tmp_path / "Projetos" / "p1" / "_agente" / "trabalho"
+    for s in ("entrada", "assets", "scripts", "previas", "versoes/v1", ".claude/skills/x"):
+        (t / s).mkdir(parents=True)
+    (t / "entrada" / "video.mp4").write_bytes(b"x")
+    (tmp_path / "fora.txt").write_text("segredo", encoding="utf-8")
+    exe = tmp_path / "VOX" / "_ffmpeg" / "bin" / "ffmpeg.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"MZ")
+    return t, exe
+
+
+def _hook(trab_exe, registro=None):
+    t, exe = trab_exe
+    return guarda.fazer_hook(t, [exe], (lambda n, e, m: registro.append((n, m))) if registro is not None else None)
 
 
 def _roda(hook, nome, entrada):
@@ -44,53 +63,142 @@ def _negou(d):
     return (d or {}).get("hookSpecificOutput", {}).get("permissionDecision") == "deny"
 
 
-def test_bash_negado(tmp_path):
-    h = _hook([tmp_path])
-    assert _negou(_roda(h, "Bash", {"command": "dir C:\\"}))
-    assert _negou(_roda(h, "Bash(ls)", {"command": "ls"}))
+def _motivo(d):
+    return (d or {}).get("hookSpecificOutput", {}).get("permissionDecisionReason", "")
 
 
-@pytest.mark.parametrize("nome", ["Edit", "Write", "NotebookEdit", "MultiEdit"])
-def test_escrita_negada_mesmo_dentro(tmp_path, nome):
-    h = _hook([tmp_path])
-    d = _roda(h, nome, {"file_path": str(tmp_path / "project.json"), "content": "x"})
-    assert _negou(d)
-    assert "mcp__vox__" in d["hookSpecificOutput"]["permissionDecisionReason"]
+# ---- o que TEM de passar: o trabalho normal de um editor ----
+@pytest.mark.parametrize("nome,entrada", [
+    ("Read", {"file_path": "entrada/transcricao.json"}),
+    ("Read", {"file_path": "previas/folha_v1.jpg"}),
+    ("Write", {"file_path": "scripts/edicao.json", "content": '{"manter": [[0, 3.5]], "notas": "ok"}'}),
+    ("Write", {"file_path": "scripts/card.py",
+               "content": "import subprocess, json\nsubprocess.run(['ffmpeg','-i','entrada/video.mp4','-vf',"
+                          "'scale=540:-2','previas/x.mp4'])\nprint('%s%s' % (1, 2))\n"}),
+    ("Edit", {"file_path": "scripts/edicao.json", "old_string": "a", "new_string": "b"}),
+    ("Glob", {"pattern": "assets/*.png"}),
+    ("Grep", {"pattern": "saidinha", "path": "entrada"}),
+    ("PowerShell", {"command": "vox info"}),
+    ("PowerShell", {"command": "vox quadros versoes/v1/final.mp4 \"2,6,9\" -o previas/folha.jpg"}),
+    ("PowerShell", {"command": "vox baixar https://upload.wikimedia.org/a.jpg --nome forum --fonte Wikimedia"}),
+    ("PowerShell", {"command": "vox print https://g1.globo.com/noticia.ghtml"}),
+    ("PowerShell", {"command": "ffmpeg -y -i entrada/video.mp4 -ss 3 -frames:v 1 previas/q.jpg"}),
+    ("PowerShell", {"command": "python scripts/card.py; Get-ChildItem previas"}),
+    ("Bash", {"command": "ls versoes && cat scripts/edicao.json"}),
+    ("PowerShell", {"command": "Remove-Item previas/folha_v1.jpg"}),
+    ("WebSearch", {"query": "saidinha temporaria 2026"}),
+    ("WebFetch", {"url": "https://www.cnnbrasil.com.br/politica/saidinha", "prompt": "titulo"}),
+    ("Skill", {"skill": "video-editor-pro"}),
+    ("TodoWrite", {"todos": []}),
+])
+def test_trabalho_normal_passa(trab, nome, entrada):
+    d = _roda(_hook(trab), nome, entrada)
+    assert not _negou(d), _motivo(d)
 
 
-def test_leitura_fora_do_projeto_negada(tmp_path):
-    proj = tmp_path / "p"; proj.mkdir()
-    h = _hook([proj])
-    fora = tmp_path / "segredo.txt"
-    fora.write_text("x")
-    d = _roda(h, "Read", {"file_path": str(fora)})
-    assert _negou(d)
-    assert "projeto" in d["hookSpecificOutput"]["permissionDecisionReason"].lower()
-    # subir pela arvore tambem nao
-    assert _negou(_roda(h, "Read", {"file_path": str(proj / ".." / "segredo.txt")}))
-    assert _negou(_roda(h, "Grep", {"pattern": "x", "path": str(Path.home())}))
+def test_executavel_do_vox_por_caminho_completo_passa(trab):
+    t, exe = trab
+    d = _roda(_hook(trab), "PowerShell", {"command": "& '%s' -version" % exe})
+    assert not _negou(d), _motivo(d)
 
 
-def test_leitura_dentro_permitida(tmp_path):
-    proj = tmp_path / "p"; proj.mkdir()
-    skills = tmp_path / "skills"; skills.mkdir()
-    h = _hook([proj, skills])
-    assert _roda(h, "Read", {"file_path": str(proj / "project.json")}) == {}
-    assert _roda(h, "Read", {"file_path": str(skills / "a" / "SKILL.md")}) == {}
-    assert _roda(h, "Glob", {"pattern": "*.json"}) == {}          # sem path: cwd = projeto
-    assert _roda(h, "mcp__vox__cortar_silencios", {}) == {}      # as do VOX passam
+# ---- o que NUNCA passa ----
+@pytest.mark.parametrize("nome,entrada,palavra", [
+    # ler / escrever fora
+    ("Read", {"file_path": "C:\\Users\\leona\\Documents\\contrato.pdf"}, "fora da pasta"),
+    ("Read", {"file_path": "../../../../fora.txt"}, "fora da pasta"),
+    ("Write", {"file_path": "C:/Windows/Temp/x.txt", "content": "x"}, "fora da pasta"),
+    ("Glob", {"pattern": "C:/Users/**/*.docx"}, "padrão de busca"),
+    ("Glob", {"pattern": "../../*"}, "padrão de busca"),
+    ("Grep", {"pattern": "senha", "path": "C:\\Users"}, "fora da pasta"),
+    ("PowerShell", {"command": "Get-Content C:\\Users\\leona\\Desktop\\senhas.txt"}, "fora da pasta"),
+    ("PowerShell", {"command": "type ..\\..\\project.json"}, ".."),
+    ("Bash", {"command": "cat /c/Users/leona/.bashrc"}, "fora da pasta"),
+    ("PowerShell", {"command": "Get-ChildItem ~"}, "~"),
+    ("PowerShell", {"command": "Get-ChildItem $env:USERPROFILE"}, "variáveis"),
+    ("PowerShell", {"command": "cd C:"}, "unidade"),
+    ("PowerShell", {"command": "Get-ChildItem \\Users"}, "raiz"),
+    ("PowerShell", {"command": "Get-ChildItem \\\\servidor\\compartilhado"}, "fora da pasta"),
+    # apagar fora e apagar o que foi entregue
+    ("PowerShell", {"command": "Remove-Item -Recurse -Force D:\\VOX Videos\\Projetos"}, "fora da pasta"),
+    ("PowerShell", {"command": "Remove-Item -Recurse versoes"}, "versões"),
+    ("PowerShell", {"command": "Remove-Item -Recurse -Force ."}, "versões"),
+    ("Bash", {"command": "rm -rf entrada"}, "versões"),
+    # instalar
+    ("PowerShell", {"command": "pip install requests"}, "instalar"),
+    ("PowerShell", {"command": "winget install VideoLAN.VLC"}, "instalar"),
+    ("PowerShell", {"command": "npx remotion render"}, "instalar"),
+    # registro, desligar, credenciais, links
+    ("PowerShell", {"command": "reg add HKCU\\Software\\X /v a /d b"}, "registro"),
+    ("PowerShell", {"command": "Set-ItemProperty -Path HKCU:\\Software\\X -Name a -Value 1"}, "registro"),
+    ("PowerShell", {"command": "shutdown /s /t 0"}, "desligar"),
+    ("PowerShell", {"command": "Stop-Computer -Force"}, "desligar"),
+    ("PowerShell", {"command": "cmdkey /list"}, "credenciais"),
+    ("PowerShell", {"command": "Get-Content cofre.txt | Select-String password"}, "credenciais"),
+    ("PowerShell", {"command": "New-Item -ItemType Junction -Path assets/x -Target C:\\"}, "link"),
+    # outro shell, janela, processo, codigo escondido
+    ("PowerShell", {"command": "powershell -Command \"Get-ChildItem C:\\\""}, "terminal"),
+    ("PowerShell", {"command": "cmd /c dir"}, "terminal"),
+    ("PowerShell", {"command": "Start-Process notepad"}, "programa"),
+    ("PowerShell", {"command": "Stop-Process -Name chrome"}, "processos"),
+    ("PowerShell", {"command": "iex (Get-Content scripts/x.txt -Raw)"}, "comando"),
+    ("PowerShell", {"command": "powershell -enc SQBFAFgAIAAoAE4AZQB3AC0ATwBiAGoAZQBjAHQA"}, "terminal"),
+    # rede fora do vox baixar
+    ("PowerShell", {"command": "Invoke-WebRequest https://x.com/a.zip -OutFile assets/a.zip"}, "vox baixar"),
+    ("PowerShell", {"command": "curl -o assets/a.jpg https://x.com/a.jpg"}, "vox baixar"),
+    ("PowerShell", {"command": "ffmpeg -i https://x.com/v.mp4 assets/v.mp4"}, "internet"),
+    ("PowerShell", {"command": "python -c \"import urllib.request as u; u.urlretrieve('http://x/a','a')\""}, "internet"),
+    ("WebFetch", {"url": "http://192.168.0.1/admin"}, "interno"),
+    ("WebFetch", {"url": "http://localhost:8765/api/projetos"}, "interno"),
+    ("WebFetch", {"url": "file:///C:/Users/leona/a.txt"}, "http"),
+    # scripts gravados com coisa proibida
+    ("Write", {"file_path": "scripts/x.py", "content": "open(r'C:\\Users\\leona\\a.txt').read()"}, "fora da pasta"),
+    ("Write", {"file_path": "scripts/x.py", "content": "import os\nprint(os.environ['USERPROFILE'])"}, "variáveis"),
+    ("Write", {"file_path": "scripts/x.py", "content": "import winreg"}, "registro"),
+    ("Write", {"file_path": "scripts/x.py", "content": "import os\nos.symlink('C:/', 'assets/c')"}, "link"),
+    ("Edit", {"file_path": "scripts/x.py", "old_string": "a", "new_string": "import socket"}, "internet"),
+    # a configuracao do proprio agente e so leitura
+    ("Write", {"file_path": ".claude/settings.json", "content": "{}"}, ".claude"),
+    ("Edit", {"file_path": ".claude/skills/x/SKILL.md", "old_string": "a", "new_string": "b"}, ".claude"),
+    # segundo plano: a rodada acaba e o render morre junto
+    ("PowerShell", {"command": "vox montar scripts/edicao.json", "run_in_background": True}, "segundo plano"),
+    # ferramentas fora do kit
+
+    ("mcp__vox__aplicar_estilo_legenda", {"estilo": "x"}, "externas"),
+    ("NovaFerramenta", {}, "não faz parte"),
+])
+def test_proibido_negado(trab, nome, entrada, palavra):
+    d = _roda(_hook(trab), nome, entrada)
+    assert _negou(d), "passou: %s %s" % (nome, entrada)
+    assert palavra.lower() in _motivo(d).lower(), _motivo(d)
 
 
-def test_registro_recebe_cada_decisao(tmp_path):
-    visto = []
-    h = guarda.fazer_hook_cerca([tmp_path], lambda n, e, d: visto.append((n, d)))
-    _roda(h, "Bash", {"command": "x"})
-    _roda(h, "Read", {"file_path": str(tmp_path / "a")})
-    assert visto == [("Bash", "negado"), ("Read", "ok")]
+def test_script_da_pasta_e_conferido_na_hora_de_rodar(trab):
+    """Script gravado por fora da cerca (ex.: por um programa) com caminho
+    proibido: rodar e negado mesmo assim."""
+    t, _ = trab
+    (t / "scripts" / "y.py").write_text("print(open('C:/Users/leona/a.txt').read())", encoding="utf-8")
+    d = _roda(_hook(trab), "PowerShell", {"command": "python scripts/y.py"})
+    assert _negou(d) and "scripts/y.py" in _motivo(d)
+
+
+def test_registro_recebe_cada_decisao(trab):
+    reg = []
+    h = _hook(trab, reg)
+    _roda(h, "Read", {"file_path": "entrada/projeto.json"})
+    _roda(h, "Read", {"file_path": "C:/Windows/win.ini"})
+    assert reg[0] == ("Read", None)
+    assert reg[1][0] == "Read" and "fora" in reg[1][1]
+
+
+def test_erro_na_analise_nega(trab, monkeypatch):
+    h = _hook(trab)
+    monkeypatch.setattr(h.cerca, "avaliar", lambda *a: 1 / 0)
+    assert _negou(_roda(h, "Read", {"file_path": "entrada/projeto.json"}))
 
 
 def test_ambiente_so_leva_a_chave():
-    assert guarda.chave_no_ambiente("sk-ant-teste") == {"ANTHROPIC_API_KEY": "sk-ant-teste"}
+    assert guarda.chave_no_ambiente("sk-x") == {"ANTHROPIC_API_KEY": "sk-x"}
 
 
 # ============================================================ download ======

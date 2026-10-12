@@ -15,7 +15,7 @@ export default function TresVersoes({ versoes, atual, aoEscolher, ocupado,
     <div className="border-b border-zinc-800 p-3">
       <div className="mb-2 flex items-center gap-1.5">
         <Ic.Camada t={12} className="text-zinc-500" />
-        <h3 className="text-[10px] font-semibold uppercase tracking-[.14em] text-zinc-500">
+        <h3 className="text-[11px] font-semibold uppercase tracking-[.14em] text-zinc-500">
           Três edições
         </h3>
       </div>
@@ -46,7 +46,7 @@ export default function TresVersoes({ versoes, atual, aoEscolher, ocupado,
                 <span className={`text-[11px] font-semibold
                   ${sel ? "text-emerald-300" : "text-zinc-200"}`}>{v.nome}</span>
               </div>
-              <p className="mt-1 text-[10px] leading-relaxed text-zinc-500">
+              <p className="mt-1 text-[11px] leading-relaxed text-zinc-500">
                 {v.descricao}
               </p>
 
@@ -54,7 +54,7 @@ export default function TresVersoes({ versoes, atual, aoEscolher, ocupado,
           );
         })}
       </div>
-      <p className="mt-2 text-[10px] leading-relaxed text-zinc-600">
+      <p className="mt-2 text-[11px] leading-relaxed text-zinc-600">
         {temPrevias
           ? "As três já estão prontas — compare lado a lado no centro da tela."
           : "Clique para aplicar direto. Ou gere as três em vídeo para comparar antes."}

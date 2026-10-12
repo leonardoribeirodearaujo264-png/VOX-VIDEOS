@@ -29,7 +29,7 @@ test("a legenda acompanha a fala do comeco ao fim", async ({ page }) => {
     }),
   });
   await page.goto("/");
-  await page.getByRole("button", { name: /^teste/ }).click();
+  await page.getByText("teste", { exact: true }).first().click();
 
   await expect(page.locator("video")).toBeVisible();
   await page.waitForFunction(() => {
@@ -107,57 +107,3 @@ test("a legenda acompanha a fala do comeco ao fim", async ({ page }) => {
     JSON.stringify(amostras.filter((_, i) => i % 4 === 0)));
 });
 
-/**
- * Projeto INTEIRO vindo da IA substitui; patch funde.
- *
- * Guarda a diferenca entre `aplicarProjeto` e `mudar` no caminho do chat.
- * Com `funde`, uma chave que a IA TIROU de um objeto aninhado sobrevive --
- * aqui, a pessoa pede para voltar a cor padrao da legenda e o verde fica
- * na tela.
- */
-test("projeto inteiro da IA substitui, nao funde: chave tirada some", async ({ page }) => {
-  const comVerde = projetoFalso({
-    legenda: { estilo: ESTILO_LEGENDA.id,
-               ajustes: { cor: "00FF00", tamanho: 90 }, ativa: true },
-  });
-  // o que o backend devolve depois de "tira a cor da legenda": o mesmo
-  // projeto SEM a chave `cor` dentro de `ajustes`
-  const semVerde = projetoFalso({
-    legenda: { estilo: ESTILO_LEGENDA.id, ajustes: { tamanho: 90 }, ativa: true },
-  });
-
-  await montarApiFalsa(page, {
-    estilos: [ESTILO_LEGENDA],
-    palavras: PALAVRAS,
-    projeto: comVerde,
-    respostaChat: [
-      { tipo: "texto", delta: "Tirei a cor, voltou ao padrão." },
-      { tipo: "fim", uso: { acoes: 1, tokens_entrada: 9, tokens_saida: 4 },
-        projeto: semVerde },
-    ],
-  });
-  await page.goto("/");
-  await page.getByRole("button", { name: /^teste/ }).click();
-  await expect(page.locator("video")).toBeVisible();
-  await page.waitForFunction(() => {
-    const v = document.querySelector("video");
-    return v && v.readyState >= 2;
-  });
-
-  await irAteAPrimeiraLegenda(page);
-  await expect.poll(async () => (await legendaNaTela(page))?.cor)
-    .toBe("rgb(0, 255, 0)");
-
-  await page.getByRole("button", { name: "Rápido" }).click();
-  await page.getByPlaceholder("o que você quer mudar no vídeo?").click();
-  await page.keyboard.type("tira a cor da legenda", { delay: 5 });
-  const resposta = page.waitForResponse(
-    (r) => r.url().includes("/chat") && r.request().method() === "POST");
-  await page.keyboard.press("Enter");
-  await resposta;
-
-  // FFFFFF do preset: o verde dos ajustes antigos nao pode ter sobrevivido
-  await expect.poll(async () => (await legendaNaTela(page))?.cor,
-    { message: "o ajuste de cor que a IA removeu continuou na tela" })
-    .toBe("rgb(255, 255, 255)");
-});

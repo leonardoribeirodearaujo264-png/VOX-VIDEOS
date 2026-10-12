@@ -913,6 +913,10 @@ def filtro_audio(p: dict, blocos: list[list[float]] | None,
 
     # ---- tratamento, igual com ou sem corte ----
     pos = []
+    # trilha A1 muda na timeline: o arquivo sai sem som (o contrario do que
+    # a pessoa ve/ouve no preview seria mentira)
+    if ((p.get("trilhas") or {}).get("A1") or {}).get("muda"):
+        pos.append("volume=0")
     env = envelope_emendas(tempo.tempos_mantidos(blocos, dur, fps))         if faixas and fps else None
     if env:
         pos.append(env)

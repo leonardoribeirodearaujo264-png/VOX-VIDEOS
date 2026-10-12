@@ -19,7 +19,7 @@ function Opcao({ ligado, aoLigar, nome, descricao, aberto, aoAbrir, children }) 
         <Interruptor ligado={ligado} aoMudar={aoLigar} />
       </div>
       {descricao && (
-        <p className="px-3 pb-2.5 text-[10px] leading-relaxed text-zinc-600">{descricao}</p>
+        <p className="px-3 pb-2.5 text-[11px] leading-relaxed text-zinc-600">{descricao}</p>
       )}
       {children && aberto && (
         <div className="space-y-2.5 border-t border-zinc-800 px-3 py-2.5">{children}</div>
@@ -72,9 +72,9 @@ export default function PainelAudio({ auto, aoMudar, silencios, analisando,
             className="w-full justify-center">
             {analisando ? "medindo…" : "Medir neste vídeo"}
           </Botao>
-          {erro && <p className="text-[10px] text-red-400">{erro}</p>}
+          {erro && <p className="text-[11px] text-red-400">{erro}</p>}
           {silencios && (
-            <p className="text-[10px] leading-relaxed text-zinc-400">
+            <p className="text-[11px] leading-relaxed text-zinc-400">
               {silencios.silencios.length} trechos · de{" "}
               <span className="font-mono">{silencios.duracao_atual}s</span> para{" "}
               <span className="font-mono text-emerald-400">{silencios.duracao_nova}s</span>

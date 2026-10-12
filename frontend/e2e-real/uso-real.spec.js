@@ -35,6 +35,13 @@ async function garantirPid(page) {
   return pid;
 }
 
+/** Abre o projeto deste teste pelo id: a tela inicial ordena pelo mais
+ *  recentemente alterado, e "o primeiro Video saidinha" abria outro projeto. */
+async function abrirProjeto(page) {
+  await garantirPid(page);
+  await page.locator(`[data-projeto="${pid}"] button`).first().click();
+}
+
 async function projetoAtual(page) {
   await garantirPid(page);
   const r = await page.request.get(`${API}/api/projetos/${pid}`);
@@ -67,7 +74,7 @@ async function esperarAgente(page) {
 }
 
 async function perguntar(page, texto, rotulo) {
-  const campo = page.getByPlaceholder("o que você quer que o agente faça no vídeo?");
+  const campo = page.getByPlaceholder("o que você quer no vídeo?");
   await campo.fill(texto);
   await campo.press("Enter");
   anotar(`pergunta: ${texto}`);
@@ -97,6 +104,7 @@ test("1. importar o video e preparar (Fazer tudo)", async ({ page }) => {
   anotar(`projeto importado: ${pid}`);
   await print(page, "importado");
 
+  await page.getByRole("button", { name: "Mídia" }).click();          // biblioteca Mídia (redesenho)
   await page.getByRole("button", { name: "Fazer tudo" }).click();
   await page.waitForTimeout(3000);
   await esperarTarefas(page, 20 * 60_000);
@@ -109,7 +117,7 @@ test("1. importar o video e preparar (Fazer tudo)", async ({ page }) => {
 
 test("2. tocar o preview inteiro sem travar nem tela preta", async ({ page }) => {
   await page.goto("/");
-  await page.getByText("Vídeo saidinha").first().click();
+  await abrirProjeto(page);
   await page.waitForFunction(() => { const v = document.querySelector("video"); return v && v.readyState >= 2; },
     null, { timeout: 120_000 });
   const p = await projetoAtual(page);
@@ -149,81 +157,49 @@ test("2. tocar o preview inteiro sem travar nem tela preta", async ({ page }) =>
 });
 
 test("3. conversa com o agente (API real)", async ({ page }) => {
+  // agente independente (12/10/2026): conversa e pesquisa NAO criam versao;
+  // a edicao de verdade e coberta em e2e-real/agente-independente.spec.js
   await page.goto("/");
-  await page.getByText("Vídeo saidinha").first().click();
+  await abrirProjeto(page);
   await page.waitForFunction(() => { const v = document.querySelector("video"); return v && v.readyState >= 2; },
     null, { timeout: 120_000 });
-  await page.getByTitle("Editar com IA: um agente edita o vídeo a partir do seu pedido").click();
-  await expect(page.getByPlaceholder("o que você quer que o agente faça no vídeo?")).toBeVisible();
+  await page.getByRole("button", { name: "IA", exact: true }).click();
+  await expect(page.getByPlaceholder("o que você quer no vídeo?")).toBeVisible();
   await print(page, "editar-com-ia-aberto");
+  const versoes = async () => ((await (await page.request.get(`${API}/api/projetos/${pid}/agente/versoes`)).json()).versoes || []).length;
+  const antes = await versoes();
 
   const t1 = await perguntar(page, "Oi, o que dá pra melhorar nesse vídeo?", "conversa-1-melhorar");
-  const antes = await projetoAtual(page);
   expect.soft(t1.erros.length, "erros na conversa 1").toBe(0);
+  expect.soft(t1.resposta.length, "o agente respondeu").toBeGreaterThan(40);
 
   const t2 = await perguntar(page, "Pesquisa notícias sobre a saidinha de outubro de 2026 e me mostra", "conversa-2-pesquisa");
   expect.soft(t2.erros.length, "erros na conversa 2").toBe(0);
   const cards = await page.locator("[data-resultados] li").count();
   anotar(`cards de resultados: ${cards}`);
   expect.soft(cards, "cards de pesquisa na tela").toBeGreaterThan(0);
-  const depois = await projetoAtual(page);
-  expect.soft(JSON.stringify(antes.motion) === JSON.stringify(depois.motion), "conversa 1 e 2 nao editam").toBeTruthy();
-
-  const t3 = await perguntar(page, "Usa a segunda e coloca quando eu falar disso", "conversa-3-usa-a-segunda");
-  expect.soft(t3.erros.length, "erros na conversa 3").toBe(0);
-  await esperarTarefas(page);
-  await page.waitForTimeout(2000);
-  const p3 = await projetoAtual(page);
-  anotar(`motion depois da noticia: ${(p3.motion || []).map((m) => `${m.tipo}@${m.t0}-${m.t1}`).join(", ")}`);
-  expect.soft((p3.motion || []).length, "card da noticia na timeline").toBeGreaterThan(0);
-  await print(page, "conversa-3-timeline");
-
-  const t4 = await perguntar(page, "Tira um print da manchete e põe com moldura", "conversa-4-print");
-  expect.soft(t4.erros.length, "erros na conversa 4").toBe(0);
-  await esperarTarefas(page);
-  const p4 = await projetoAtual(page);
-  const prints = fs.readdirSync(path.join(RAIZ, "_tmp", "base_qualidade", "Projetos", pid, "midia")).filter((f) => f.startsWith("print_"));
-  anotar(`prints em midia/: ${prints.join(", ")}; motion: ${(p4.motion || []).map((m) => `${m.tipo}/${m.props?.variante || ""}`).join(", ")}`);
-  expect.soft(prints.length, "print da manchete gravado").toBeGreaterThan(0);
-
-  const t5a = await perguntar(page, "Aumenta o card", "conversa-5a-aumenta");
-  const t5b = await perguntar(page, "agora diminui um pouco", "conversa-5b-diminui");
-  const t5c = await perguntar(page, "joga para o lado direito", "conversa-5c-direita");
-  expect.soft(t5a.erros.length + t5b.erros.length + t5c.erros.length, "erros nos ajustes").toBe(0);
-  const quadros = await page.locator("[data-quadro]").count();
-  anotar(`quadros (miniaturas) no chat: ${quadros}`);
-  expect.soft(quadros, "miniatura depois de cada mudanca visual").toBeGreaterThan(0);
-
-  const t6 = await perguntar(page, "Procura uma imagem de um fórum e coloca atrás de mim", "conversa-6-forum");
-  expect.soft(t6.erros.length, "erros na conversa 6").toBe(0);
-  const p6 = await projetoAtual(page);
-  anotar(`fundo depois do forum: ${JSON.stringify(p6.fundo)}`);
-  expect.soft(p6.fundo?.modo, "forum como cenario").toBe("cenario");
-  const manifesto = JSON.parse(fs.readFileSync(path.join(RAIZ, "_tmp", "base_qualidade", "Projetos", pid, "midia", "assets.json"), "utf-8"));
-  anotar(`manifesto: ${manifesto.map((e) => `${e.arquivo}(${e.tipo || "baixada"}:${e.fonte || e.dominio || ""}/${e.licenca || ""})`).join("; ")}`);
-  await page.waitForTimeout(3000);
-  await print(page, "conversa-6-preview");
+  expect.soft(await versoes(), "conversa e pesquisa nao criam versao").toBe(antes);
 });
 
 test("4. fechar e reabrir o projeto: a conversa continua", async ({ page }) => {
   await page.goto("/");
-  await page.getByText("Vídeo saidinha").first().click();
+  await abrirProjeto(page);
   await page.waitForFunction(() => { const v = document.querySelector("video"); return v && v.readyState >= 2; },
     null, { timeout: 120_000 });
-  await page.getByTitle("Editar com IA: um agente edita o vídeo a partir do seu pedido").click();
-  await expect(page.getByText("Pesquisa notícias sobre a saidinha")).toBeVisible();
+  await page.getByRole("button", { name: "IA", exact: true }).click();
+  await expect(page.getByText("Pesquisa notícias sobre a saidinha").first()).toBeVisible();
+  await expect(page.locator("[data-resultados]").first()).toBeVisible();
   await print(page, "reaberto-historico");
-  const t7 = await perguntar(page, "Por que você colocou a notícia nesse tempo?", "conversa-7-por-que");
+  const t7 = await perguntar(page, "Qual daquelas notícias combina mais com a minha fala, e por quê?", "conversa-7-qual");
   expect.soft(t7.erros.length, "erros na conversa 7").toBe(0);
-  expect.soft(/\d/.test(t7.resposta), "a explicacao cita um tempo").toBeTruthy();
 });
 
 test("5. modelos, Configuracao e Editar com IA entra e sai", async ({ page }) => {
   await page.goto("/");
-  await page.getByText("Vídeo saidinha").first().click();
+  await abrirProjeto(page);
   await page.waitForFunction(() => { const v = document.querySelector("video"); return v && v.readyState >= 2; },
     null, { timeout: 120_000 });
-  await page.getByRole("button", { name: "Modelos" }).click();
+  await page.getByRole("button", { name: "Modelos" }).click();       // trilho da esquerda
   await page.waitForTimeout(800);
   await print(page, "modelos-galeria");
   const cartoes = page.locator("button:has(> div), button").filter({ hasText: /./ });
@@ -246,7 +222,8 @@ test("5. modelos, Configuracao e Editar com IA entra e sai", async ({ page }) =>
   void cartoes;
 
   const t0 = Date.now();
-  await page.getByRole("button", { name: /Configurar a chave de IA|IA configurada/ }).click();
+  await page.keyboard.press("Escape");                               // fecha a biblioteca Modelos
+  await page.getByRole("button", { name: /Configuração/ }).click();
   await expect(page.getByText(/Motion graphics/).first()).toBeVisible();
   const ms = Date.now() - t0;
   anotar(`Configuracao abriu em ${ms} ms`);
@@ -259,22 +236,97 @@ test("5. modelos, Configuracao e Editar com IA entra e sai", async ({ page }) =>
   expect.soft(aindaAberta, "Esc fecha a Configuracao").toBeFalsy();
   if (aindaAberta) await page.locator(".fixed.inset-0 button").first().click().catch(() => {});
 
-  const botaoIA = page.getByTitle("Editar com IA: um agente edita o vídeo a partir do seu pedido");
+  const botaoIA = page.getByRole("button", { name: "IA", exact: true });
   await botaoIA.click();
-  await expect(page.getByPlaceholder("o que você quer que o agente faça no vídeo?")).toBeVisible();
-  await expect(page.locator("video").first()).toBeVisible();
+  await expect(page.getByPlaceholder("o que você quer no vídeo?")).toBeVisible();
+  await expect(page.locator("video").first()).toBeVisible();          // a gaveta nunca esconde o video
   await print(page, "editar-com-ia-entrou");
   await botaoIA.click();
-  await expect(page.getByPlaceholder("o que você quer que o agente faça no vídeo?")).toHaveCount(0);
+  await expect(page.getByPlaceholder("o que você quer no vídeo?")).toHaveCount(0);
   await print(page, "editar-com-ia-saiu");
+});
+
+test("5b. redesenho: bibliotecas, propriedades, timeline, inicio", async ({ page }) => {
+  await page.goto("/");
+  await print(page, "inicio-cards");
+  const cards = await page.locator("article").count();
+  anotar(`inicio: ${cards} cards de projeto`);
+  expect.soft(cards).toBeGreaterThan(0);
+  await abrirProjeto(page);
+  await page.waitForFunction(() => { const v = document.querySelector("video"); return v && v.readyState >= 2; },
+    null, { timeout: 120_000 });
+
+  // barra de cima: um Exportar so, nome editavel, estado de salvamento
+  expect.soft(await page.getByRole("button", { name: /^Exportar$/ }).count(), "um unico Exportar").toBe(1);
+  await expect(page.locator("[data-salvamento]")).toBeVisible();
+  await page.locator("[data-nome-projeto]").click();
+  await page.getByLabel("nome do projeto").fill("Vídeo saidinha");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(800);
+
+  // timeline: miniaturas no clipe, onda no audio, botoes das trilhas, "+" entre segmentos
+  await page.waitForFunction(() => {
+    const c = document.querySelector("[data-clipe]");
+    return c && getComputedStyle(c).backgroundImage.includes("tira.jpg");
+  }, null, { timeout: 60_000 }).catch(() => {});
+  const tl = await page.evaluate(() => ({
+    tira: !!document.querySelector("[data-clipe]") && getComputedStyle(document.querySelector("[data-clipe]")).backgroundImage.includes("tira.jpg"),
+    onda: document.querySelectorAll("[data-timeline] svg polygon").length,
+    botoesTrilha: document.querySelectorAll("[data-trilha]").length,
+    mais: document.querySelectorAll("[data-mais]").length,
+  }));
+  anotar(`timeline: tira=${tl.tira} ondas=${tl.onda} botoes=${tl.botoesTrilha} mais=${tl.mais}`);
+  expect.soft(tl.tira, "miniaturas do video no clipe").toBeTruthy();
+  expect.soft(tl.onda, "onda do audio").toBeGreaterThan(0);
+  expect.soft(tl.botoesTrilha, "travar/ocultar/mudo").toBe(5);
+  await page.locator('[data-trilha="A1:muda"]').click();
+  expect.soft(await page.evaluate(() => document.querySelector("video").muted), "mudo no preview").toBe(true);
+  await page.locator('[data-trilha="A1:muda"]').click();
+  await print(page, "redesenho-timeline");
+
+  // biblioteca: abre, arrasta um item para o preview, Esc fecha
+  await page.getByRole("button", { name: "Texto" }).click();
+  await expect(page.locator('[data-biblioteca-painel="texto"]')).toBeVisible();
+  await print(page, "redesenho-biblioteca-texto");
+  const item = page.locator('[data-item="titulo"]');
+  const palco = page.locator("video").first();
+  await item.dragTo(palco);
+  await page.waitForTimeout(2500);
+  const p = await projetoAtual(page);
+  const titulos = (p.motion || []).filter((m) => m.tipo === "titulo");
+  anotar(`arrastar titulo para o preview: ${titulos.length} titulo(s) no projeto`);
+  expect.soft(titulos.length, "arrastar da biblioteca para o video").toBeGreaterThan(0);
+  await expect(page.locator('[data-painel="propriedades"]')).toBeVisible();
+  await print(page, "redesenho-propriedades");
+  // propriedades: largura, grade de posicao, tempo, entrada/saida, travar, duplicar, apagar
+  const props = await page.locator('[data-painel="propriedades"]').innerText();
+  for (const r of ["Largura", "Posição", "Início", "Fim", "Entrada", "Saída", "Travar", "Duplicar", "Apagar"]) {
+    expect.soft(props.includes(r), `propriedade ${r}`).toBeTruthy();
+  }
+  await page.keyboard.press("Escape");                                 // desmarca
+  await expect(page.locator('[data-painel="propriedades-vazio"]')).toBeVisible();
+  await page.keyboard.press("Escape");                                 // fecha a biblioteca
+  await expect(page.locator('[data-biblioteca-painel]')).toHaveCount(0);
+
+  // "+" entre segmentos abre a biblioteca no instante da emenda
+  const mais = page.locator("[data-mais]").first();
+  if (await mais.count()) {
+    await mais.click();
+    await expect(page.locator('[data-biblioteca-painel="motion"]')).toBeVisible();
+    await page.keyboard.press("Escape");
+  }
+  // voltar ao inicio pelo trilho
+  await page.getByRole("button", { name: "Projetos" }).click();
+  await expect(page.locator('[data-tela="inicio"]')).toBeVisible();
+  await print(page, "redesenho-voltou-ao-inicio");
 });
 
 test("6. exportar e conferir o MP4", async ({ page }) => {
   await page.goto("/");
-  await page.getByText("Vídeo saidinha").first().click();
+  await abrirProjeto(page);
   await page.waitForFunction(() => { const v = document.querySelector("video"); return v && v.readyState >= 2; },
     null, { timeout: 120_000 });
-  await page.getByRole("button", { name: "EXPORTAR" }).first().click();
+  await page.getByRole("button", { name: /^Exportar$/ }).click();
   await page.getByRole("button", { name: "FINALIZAR E GERAR VÍDEO" }).click();
   await print(page, "exportando");
   await esperarTarefas(page, 30 * 60_000);

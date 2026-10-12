@@ -1,25 +1,22 @@
-"""Pesquisa com cards, print da manchete e o quadro depois da mudanca visual.
+"""Pesquisa com cards e print da manchete, pelo kit `vox` do agente.
 
     python -m pytest testes/test_agente_pesquisa.py -q
 
-Parte 2 (12/10/2026). Travado aqui:
-  * `mostrar_resultados` valida os itens (titulo + url http/https), numera,
-    baixa a capa (og:image) com as travas de download e emite `resultados`;
-    sem capa nao e erro;
-  * `print_manchete` recusa endereco interno sem abrir o chrome, grava o PNG
-    em midia/ com o manifesto (tipo print) e emite a acao com a imagem;
-  * o quadro depois de uma mudanca visual escolhe o instante certo (meio da
-    camada mexida) e emite `quadro` com a URL servida pela rota;
-  * as rotas de miniatura/quadro so servem nomes simples dentro de agente/.
+Travado aqui (agente independente, 12/10/2026):
+  * `vox resultados` valida os itens (titulo + url http/https), numera,
+    baixa a capa (og:image) com as travas de download e escreve o evento
+    `resultados` em eventos.jsonl; sem capa nao e erro;
+  * `vox print` recusa endereco interno sem abrir o chrome, grava o PNG em
+    assets/ com a fonte em fontes.json; o que nao e imagem nao fica;
+  * a rota de arquivos do agente so serve versoes/previas/assets/agente,
+    nunca scripts/ ou entrada/, e nunca fora da pasta de trabalho.
 """
 
 from __future__ import annotations
 
-import asyncio
 import io
 import json
 import sys
-import time
 import urllib.parse
 from pathlib import Path
 
@@ -31,8 +28,10 @@ sys.path.insert(0, str(RAIZ / "backend"))
 sys.path.insert(0, str(RAIZ / "testes"))
 
 import noticia  # noqa: E402
-from agente import baixar, miniaturas, mcp_vox, pesquisa, print_pagina  # noqa: E402
-from mcp.types import CallToolRequestParams  # noqa: E402
+from agente import baixar, pesquisa, print_pagina  # noqa: E402
+
+sys.path.insert(0, str(RAIZ / "_agente" / "kit"))
+import vox  # noqa: E402
 
 
 def _png(w=400, h=120):
@@ -43,22 +42,18 @@ def _png(w=400, h=120):
     return b.getvalue()
 
 
-def chamar(inst, nome, args):
-    """Pelo servidor MCP de verdade, como em test_agente_mcp.py."""
-    h = inst._request_handlers["tools/call"].handler
-    r = asyncio.run(h(None, CallToolRequestParams(name=nome, arguments=args)))
-    return r.content[0].text, bool(r.is_error)
-
-
 @pytest.fixture
-def servidor(tmp_path):
-    from test_agente_mcp import fazer_ctx
-    (tmp_path / "midia").mkdir()
-    ctx = fazer_ctx(tmp_path)
-    ctx["pid"] = "p1"
-    eventos = []
-    cfg, nomes = mcp_vox.montar(ctx, tmp_path, eventos.append, "ffmpeg-inexistente")
-    return cfg["instance"], nomes, ctx, eventos
+def trab(tmp_path, monkeypatch):
+    t = tmp_path / "trabalho"
+    for s in ("entrada", "assets", "scripts", "previas", "versoes"):
+        (t / s).mkdir(parents=True)
+    monkeypatch.setattr(vox, "TRABALHO", t)
+    return t
+
+
+def eventos(t):
+    f = t / "eventos.jsonl"
+    return [json.loads(x) for x in f.read_text(encoding="utf-8").splitlines()] if f.exists() else []
 
 
 # ================================================================ pesquisa ==
@@ -81,54 +76,47 @@ def test_validar_itens_numera_e_recusa_lixo():
         pesquisa.validar_itens([{"titulo": "x", "url": "javascript:alert(1)"}])
 
 
-def test_mostrar_resultados_emite_cards_com_miniatura(servidor, tmp_path, monkeypatch):
-    inst, nomes, ctx, eventos = servidor
-    assert "mcp__vox__mostrar_resultados" in nomes
+def test_resultados_viram_cards_com_miniatura(trab, monkeypatch, capsys):
     monkeypatch.setattr(noticia, "baixar_pagina",
                         lambda url: (200, '<meta property="og:image" content="https://cdn.x/capa.png">'))
     monkeypatch.setattr(baixar, "conferir_url", lambda url: None)
     monkeypatch.setattr(baixar, "_baixar_bytes", lambda url: (_png(), url))
-    texto, erro = chamar(inst, "mostrar_resultados", {"consulta": "saidinha outubro 2026", "itens": [
+    (trab / "scripts" / "r.json").write_text(json.dumps({"consulta": "saidinha outubro 2026", "itens": [
         {"titulo": "Saidinha libera 3 mil presos", "url": "https://ndmais.com.br/a", "veiculo": "ND+",
          "data": "2026-10-07"},
-        {"titulo": "STF decide", "url": "https://g1.globo.com/b", "veiculo": "G1"}]})
-    assert not erro, texto
+        {"titulo": "STF decide", "url": "https://g1.globo.com/b", "veiculo": "G1"}]}), encoding="utf-8")
+    assert vox.main(["resultados", "scripts/r.json"]) == 0
+    texto = capsys.readouterr().out
     assert texto.startswith("2 resultado(s)") and "1. Saidinha" in texto and "2. STF" in texto
-    ev = [e for e in eventos if e["tipo"] == "resultados"][-1]
+    ev = [e for e in eventos(trab) if e["tipo"] == "resultados"][-1]
     assert ev["consulta"] == "saidinha outubro 2026" and len(ev["itens"]) == 2
-    assert ev["itens"][0]["miniatura_url"].startswith("/api/projetos/p1/agente/miniatura/m_")
-    assert (tmp_path / "agente" / "miniaturas" / ev["itens"][0]["miniatura"]).exists()
+    assert (trab / "agente" / "miniaturas" / ev["itens"][0]["miniatura"]).exists()
 
 
-def test_capa_que_falha_nao_derruba_a_lista(servidor, monkeypatch):
-    inst, _, _, eventos = servidor
-
+def test_capa_que_falha_nao_derruba_a_lista(trab, monkeypatch):
     def quebra(url):
         raise OSError("rede fora")
     monkeypatch.setattr(noticia, "baixar_pagina", quebra)
-    texto, erro = chamar(inst, "mostrar_resultados", {"consulta": "x", "itens": [
-        {"titulo": "A", "url": "https://a.com/1"}]})
-    assert not erro
-    ev = [e for e in eventos if e["tipo"] == "resultados"][-1]
-    assert ev["itens"][0]["miniatura"] is None and ev["itens"][0]["miniatura_url"] is None
+    (trab / "scripts" / "r.json").write_text(json.dumps([{"titulo": "A", "url": "https://a.com/1"}]),
+                                             encoding="utf-8")
+    assert vox.main(["resultados", "scripts/r.json"]) == 0
+    ev = [e for e in eventos(trab) if e["tipo"] == "resultados"][-1]
+    assert ev["itens"][0]["miniatura"] is None
 
 
-def test_mostrar_resultados_sem_item_valido_e_erro(servidor):
-    inst, _, _, _ = servidor
-    texto, erro = chamar(inst, "mostrar_resultados",
-                         {"consulta": "x", "itens": [{"titulo": "A", "url": "nao-e-url"}]})
-    assert erro and "nenhum resultado valido" in texto
+def test_resultados_sem_item_valido_e_erro(trab, capsys):
+    (trab / "scripts" / "r.json").write_text(json.dumps([{"titulo": "A", "url": "nao-e-url"}]), encoding="utf-8")
+    assert vox.main(["resultados", "scripts/r.json"]) == 2
+    assert "nenhum resultado valido" in capsys.readouterr().err
 
 
 # =================================================================== print ==
-def test_print_manchete_recusa_endereco_interno_sem_abrir_o_chrome(servidor, monkeypatch):
-    inst, nomes, _, eventos = servidor
-    assert "mcp__vox__print_manchete" in nomes
+def test_print_recusa_endereco_interno_sem_abrir_o_chrome(trab, monkeypatch, capsys):
     chamou = []
     monkeypatch.setattr(print_pagina, "_executar_node", lambda *a, **k: chamou.append(1))
-    texto, erro = chamar(inst, "print_manchete", {"url": "http://127.0.0.1:8000/x"})
-    assert erro and "interna" in texto and not chamou
-    assert eventos[-1]["tipo"] == "aviso"
+    assert vox.main(["print", "http://127.0.0.1:8000/x"]) == 2
+    assert "rede interna" in capsys.readouterr().err and not chamou
+    assert not list((trab / "assets").glob("print_*"))
 
 
 def _chrome_falso(monkeypatch, conteudo, stdout="{}"):
@@ -149,18 +137,22 @@ def _chrome_falso(monkeypatch, conteudo, stdout="{}"):
     monkeypatch.setattr(print_pagina, "_executar_node", falso_node)
 
 
-def test_print_manchete_grava_png_e_manifesto(servidor, tmp_path, monkeypatch):
-    inst, _, _, eventos = servidor
-    _chrome_falso(monkeypatch, _png(), json.dumps({"titulo": "Saidinha libera presos", "largura": 400, "altura": 120}))
-    texto, erro = chamar(inst, "print_manchete", {"url": "https://ndmais.com.br/a"})
-    assert not erro, texto
-    d = json.loads(texto)
-    assert d["arquivo"].startswith("print_") and d["titulo"] == "Saidinha libera presos"
-    assert (tmp_path / "midia" / d["arquivo"]).exists()
-    man = json.loads((tmp_path / "midia" / "assets.json").read_text(encoding="utf-8"))
-    assert man[-1]["tipo"] == "print" and man[-1]["dominio"] == "ndmais.com.br"
-    acao = [e for e in eventos if e["tipo"] == "acao"][-1]
-    assert acao["ferramenta"] == "print_manchete" and acao["imagem"].endswith(d["arquivo"])
+def test_print_grava_png_e_fonte(trab, monkeypatch, capsys):
+    _chrome_falso(monkeypatch, _png(), json.dumps({"titulo": "Saidinha libera presos", "largura": 400,
+                                                   "altura": 120}))
+    assert vox.main(["print", "https://ndmais.com.br/a"]) == 0
+    d = json.loads(capsys.readouterr().out)
+    assert d["arquivo"].startswith("assets/print_") and d["titulo"] == "Saidinha libera presos"
+    assert (trab / d["arquivo"]).exists()
+    fontes = json.loads((trab / "assets" / "fontes.json").read_text(encoding="utf-8"))
+    assert fontes[-1]["tipo"] == "print" and fontes[-1]["fonte"] == "ndmais.com.br"
+    assert eventos(trab)[-1]["tipo"] == "asset"
+
+
+def test_print_do_kit_que_nao_e_imagem_nao_fica(trab, monkeypatch):
+    _chrome_falso(monkeypatch, b"isto nao e png")
+    assert vox.main(["print", "https://a.com/x"]) == 2
+    assert not list((trab / "assets").glob("print_*"))
 
 
 def test_print_que_nao_e_imagem_e_recusado(tmp_path, monkeypatch):
@@ -179,48 +171,31 @@ def test_cenario_recusa_o_print_tambem(tmp_path):
     assert cenarios.nao_serve_de_cenario(tmp_path, "print_ab.png") is not None
 
 
-# ================================================================== quadro ==
-def test_instante_do_quadro():
-    p = {"video": {"duracao": 30}}
-    patch = {"motion": [{"id": "m1", "t0": 2, "t1": 6}, {"id": "m2", "t0": 10, "t1": 14}]}
-    assert miniaturas.instante("adicionar_motion", {}, patch, p, 0) == 12
-    assert miniaturas.instante("ajustar_camada", {"id": "m1"}, patch, p, 0) == 4
-    assert miniaturas.instante("conferir", {"t": 7.5}, {}, p, 0) == 7.5
-    assert miniaturas.instante("trocar_cenario", {}, {"fundo": {}}, p, 9) == 9
-    assert miniaturas.instante("trocar_cenario", {}, {}, p, 99) == 15
-
-
-def test_quadro_emitido_depois_de_mudanca_visual(tmp_path, monkeypatch):
-    png = tmp_path / "q.png"
-    png.write_bytes(_png(1080, 1920))
-    eventos = []
-    ctx = {"quadro": lambda t: png, "pid": "p1", "projeto": lambda: {"video": {"duracao": 20}}}
-    monkeypatch.setattr(miniaturas, "_esperar_motion", lambda ctx, t: None)
-    miniaturas.gerar(ctx, tmp_path, "ajustar_camada", {"id": "x"},
-                     {"motion": [{"id": "x", "t0": 1, "t1": 3}]}, 0.0, eventos.append)
-    fim = time.time() + 5
-    while time.time() < fim and not eventos:
-        time.sleep(0.05)
-    assert eventos and eventos[0]["tipo"] == "quadro" and eventos[0]["t"] == 2.0
-    assert eventos[0]["url"].startswith("/api/projetos/p1/agente/quadro/q_")
-    assert list((tmp_path / "agente" / "quadros").glob("q_*.jpg"))
-    miniaturas.gerar(ctx, tmp_path, "ler_timeline", {}, {}, 0.0, eventos.append)
-    time.sleep(0.2)
-    assert len(eventos) == 1
-
-
-def test_rotas_de_miniatura_e_quadro_so_nomes_simples(tmp_path, monkeypatch):
+# ============================================================ rota ==========
+def test_rota_de_arquivos_do_agente_so_serve_o_que_deve(tmp_path, monkeypatch):
     import app as backend
     from starlette.testclient import TestClient
     pid = "20260101-000000-test"
-    d = tmp_path / pid / "agente" / "quadros"
-    d.mkdir(parents=True)
-    (d / "q_1.jpg").write_bytes(_png())
+    trab = tmp_path / pid / "_agente" / "trabalho"
+    for s in ("versoes/v1", "previas", "scripts", "entrada"):
+        (trab / s).mkdir(parents=True)
+    (trab / "versoes" / "v1" / "final.mp4").write_bytes(b"0123456789")
+    (trab / "previas" / "q.jpg").write_bytes(_png())
+    (trab / "scripts" / "edicao.json").write_text("{}", encoding="utf-8")
+    (trab / "entrada" / "projeto.json").write_text("{}", encoding="utf-8")
+    (tmp_path / pid / "project.json").write_text("{}", encoding="utf-8")
     monkeypatch.setattr(backend, "PROJETOS", tmp_path)
     c = TestClient(backend.app, raise_server_exceptions=False)
-    assert c.get("/api/projetos/%s/agente/quadro/q_1.jpg" % pid).status_code == 200
-    assert c.get("/api/projetos/%s/agente/quadro/nao.jpg" % pid).status_code == 404
-    assert c.get("/api/projetos/%s/agente/quadro/..%%5Cproject.json" % pid).status_code in (400, 404)
+    base = "/api/projetos/%s/agente/arquivo/" % pid
+    assert c.get(base + "versoes/v1/final.mp4").status_code == 200
+    r = c.get(base + "versoes/v1/final.mp4", headers={"Range": "bytes=0-3"})
+    assert r.status_code == 206 and r.content == b"0123"          # o player pula no tempo
+    assert c.get(base + "previas/q.jpg").status_code == 200
+    assert c.get(base + "scripts/edicao.json").status_code == 400
+    assert c.get(base + "entrada/projeto.json").status_code == 400
+    assert c.get(base + "previas/../../../project.json").status_code in (400, 404)
+    assert c.get(base + "previas/..%5C..%5C..%5Cproject.json").status_code in (400, 404)
+    assert c.get(base + "previas/nao.jpg").status_code == 404
 
 
 def test_imagem_arrastada_para_o_chat_entra_em_midia_sem_mexer_no_projeto(tmp_path, monkeypatch):

@@ -32,7 +32,7 @@ function Opcao({ ligado, aoLigar, nome, descricao, aberto, aoAbrir, children }) 
         <Interruptor ligado={ligado} aoMudar={aoLigar} />
       </div>
       {descricao && (
-        <p className="px-2.5 pb-2 text-[9px] leading-relaxed text-zinc-600">{descricao}</p>
+        <p className="px-2.5 pb-2 text-[11px] leading-relaxed text-zinc-600">{descricao}</p>
       )}
       {children && aberto && (
         <div className="space-y-2 border-t border-zinc-800 px-2.5 py-2">{children}</div>
@@ -62,7 +62,7 @@ export default function EdicaoIA({ auto, aoMudar, silencios, analisando,
           dica={bloqueado ? "Instale o motion graphics (Remotion) para editar automaticamente" : undefined}>
           {rodandoAuto ? "analisando…" : "EDITAR AUTOMATICAMENTE"}
         </Botao>
-        <p className="mt-1.5 text-[10px] leading-relaxed text-zinc-600">
+        <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-600">
           Analisa o áudio, transcreve, monta os blocos e aplica o estilo —
           tudo antes de renderizar, para você revisar.
         </p>
@@ -95,7 +95,7 @@ export default function EdicaoIA({ auto, aoMudar, silencios, analisando,
             {analisando ? "medindo…" : "Medir neste vídeo"}
           </Botao>
           {silencios && (
-            <p className="text-[10px] leading-relaxed text-zinc-400">
+            <p className="text-[11px] leading-relaxed text-zinc-400">
               {silencios.silencios.length} trechos · de{" "}
               <span className="font-mono">{silencios.duracao_atual}s</span> para{" "}
               <span className="font-mono text-emerald-400">{silencios.duracao_nova}s</span>
@@ -134,7 +134,7 @@ export default function EdicaoIA({ auto, aoMudar, silencios, analisando,
 
       <div className="px-3">
         <p className="rounded-md border border-amber-500/25 bg-amber-500/5 p-2.5
-          text-[10px] leading-relaxed text-amber-200/80">
+          text-[11px] leading-relaxed text-amber-200/80">
           <strong className="text-amber-200">Fora da lista.</strong> Reenquadramento
           automático por rosto, detecção de melhores momentos e destaque automático
           de palavras importantes não estão aqui porque ainda não entregam

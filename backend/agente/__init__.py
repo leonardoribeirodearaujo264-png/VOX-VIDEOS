@@ -1,16 +1,26 @@
-"""Editar com IA: o agente de edicao do VOX, feito com o Claude Agent SDK.
+"""Editar com IA: o editor do VOX, feito com o Claude Agent SDK.
 
-O cliente conversa; o agente edita o video dele usando as ferramentas do
-VOX (servidas por MCP em processo), pesquisa na internet, baixa imagens,
-usa skills e elementos 3D -- tudo rodando no computador do cliente, com a
-chave de API que ele mesmo cadastrou, e cercado: sem Bash, sem escrever
-arquivo fora do projeto.
+Desde 12/10/2026 o agente trabalha como um editor no terminal, sozinho, na
+pasta de trabalho do projeto (`<projeto>/_agente/trabalho`): le a
+transcricao, pesquisa, escreve o projeto da edicao e scripts, roda o kit
+`vox` (FFmpeg, legenda, Remotion, recorte, print e download seguros), olha
+os quadros que gerou e entrega versoes (versoes/vN/). Roda no computador do
+cliente, com a chave de API dele, cercado: so a pasta de trabalho, ambiente
+minimo, tempo e disco limitados, Parar mata a arvore de processos.
 
 Modulos:
-  sessao     a rodada: SDK <-> eventos SSE, cancelar, custo, perguntas
-  mcp_vox    as ferramentas do VOX como servidor MCP
-  guarda     permissoes, hooks e a cerca de caminhos
+  sessao     a rodada: SDK <-> eventos SSE, vigia (eventos.jsonl, tempo,
+             disco), perguntas, Parar, custo
+  trabalho   a pasta de trabalho: preparar, eventos, versoes, tamanho
+  guarda     a cerca (hook PreToolUse): caminhos, comandos, scripts, rede
+  sem_janela o processo do agente sem console, com o ambiente da rodada
   baixar     download de imagem com as travas de rede
-  tres_d     elementos 3D (webm com alfa + texto na face)
+  pesquisa   resultados de pesquisa como cards (com capa)
+  print_pagina  print do titulo de uma noticia (chrome headless do Remotion)
+  tres_d     elementos 3D (webm com alfa + texto na face), edicao manual
   custo      estimativa antes, medido depois
+
+O kit que o agente chama fica em `_agente/kit/` (vox.py, montar.py); as
+skills e o guia, em `_agente/.claude/skills/`; o prompt, em
+`_agente/PROMPT-EDITOR.md`.
 """

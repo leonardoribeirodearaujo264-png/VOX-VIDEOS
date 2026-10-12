@@ -79,7 +79,7 @@ export default function MenuAdicionar({ aoAdicionarCena, aoAdicionarElemento,
               <i.icone t={15} className="mt-0.5 shrink-0 text-emerald-400" />
               <span className="min-w-0">
                 <span className="block text-[11px] text-zinc-100">{i.nome}</span>
-                <span className="mt-0.5 block text-[10px] leading-relaxed text-zinc-500">
+                <span className="mt-0.5 block text-[11px] leading-relaxed text-zinc-500">
                   {i.dica}
                 </span>
               </span>

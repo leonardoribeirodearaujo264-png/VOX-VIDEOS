@@ -12,7 +12,7 @@ export default function BloqueioRemotion({ estado, aoInstalar, className = "" })
   const instalando = !!estado?.instalando;
   return (
     <div role="status"
-      className={`rounded-md border border-amber-500/30 bg-amber-500/5 p-2.5 text-[10px]
+      className={`rounded-md border border-amber-500/30 bg-amber-500/5 p-2.5 text-[11px]
         leading-relaxed text-amber-200/90 ${className}`}>
       {instalando ? (
         <p>

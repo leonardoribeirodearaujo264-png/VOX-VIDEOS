@@ -29,7 +29,7 @@ export default function Preview({
   fundo, cenas, marca, aoEstadoRecorte, aoTranscrever,
   elementos, elEspiado, aoMudarElemento, aoApagarSelecao, elementos3d, motion,
   aoMudar3d, aoMudarMotion, rosto, mostrarRosto, aoMostrarRosto,
-  qualidade, aoMudarQualidade, refazendo, infoProxy,
+  qualidade, aoMudarQualidade, refazendo, infoProxy, mudo, aoSoltar,
 }) {
   const video = useRef(null);
   const palco = useRef(null);
@@ -314,14 +314,14 @@ export default function Preview({
           { v: "equilibrada", r: "Prévia: equilibrada" },
           { v: "alta", r: "Prévia: alta" }]} />
         <button onClick={aoMostrarRosto} title={rosto ? "mostrar/esconder a caixa do rosto detectado" : "trilha de rosto ainda não calculada"}
-          className={`rounded px-1.5 py-0.5 text-[10px] ${mostrarRosto ? "bg-sky-500/30 text-sky-200" : "text-zinc-500 hover:text-zinc-300"}`}>
+          className={`rounded px-1.5 py-0.5 text-[11px] ${mostrarRosto ? "bg-sky-500/30 text-sky-200" : "text-zinc-500 hover:text-zinc-300"}`}>
           rosto{rosto ? "" : " ?"}
         </button>
         {refazendo && (
-          <span className="text-[10px] text-emerald-400">refazendo…</span>
+          <span className="text-[11px] text-emerald-400">refazendo…</span>
         )}
         {infoProxy?.largura && !refazendo && (
-          <span className="font-mono text-[10px] text-zinc-600"
+          <span className="font-mono text-[11px] text-zinc-600"
             title="Resolução da cópia de edição. A exportação usa o arquivo original.">
             {infoProxy.largura}×{infoProxy.altura}
           </span>
@@ -335,7 +335,14 @@ export default function Preview({
 
       {/* palco */}
       <div ref={palco} className="relative grid min-h-0 flex-1 place-items-center overflow-hidden p-3"
-        onMouseDown={() => aoSelecionar(null)}>
+        onMouseDown={() => aoSelecionar(null)}
+        onDragOver={(e) => { if (e.dataTransfer?.types?.includes("application/x-vox-item")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } }}
+        onDrop={(e) => {
+          const bruto = e.dataTransfer?.getData("application/x-vox-item");
+          if (!bruto) return;
+          e.preventDefault();
+          try { aoSoltar?.(JSON.parse(bruto), tempoAtual); } catch { /* item invalido: ignora */ }
+        }}>
         <div className="relative overflow-hidden shadow-[0_0_0_1px_rgba(255,255,255,.07),0_18px_60px_rgba(0,0,0,.6)]"
           style={{ width: cx.l, height: cx.a }}>
           {urlVideo ? (
@@ -355,7 +362,7 @@ export default function Preview({
                 <div data-faixa="dividida" className="pointer-events-none absolute left-0 top-0 w-full"
                   style={{ height: `${Number(divisao.altura) * 100}%`, background: `#${(divisao.cor || "0B0B0F").replace("#", "")}` }} />
               )}
-              <video ref={guardarVideo} src={urlVideo} playsInline preload="auto"
+              <video ref={guardarVideo} src={urlVideo} playsInline preload="auto" muted={!!mudo}
                 style={{ ...estiloZoom(estadoZoom(projeto, tempoAtual)),
                   ...((divisao && !compondo) ? estiloPessoaDividida(enqDiv) : {}),
                   ...((divisao && !compondo && estadoZoom(projeto, tempoAtual).z !== 1)
@@ -429,7 +436,7 @@ export default function Preview({
               <span className="block text-[11px] font-semibold text-amber-200">
                 Falta transcrever para a legenda aparecer
               </span>
-              <span className="mt-0.5 block text-[10px] leading-relaxed text-amber-200/70">
+              <span className="mt-0.5 block text-[11px] leading-relaxed text-amber-200/70">
                 O estilo já está escolhido. Clique para reconhecer a fala.
               </span>
             </button>
@@ -616,7 +623,7 @@ export default function Preview({
             <div className="pointer-events-none absolute border-2 border-dashed border-sky-400/70" data-caixa="rosto"
               style={{ left: `${rostoAgora[0] * 100}%`, top: `${rostoAgora[1] * 100}%`,
                 width: `${rostoAgora[2] * 100}%`, height: `${rostoAgora[3] * 100}%` }}>
-              <span className="absolute -top-4 left-0 text-[9px] text-sky-300">rosto</span>
+              <span className="absolute -top-4 left-0 text-[11px] text-sky-300">rosto</span>
             </div>
           )}
           {/* Apagar o que esta selecionado, sem precisar ir ate a lista do

@@ -39,7 +39,7 @@ export default function Galeria({ projeto, estilos, atual, aoEscolher, palavras,
   return (
     <div className="p-3">
       <div className="mb-2.5 flex items-center justify-between gap-2">
-        <p className="min-w-0 text-[10px] leading-relaxed text-zinc-500">
+        <p className="min-w-0 text-[11px] leading-relaxed text-zinc-500">
           Passe o mouse para ver no vídeo. Clique para aplicar.
         </p>
         {!temFrame && (
@@ -92,9 +92,9 @@ export default function Galeria({ projeto, estilos, atual, aoEscolher, palavras,
                 )}
               </div>
               <div className="px-2 py-1.5">
-                <p className={`truncate text-[10px] font-semibold
+                <p className={`truncate text-[11px] font-semibold
                   ${sel ? "text-emerald-300" : "text-zinc-300"}`}>{e.nome}</p>
-                <p className="mt-0.5 line-clamp-2 text-[9px] leading-tight text-zinc-600">
+                <p className="mt-0.5 line-clamp-2 text-[11px] leading-tight text-zinc-600">
                   {e.descricao}
                 </p>
               </div>
@@ -106,11 +106,11 @@ export default function Galeria({ projeto, estilos, atual, aoEscolher, palavras,
       {/* Presets de PROJETO: guardam estilo, marca, fundo, audio e saida de
           uma vez. Ficam aqui porque e onde o usuario escolhe a aparencia. */}
       <div className="mt-4 space-y-2 border-t border-zinc-800 pt-3">
-        <h3 className="text-[10px] font-semibold uppercase tracking-[.14em] text-zinc-500">
+        <h3 className="text-[11px] font-semibold uppercase tracking-[.14em] text-zinc-500">
           Meus presets
         </h3>
         {(presets || []).length === 0 && (
-          <p className="text-[10px] leading-relaxed text-zinc-600">
+          <p className="text-[11px] leading-relaxed text-zinc-600">
             Configure estilo, marca, fundo e áudio e salve tudo como um preset
             para reusar no próximo vídeo.
           </p>

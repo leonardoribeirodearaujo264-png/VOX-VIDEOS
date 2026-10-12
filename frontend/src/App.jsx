@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { acompanhar, api } from "./api.js";
 import { registrarAviso } from "./avisos.js";
 import * as Ic from "./icones.jsx";
-import { Abas, Botao, IconeBotao, Interruptor, Linha, Secao, Selecao,
+import { Botao, IconeBotao, Interruptor, Linha, Secao, Selecao,
   Slider, Vazio } from "./ui.jsx";
 import Preview, { TAM_MOTION } from "./componentes/Preview.jsx";
 import { caixaLegenda as caixaLegendaCamada, presetDaCaixa } from "./legenda.js";
@@ -24,26 +24,17 @@ import EdicaoIA from "./componentes/EdicaoIA.jsx";
 import PrimeiraAbertura from "./componentes/PrimeiraAbertura.jsx";
 import BloqueioRemotion from "./componentes/BloqueioRemotion.jsx";
 import PainelConfig from "./componentes/PainelConfig.jsx";
-import PainelChat from "./componentes/PainelChat.jsx";
-import EditarComIA from "./componentes/EditarComIA.jsx";
+import TelaInicio from "./componentes/TelaInicio.jsx";
+import Trilho, { BIBLIOTECAS } from "./componentes/Trilho.jsx";
+import BibliotecaMotion, { useCatalogoMotion } from "./componentes/BibliotecaMotion.jsx";
+import GavetaIA from "./componentes/GavetaIA.jsx";
+import { BarraVersoes, PlayerVersao, TimelineVersao } from "./componentes/VersaoIA.jsx";
 import PainelPropriedades from "./componentes/PainelPropriedades.jsx";
 import { caixaLegenda, encaixar as encaixarCamada, uniao as uniaoRosto } from "./arranjo.js";
 import { ModalExportar, ModalProgresso } from "./componentes/ModalExportar.jsx";
 import * as Cortes from "./cortes.js";
 import { FUNDO_PADRAO } from "./composicao.js";
 
-const ABAS = [
-  // O chat vem primeiro de proposito: e o caminho mais curto para editar.
-  // As abas manuais continuam todas ali para quem quiser ajustar na mao.
-  { id: "chat", nome: "Rápido", icone: Ic.Faisca },
-  { id: "modelos", nome: "Modelos", icone: Ic.Camada },
-  { id: "estilos", nome: "Estilos", icone: Ic.Camada },
-  { id: "legendas", nome: "Legendas", icone: Ic.Texto },
-  { id: "fundo", nome: "Fundo", icone: Ic.Olho },
-  { id: "elementos", nome: "Ícones simples", icone: Ic.Sparkles ?? Ic.Camada },
-  { id: "efeitos", nome: "Efeitos", icone: Ic.Faisca },
-  { id: "audio", nome: "Áudio", icone: Ic.Onda },
-];
 
 /** O foco esta num lugar onde a pessoa ESCREVE?
  *
@@ -105,10 +96,21 @@ export default function App() {
   const [lista, setLista] = useState([]);
   const [projeto, setProjeto] = useState(null);
   const [palavras, setPalavras] = useState([]);
-  const [aba, setAba] = useState("estilos");
-  // A tela "Editar com IA" troca o painel lateral inteiro: conversa de um
-  // lado, video do outro. E um modo, nao uma aba, para ter espaco.
-  const [telaIA, setTelaIA] = useState(false);
+  // biblioteca aberta no trilho da esquerda (null = fechada)
+  const [biblioteca, setBiblioteca] = useState(null);
+  // gaveta da IA ao lado do video: "agente" | null
+  const [gaveta, setGaveta] = useState(null);
+  const [pedidoIA, setPedidoIA] = useState(null);
+  // versoes entregues pelo agente (versoes/vN/): com uma escolhida, o centro
+  // toca o final.mp4 dela e a timeline mostra os cortes e camadas dela
+  const [versoesIA, setVersoesIA] = useState([]);
+  const [versaoIA, setVersaoIA] = useState(null);
+  const [edicaoIA, setEdicaoIA] = useState(null);
+  const [tempoVersao, setTempoVersao] = useState(0);
+  const [alvoVersao, setAlvoVersao] = useState(null);
+  const [ajustandoIA, setAjustandoIA] = useState(false);
+  const [carregandoLista, setCarregandoLista] = useState(true);
+  const [erroLista, setErroLista] = useState(null);
   // trilha de rosto do projeto aberto (motor/rosto.py), para o layout
   // inteligente e para a caixa tracejada opcional no preview
   const [rosto, setRosto] = useState(null);
@@ -191,7 +193,7 @@ export default function App() {
     api.estilos().then(setEstilos).catch(() => { });
     api.presets().then(setPresets).catch(() => { });
     api.modelos().then((d) => setModelos(d.modelos || [])).catch(() => { });
-    api.projetos().then(setLista).catch(() => { });
+    // a lista de projetos: recarregarLista (tela de inicio)
     api.elementos().then((d) => setCatalogoEl(d.categorias || [])).catch(() => { });
   }, []);
 
@@ -317,45 +319,14 @@ export default function App() {
     timerSalvar.current = setTimeout(() => gravar(p), 400);
   }, [gravar, sincronizarHistorico, aplicarProjeto]);
 
-  /**
-   * O que o chat da IA aplica no projeto.
-   *
-   * Sao DUAS perguntas independentes, e e por isso que isto nao cabe numa
-   * linha so:
-   *
-   * COMO APLICAR. A IA manda ora um PATCH (so `{cortes}`, por exemplo),
-   * ora o PROJETO INTEIRO que o backend acabou de gravar. Patch funde;
-   * projeto inteiro SUBSTITUI. Fundir um projeto inteiro parece dar no
-   * mesmo e nao da: `funde` so troca um objeto aninhado quando ele vem
-   * vazio, entao uma chave que a IA TIROU sobrevive. Caso real: com
-   * `legenda.ajustes` em `{tamanho:120, cor:"FF0000"}`, a IA devolvendo
-   * `{tamanho:120}` deixaria o vermelho na tela depois de a pessoa pedir
-   * para tirar a cor. Alem disso, projeto inteiro ja esta gravado no
-   * disco: passar por `mudar` marcaria "nao salvo" e regravaria de volta.
-   *
-   * SE ENTRA NO HISTORICO. `semHistorico` deixa o chat juntar a rodada
-   * toda num unico passo de desfazer, em vez de um Ctrl+Z por ferramenta
-   * executada.
-   *
-   * O `x?.id` e rede: projeto vindo do backend SEMPRE tem `id`, e patch
-   * nenhum tem. Se o sinalizador se perder numa mudanca do painel, o
-   * projeto inteiro continua sendo substituido, e nao fundido.
-   */
-  const aplicarDoChat = useCallback((x, o) => {
-    if (!x) return;
-    if (o?.completo || x.id) {
-      aplicarProjeto(x);
-      if (!o?.semHistorico) registrar(x);
-      return;
-    }
-    mudar(x, { semHistorico: o?.semHistorico });
-  }, [aplicarProjeto, registrar, mudar]);
-
   // ----------------------------------------------------------- projeto ----
   const abrir = useCallback(async (id) => {
     setTocando(false);
     setTempoAtual(0);
     setSilencios(null);
+    setVersaoIA(null);
+    setEdicaoIA(null);
+    setVersoesIA([]);
     const p = await api.projeto(id);
     aplicarProjeto(p);
     historico.current = { pilha: [JSON.stringify(p)], pos: 0 };
@@ -548,28 +519,6 @@ export default function App() {
       avisar("edição automática aplicada — revise antes de exportar");
     }).catch(() => { }), [projeto, rodarTarefa, avisar, sincronizarHistorico, aplicarProjeto]);
 
-  /** Tarefa que o CHAT disparou (Fazer tudo num video sem transcricao,
-   *  export): acompanhar na barra exatamente como se a pessoa tivesse
-   *  clicado no botao, e recarregar o projeto no fim. */
-  const seguirTarefaDoChat = useCallback((tid, ferramenta) => {
-    if (ferramenta === "exportar") {
-      setModal("progresso");
-      return acompanhar(tid, setTarefa, 400).then(async (t) => {
-        setTarefa(t);
-        if (t.estado === "ok") aplicarProjeto(await api.projeto(projeto.id));
-      }).catch((e) => setTarefa({ estado: "erro", erro: e.message, etapas: [] }));
-    }
-    return rodarTarefa("auto", () => Promise.resolve({ id: tid }), async () => {
-      const t = await api.transcricao(projeto.id);
-      setPalavras(t.words || []);
-      const p = await api.projeto(projeto.id);
-      aplicarProjeto(p);
-      historico.current = { pilha: [JSON.stringify(p)], pos: 0 };
-      sincronizarHistorico();
-      avisar("edição automática aplicada — revise antes de exportar");
-    }).catch(() => { });
-  }, [projeto, rodarTarefa, avisar, sincronizarHistorico, aplicarProjeto]);
-
   const medirSilencios = useCallback(async () => {
     setOcupado("silencios");
     try {
@@ -756,7 +705,7 @@ export default function App() {
       escala: 1, pos_x: 0, pos_y: 0,
     };
     mudar({ cenas: [...(projeto.cenas || []), nova] });
-    setAba("fundo");
+    setBiblioteca("fundo");
     avisar(modo === "cobrir"
       ? "cena criada — escolha o arquivo na aba Fundo"
       : "cena atrás da pessoa criada — escolha o arquivo na aba Fundo");
@@ -857,6 +806,9 @@ export default function App() {
         e.preventDefault(); ops.excluir();
       }
       if (e.key.toLowerCase() === "s" && !ctrl) { e.preventDefault(); ops.dividir(); }
+      if (e.key.toLowerCase() === "i" && !ctrl) { e.preventDefault(); ops.definirInicio(); }
+      if (e.key.toLowerCase() === "o" && !ctrl) { e.preventDefault(); ops.definirFim(); }
+      if (e.key.toLowerCase() === "r" && !ctrl) { e.preventDefault(); ops.ripple(); }
       // Com uma camada selecionada, as setas movem a camada (CaixaTransformacao),
       // nao o tempo. Sem camada selecionada, andam um quadro.
       if (camadaSelecionadaRef.current) return;
@@ -893,31 +845,36 @@ export default function App() {
       const img = !!el.arquivo;
       return { ...el, tipo: "elemento", tipoAnim: img ? "imagem" : "icone", rotulo: img ? "imagem" : el.icone,
         w: img ? (el.escala ?? 0.8) : (el.tamanho ?? 180) / tela[0], podeRedimensionar: true, podeGirar: true,
-        temOpacidade: true, temAnimacao: true, temProfundidade: true };
+        temOpacidade: true, temAnimacao: true, temProfundidade: true, temTempo: true,
+        cores: img ? null : ["cor"] };
     }
     if (selecao.startsWith("3d:")) {
       const el = (projeto.elementos3d || []).find((e) => e.id === selecao.slice(3));
       return el ? { ...el, tipo: "3d", tipoAnim: "3d", rotulo: "3D " + (el.texto || el.elemento), w: el.escala ?? 0.42,
-        podeRedimensionar: true, podeGirar: true, temOpacidade: false, temAnimacao: true, temProfundidade: true } : null;
+        podeRedimensionar: true, podeGirar: true, temOpacidade: false, temAnimacao: true, temProfundidade: true,
+        temTempo: true, cores: ["texto"] } : null;
     }
     if (selecao.startsWith("motion:")) {
       const m = (projeto.motion || []).find((e) => e.id === selecao.slice(7));
       const tam = m ? (TAM_MOTION[m.tipo] || [0.6, 0.15]) : [0.6, 0.15];
       return m ? { ...m, tipo: "motion", tipoAnim: "motion", rotulo: m.tipo, x: m.x ?? m.props?.x ?? 0.5,
         y: m.y ?? m.props?.y ?? 0.3, w: tam[0] * (m.escala ?? m.props?.escala ?? 1), rot: m.rot ?? m.props?.rot ?? 0,
-        podeRedimensionar: true, podeGirar: true, temOpacidade: false, temAnimacao: true, temProfundidade: true } : null;
+        podeRedimensionar: true, podeGirar: true, temOpacidade: false, temAnimacao: true, temProfundidade: true,
+        temTempo: true, cores: [] } : null;
     }
     if (selecao === "legenda") {
       const pr = preset;
       if (!pr) return null;
       const cx = caixaLegendaCamada(pr, tela[0], tela[1], 2);
       return { tipo: "legenda", tipoAnim: "motion", rotulo: "legenda", x: cx.x, y: cx.y, w: cx.w, h: cx.h,
-        travado: !!pr.travado, podeRedimensionar: true, podeGirar: false, temOpacidade: false, temAnimacao: false };
+        travado: !!pr.travado, podeRedimensionar: true, podeGirar: false, temOpacidade: false, temAnimacao: false,
+        cores: ["cor_destaque", "fonte"], cor_destaque: pr.cor_destaque, fonte: pr.fonte };
     }
     if (selecao === "marca") {
       const mq = projeto.marca || {};
-      return { ...mq, tipo: "marca", tipoAnim: "marca", rotulo: "@", x: mq.x ?? 0.12, y: mq.y ?? 0.12,
-        podeRedimensionar: false, podeGirar: true, temOpacidade: true, temAnimacao: true };
+      return { ...mq, tipo: "marca", tipoAnim: "marca", rotulo: "@ " + (mq.arroba || ""), x: mq.x ?? 0.12, y: mq.y ?? 0.12,
+        podeRedimensionar: false, podeGirar: true, temOpacidade: true, temAnimacao: true,
+        cores: ["cor", "cor_fundo", "fonte", "estilo_marca"] };
     }
     return null;
   }, [projeto, selecao, preset]);
@@ -938,7 +895,11 @@ export default function App() {
     } else if (camadaSel.tipo === "legenda") {
       const pr = preset;
       if (!pr) return;
-      const { travado, ...geo } = resto;
+      const { travado, cor_destaque, fonte, ...geo } = resto;
+      if (cor_destaque != null || fonte != null) {
+        mudarPreset({ ...(cor_destaque != null ? { cor_destaque } : {}), ...(fonte != null ? { fonte } : {}) });
+        if (!Object.keys(geo).length && travado == null && w == null) return;
+      }
       const patch = presetDaCaixa({ ...geo, ...(w != null ? { w } : {}) }, pr, tela[0], tela[1], 2);
       if (travado != null) patch.travado = travado;
       mudarPreset(patch);
@@ -966,140 +927,283 @@ export default function App() {
     }
   }, [camadaSel, projeto, mudar]);
 
+  // ------------------------------------------- bibliotecas, gaveta, inicio ----
+  const catalogoMotion = useCatalogoMotion(api);
+
+  const recarregarLista = useCallback(() => {
+    setCarregandoLista(true); setErroLista(null);
+    api.projetos().then(setLista).catch((e) => setErroLista(e.message)).finally(() => setCarregandoLista(false));
+  }, []);
+  useEffect(() => { recarregarLista(); }, [recarregarLista]);
+
+  /** Um item da biblioteca (motion/card/titulo) entra pela MESMA ferramenta
+   *  do chat e do agente: validacao, layout inteligente e desfazer iguais. */
+  const adicionarPedido = useCallback(async (pedido, t) => {
+    if (!projeto) return;
+    const dur = pedido.t1 - pedido.t0;
+    const t0 = t == null ? pedido.t0 : Math.max(0, Math.min(t, (projeto.video?.duracao || t) - dur));
+    const args = { ...pedido, t0: +t0.toFixed(2), t1: +(t0 + dur).toFixed(2) };
+    setOcupado("ferramenta");
+    try {
+      const r = await api.ferramenta(projeto.id, "adicionar_motion", args);
+      aplicarProjeto(r.projeto); registrar(r.projeto); setSujo(false);
+      avisar(r.resumo);
+      const novo = (r.projeto.motion || []).slice(-1)[0];
+      if (novo) setSelecao("motion:" + novo.id);
+    } catch (e) {
+      avisar("não consegui acrescentar: " + e.message, "erro");
+    } finally {
+      setOcupado(null);
+    }
+  }, [projeto, aplicarProjeto, registrar, avisar]);
+
+  const soltarItem = useCallback((pedido, t) => adicionarPedido(pedido, t), [adicionarPedido]);
+
+  const renomear = useCallback(async (nome) => {
+    if (!projeto) return;
+    try {
+      const p = await api.renomear(projeto.id, nome);
+      aplicarProjeto(p); setLista(await api.projetos());
+    } catch (e) { avisar("não consegui renomear: " + e.message, "erro"); }
+  }, [projeto, aplicarProjeto, avisar]);
+
+  const fecharProjeto = useCallback(() => {
+    setTocando(false); setSelecao(null); setGaveta(null); setBiblioteca(null);
+    setProjeto(null);
+    recarregarLista();
+  }, [recarregarLista]);
+
+  const abrirGaveta = useCallback((qual, pedido) => {
+    setGaveta(qual || "agente");
+    if (pedido) setPedidoIA({ ...pedido, em: Date.now() });
+  }, []);
+
+  // ---------------------------------------------- versoes do agente ----
+  useEffect(() => {
+    if (!projeto?.id) return;
+    api.agenteVersoes(projeto.id).then((d) => setVersoesIA(d.versoes || []))
+      .catch((e) => { setVersoesIA([]); avisar("não consegui listar as versões da IA: " + e.message, "erro"); });
+  }, [projeto?.id, avisar]);
+
+  useEffect(() => {
+    if (!projeto?.id || !versaoIA) { setEdicaoIA(null); return undefined; }
+    let vivo = true;
+    api.agenteVersao(projeto.id, versaoIA).then((e) => { if (vivo) setEdicaoIA(e); })
+      .catch((e) => avisar("não consegui ler a versão " + versaoIA + ": " + e.message, "erro"));
+    return () => { vivo = false; };
+  }, [projeto?.id, versaoIA, avisar]);
+
+  const escolherVersaoIA = useCallback((v) => {
+    setTocando(false); setSelecao(null); setTempoVersao(0); setAlvoVersao(null); setVersaoIA(v);
+  }, []);
+
+  const aoVersoesIA = useCallback((lista, nova) => {
+    setVersoesIA(lista || []);
+    if (nova) escolherVersaoIA(nova);
+  }, [escolherVersaoIA]);
+
+  const ajustarAMao = useCallback(async (v) => {
+    if (!projeto?.id) return;
+    setAjustandoIA(true);
+    try {
+      const p = await api.ajustarAMao(projeto.id, v);
+      setLista(await api.projetos());
+      setGaveta(null);
+      await abrir(p.id);
+      avisar(`versão ${v} aberta no editor: a legenda voltou a ser camada`);
+    } catch (e) {
+      avisar("não consegui abrir a versão no editor: " + e.message, "erro");
+    } finally {
+      setAjustandoIA(false);
+    }
+  }, [projeto?.id, abrir, avisar]);
+
+  // Esc fecha o que estiver aberto, do mais perto para o mais longe: modal
+  // (FecharComEsc), selecao, gaveta da IA, biblioteca. Toda tela tem saida.
+  useEffect(() => {
+    const k = (e) => {
+      if (e.key !== "Escape" || modal || digitando(e)) return;
+      if (selecao) { setSelecao(null); return; }
+      if (gaveta) { setGaveta(null); return; }
+      if (biblioteca) setBiblioteca(null);
+    };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [modal, selecao, gaveta, biblioteca]);
+
   // -------------------------------------------------------------- vista ----
+  // Redesenho de 12/10/2026: uma barra de cima, trilho de bibliotecas a
+  // esquerda, preview no centro, propriedades a direita, gaveta da IA ao
+  // lado do video (nunca por cima), timeline embaixo; inicio com cards.
+  const trilhasVivas = { V1: {}, A1: {}, EL: {}, CC: {}, ...(projeto?.trilhas || {}) };
+  const elOcultos = !!trilhasVivas.EL.oculta;
+  const projetoVisivel = projeto && trilhasVivas.CC.oculta
+    ? { ...projeto, legenda: { ...(projeto.legenda || {}), ativa: false } } : projeto;
+  const bib = BIBLIOTECAS.find((b) => b.id === biblioteca);
+
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-[#0b0b0d] text-zinc-200">
+    <div className="flex h-screen flex-col overflow-hidden bg-vox-fundo text-zinc-200" data-modo={projeto ? "editor" : "inicio"}>
       <Cabecalho {...{
         saude, projeto, sujo, salvando, navegavel, andarHistorico, configIA,
         aoSalvar: () => gravar(projeto),
         aoExportar: () => setModal("exportar"),
         aoConfigurar: () => setModal("config"),
+        aoRenomear: renomear,
         atualizacao,
-        telaIA, aoTelaIA: () => setTelaIA((v) => !v),
+        gaveta, aoGaveta: () => (gaveta ? setGaveta(null) : abrirGaveta("agente")),
       }} />
 
-      <BarraEtapas projeto={projeto} ocupado={ocupado} aoIrPara={setAba}
-        aoTranscrever={transcrever} aoAuto={editarAuto}
-        aoExportar={() => setModal("exportar")} />
-
       <div className="flex min-h-0 flex-1">
-        <Biblioteca {...{ lista, projeto, abrir, importar, ocupado, presets, api, avisar, setProjeto, setLista }} />
+        {!projeto ? (
+          <TelaInicio lista={lista} carregando={carregandoLista} erro={erroLista}
+            aoAbrir={abrir} aoImportar={importar} importando={ocupado === "importar"}
+            urlCapa={(p) => (p.etapas?.galeria ? api.arquivo(p.id, "thumbnails", "frame_base.png") : null)}
+            aoApagar={async (p) => {
+              if (!confirm(`Apagar o projeto "${p.nome}"? O vídeo original vai junto.`)) return;
+              try { await api.apagar(p.id); setLista(await api.projetos()); }
+              catch (e) { avisar("não consegui apagar: " + e.message, "erro"); }
+            }}
+            aoTentarDeNovo={recarregarLista} />
+        ) : (
+          <>
+            <Trilho atual={biblioteca} aoEscolher={setBiblioteca} aoInicio={fecharProjeto}
+              gaveta={gaveta} aoGaveta={(g) => (g ? abrirGaveta(g) : setGaveta(null))} temProjeto />
 
-        <div className="flex min-w-0 flex-1 flex-col">
-          <div className="flex min-h-0 flex-1">
-            {projeto && comparando && projeto.previas?.itens?.length ? (
-              <Comparador versoes={versoes}
-                previas={Object.fromEntries(
-                  (projeto.previas?.itens || []).map((x) => [x.id, x.arquivo]))}
-                urlPrevia={(nome) => api.arquivo(projeto.id, "thumbnails", nome)}
-                atual={projeto.versao} ocupado={!!ocupado}
-                aoEscolher={(vid) => { escolherVersao(vid); setComparando(false); }}
-                aoFechar={() => setComparando(false)} />
-            ) : projeto ? (
-              <div className="relative flex min-w-0 flex-1 flex-col">
-              {camadaSel && (
-                <PainelPropriedades camada={camadaSel} aoMudar={mudarCamadaSel}
-                  aoFechar={() => setSelecao(null)} aoApagar={ops.excluirSelecionado}
-                  aoDuplicar={camadaSel.tipo === "marca" || camadaSel.tipo === "legenda" ? null : duplicarCamadaSel} />
-              )}
-              <Preview
-                projeto={projeto} preset={preset} palavras={palavras}
-                urlVideo={projeto.etapas?.proxy ? urlProxy : null}
-                aoMudarPreset={mudarPreset}
-                aoMudarMarca={(p) => mudar({ marca: p })}
-                selecao={selecao} aoSelecionar={setSelecao}
-                tempoAtual={tempoAtual} aoMudarTempo={setTempoAtual}
-                tocando={tocando} aoTocar={setTocando}
-                fundo={fundoVivo} cenas={cenasVivas} marca={marcaViva}
-                elementos={projeto.elementos || []} elEspiado={elEspiado}
-                elementos3d={tresDVivos}
-                motion={motionVivo}
-                aoMudar3d={mudar3d} aoMudarMotion={mudarMotion}
-                rosto={rosto} mostrarRosto={mostrarRosto} aoMostrarRosto={() => setMostrarRosto((v) => !v)}
-                aoMudarElemento={mudarElemento}
-                aoApagarSelecao={ops.excluirSelecionado}
-                aoEstadoRecorte={setEstadoRecorte}
-                aoTranscrever={transcrever}
-                qualidade={projeto.preview?.qualidade || "alta"}
-                aoMudarQualidade={mudarPreview}
-                refazendo={ocupado === "proxy"}
-                infoProxy={projeto.proxy}
-              />
-              </div>
-            ) : (
-              <div className="grid flex-1 place-items-center">
-                <Vazio>
-                  Importe um vídeo pela barra da esquerda<br />para começar a editar.
-                </Vazio>
-              </div>
-            )}
-
-            {telaIA ? (
-              <aside className="flex w-[460px] shrink-0 flex-col border-l border-zinc-800 bg-zinc-900/40">
-                {!projeto ? <Vazio>Nenhum projeto aberto.</Vazio> : (
-                  <EditarComIA projeto={projeto} api={api}
-                    tempoAtual={tempoAtual}
-                    aoDesfazer={() => andarHistorico(-1)}
-                    aoAplicarProjeto={aplicarDoChat}
-                    aoTarefa={seguirTarefaDoChat}
-                    aoConfigurar={() => setModal("config")} />
-                )}
-              </aside>
-            ) : (
-            <aside className="flex w-[320px] shrink-0 flex-col border-l border-zinc-800 bg-zinc-900/40">
-              <Abas abas={ABAS} atual={aba} aoMudar={setAba} />
-              <div className="min-h-0 flex-1 overflow-y-auto">
-                {!projeto ? <Vazio>Nenhum projeto aberto.</Vazio> : (
-                  <>
-                    {aba === "chat" && (
-                      <PainelChat projeto={projeto} api={api} palavras={palavras}
-                        tempoAtual={tempoAtual} avisar={avisar}
-                        aoDesfazer={() => andarHistorico(-1)}
-                        aoAplicarProjeto={aplicarDoChat}
-                        aoTarefa={seguirTarefaDoChat} />
-                    )}
-                    {aba === "estilos" && (
-                      <>
+            {bib && (
+              <aside className="flex w-[300px] shrink-0 flex-col border-r border-zinc-800 bg-zinc-900" data-biblioteca-painel={bib.id}>
+                <div className="flex h-11 shrink-0 items-center gap-2 border-b border-zinc-800 px-3">
+                  <bib.icone t={15} className="text-emerald-300" />
+                  <p className="min-w-0 flex-1 truncate text-[13px] font-semibold text-zinc-100">{bib.nome}</p>
+                  <button onClick={() => setBiblioteca(null)} title="Fechar (Esc)" aria-label="Fechar a biblioteca"
+                    className="grid h-7 w-7 place-items-center rounded-r1 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-100">
+                    <Ic.Fechar t={14} />
+                  </button>
+                </div>
+                <div className="min-h-0 flex-1 overflow-y-auto">
+                  {biblioteca === "midia" && (
+                    <>
+                      <BarraEtapas projeto={projeto} ocupado={ocupado} aoIrPara={(a) => setBiblioteca(a === "estilos" ? "legendas" : a)}
+                        aoTranscrever={transcrever} aoAuto={editarAuto}
+                        aoExportar={() => setModal("exportar")} />
                       <SeletorFormato formatos={caps?.formatos}
                         atual={projeto.formato || "9:16"}
                         video={projeto.video}
-                        aoEscolher={(f) => {
-                          mudar({ formato: f });
-                          avisar(`formato ${f}`);
-                        }} />
-                      <TresVersoes versoes={versoes} atual={projeto.versao}
-                        aoEscolher={escolherVersao} ocupado={!!ocupado}
-                        previas={Object.fromEntries(
-                          (projeto.previas?.itens || []).map((x) => [x.id, x.arquivo]))}
-                        aoGerarPrevias={() => {
-                          if (projeto.previas?.itens?.length) setComparando(true);
-                          else gerarPrevias();
-                        }}
-                        gerando={ocupado === "previas"} />
-                      <Galeria projeto={projeto} estilos={estilos}
-                        atual={projeto.legenda?.estilo} aoEscolher={escolherEstilo}
-                        aoEspiar={setEspiado}
-                        palavras={palavras} temFrame={temFrame}
-                        aoGerarFrame={gerarGaleria} gerando={ocupado === "galeria"}
-                        presets={presets}
-                        aoAplicarPreset={async (slug) => {
-                          const p = await api.aplicarPreset(projeto.id, slug);
-                          aplicarProjeto(p); avisar("preset aplicado");
-                        }}
-                        aoSalvarPreset={async (nome) => {
-                          await api.salvarPreset({ ...projeto, nome });
-                          setPresets(await api.presets()); avisar("preset salvo");
-                        }}
-                        aoApagarPreset={async (slug) => {
-                          await api.apagarPreset(slug);
-                          setPresets(await api.presets());
-                        }} />
-                      </>
-                    )}
-                    {aba === "modelos" && remotion?.pronto === false && (
-                      <BloqueioRemotion estado={remotion} aoInstalar={() => setPrimeiraAbertura(true)} className="mb-2" />
-                    )}
-                    {aba === "modelos" && (
+                        aoEscolher={(f) => { mudar({ formato: f }); avisar(`formato ${f}`); }} />
+                      <Secao titulo="B-roll e cenas">
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <Botao variante="normal" onClick={() => addCena("cobrir")} dica="Cobre o vídeo no trecho escolhido, como um corte de B-roll.">Vídeo/imagem na tela</Botao>
+                          <Botao variante="normal" onClick={() => addCena("atras")} dica="Entra no fundo, com a pessoa recortada na frente.">Cena atrás</Botao>
+                        </div>
+                      </Secao>
+                      <EdicaoIA auto={projeto.auto} aoMudar={(p) => mudar({ auto: p })}
+                        silencios={silencios} analisando={ocupado === "silencios"}
+                        aoAnalisar={medirSilencios} aoAuto={editarAuto}
+                        rodandoAuto={ocupado === "auto"} somenteImagem
+                        remotion={remotion} aoInstalarRemotion={() => setPrimeiraAbertura(true)} />
+                      <CaixaPrompt aoInterpretar={interpretarPedido}
+                        aoAplicar={aplicarPedido} resultado={leitura}
+                        ocupado={ocupado === "prompt"}
+                        aoLimpar={() => setLeitura(null)} />
+                      <Secao titulo="Outro vídeo">
+                        <ZonaImportar importar={importar} ocupado={ocupado} />
+                      </Secao>
+                    </>
+                  )}
+                  {(biblioteca === "motion" || biblioteca === "cards" || biblioteca === "texto") && (
+                    <>
+                      <BibliotecaMotion grupo={biblioteca} tempoAtual={tempoAtual} duracao={projeto.video?.duracao || 0}
+                        aoAdicionar={adicionarPedido} ocupado={ocupado}
+                        bloqueio={remotion?.pronto === false ? (remotion.bloqueio || remotion.motivo) : null}
+                        aoInstalar={() => setPrimeiraAbertura(true)}
+                        aoPesquisarNoticia={() => abrirGaveta("agente", { texto: "Pesquisa notícias sobre o assunto do vídeo e me mostra" })}
+                        aoPrint
+                        catalogo={catalogoMotion.catalogo} carregando={catalogoMotion.carregando}
+                        erro={catalogoMotion.erro} aoTentarDeNovo={catalogoMotion.recarregar} />
+                      {biblioteca === "motion" && (
+                        <PainelElementos catalogo={catalogoEl}
+                          elementos={projeto.elementos || []}
+                          selecao={selecao?.startsWith?.("elemento:") ? selecao.slice(9) : null}
+                          aoSelecionar={(id) => setSelecao("elemento:" + id)}
+                          aoAdicionar={addElemento}
+                          aoMudar={mudarElemento}
+                          aoRemover={removerElemento}
+                          aoEspiar={setElEspiado}
+                          urlIcone={api.iconePng}
+                          tempoAtual={tempoAtual}
+                          duracao={projeto.video?.duracao || 0} />
+                      )}
+                      {biblioteca === "texto" && (
+                        <PainelMarca tempoAtual={tempoAtual} marca={projeto.marca}
+                          aoMudar={(p) => mudar({ marca: p })}
+                          aoEnviarLogo={(f) => enviarMidia(f, "logo")}
+                          enviando={ocupado === "midia"} />
+                      )}
+                    </>
+                  )}
+                  {biblioteca === "legendas" && (
+                    <>
+                      <div className="flex gap-1 border-b border-zinc-800 px-3 py-2">
+                        {[["estilo", "Aparência"], ["texto", "Transcrição"]].map(([k, r]) => (
+                          <button key={k} onClick={() => setSubLegenda(k)} aria-pressed={subLegenda === k}
+                            className={`rounded-r1 px-2.5 py-1 text-[11px] transition
+                              ${subLegenda === k
+                                ? "bg-zinc-800 text-zinc-100"
+                                : "text-zinc-500 hover:text-zinc-300"}`}>{r}</button>
+                        ))}
+                      </div>
+                      {subLegenda === "estilo" ? (
+                        <>
+                          <Galeria projeto={projeto} estilos={estilos}
+                            atual={projeto.legenda?.estilo} aoEscolher={escolherEstilo}
+                            aoEspiar={setEspiado}
+                            palavras={palavras} temFrame={temFrame}
+                            aoGerarFrame={gerarGaleria} gerando={ocupado === "galeria"}
+                            presets={presets}
+                            aoAplicarPreset={async (slug) => {
+                              const p = await api.aplicarPreset(projeto.id, slug);
+                              aplicarProjeto(p); avisar("preset aplicado");
+                            }}
+                            aoSalvarPreset={async (nome) => {
+                              await api.salvarPreset({ ...projeto, nome });
+                              setPresets(await api.presets()); avisar("preset salvo");
+                            }}
+                            aoApagarPreset={async (slug) => {
+                              await api.apagarPreset(slug);
+                              setPresets(await api.presets());
+                            }} />
+                          <EditorLegenda preset={preset} aoMudar={mudarPreset}
+                            ativa={projeto.legenda?.ativa !== false}
+                            aoAtivar={(v) => mudar({ legenda: { ativa: v } })}
+                            aoSalvarPadrao={salvarPadrao} />
+                        </>
+                      ) : (
+                        <Transcricao palavras={palavras} aoMudar={salvarTranscricao}
+                          preset={preset} tempoAtual={tempoAtual}
+                          aoMudarTempo={setTempoAtual} aoTranscrever={transcrever}
+                          transcrevendo={ocupado === "transcrever"} salvando={salvando} />
+                      )}
+                    </>
+                  )}
+                  {biblioteca === "audio" && (
+                    <PainelAudio auto={projeto.auto} aoMudar={(p) => mudar({ auto: p })}
+                      silencios={silencios} analisando={ocupado === "silencios"}
+                      aoAnalisar={medirSilencios} />
+                  )}
+                  {biblioteca === "fundo" && (
+                    <PainelFundo fundo={{ ...FUNDO_PADRAO, ...(projeto.fundo || {}) }}
+                      aoMudar={(p) => mudar({ fundo: p })}
+                      aoEnviarArquivo={enviarMidia} enviando={ocupado === "midia"}
+                      estadoRecorte={estadoRecorte}
+                      cenas={projeto.cenas || []}
+                      aoMudarCenas={(c) => mudar({ cenas: c })}
+                      tempoAtual={tempoAtual}
+                      duracao={projeto.video?.duracao || 0} />
+                  )}
+                  {biblioteca === "modelos" && (
+                    <>
+                      {remotion?.pronto === false && (
+                        <BloqueioRemotion estado={remotion} aoInstalar={() => setPrimeiraAbertura(true)} className="mb-2" />
+                      )}
                       <GaleriaModelos modelos={modelos} estilos={estilos} atual={projeto.modelo}
                         ocupado={ocupado}
                         aoAplicar={async (m) => {
@@ -1121,108 +1225,118 @@ export default function App() {
                             setModelos((await api.modelos()).modelos); avisar(`modelo "${m.nome}" apagado`);
                           } catch (e) { avisar("não consegui apagar: " + e.message, "erro"); }
                         }} />
+                      <TresVersoes versoes={versoes} atual={projeto.versao}
+                        aoEscolher={escolherVersao} ocupado={!!ocupado}
+                        previas={Object.fromEntries(
+                          (projeto.previas?.itens || []).map((x) => [x.id, x.arquivo]))}
+                        aoGerarPrevias={() => {
+                          if (projeto.previas?.itens?.length) setComparando(true);
+                          else gerarPrevias();
+                        }}
+                        gerando={ocupado === "previas"} />
+                    </>
+                  )}
+                </div>
+              </aside>
+            )}
+
+            <div className="flex min-w-0 flex-1 flex-col">
+              <div className="flex min-h-0 flex-1">
+                {comparando && projeto.previas?.itens?.length ? (
+                  <Comparador versoes={versoes}
+                    previas={Object.fromEntries(
+                      (projeto.previas?.itens || []).map((x) => [x.id, x.arquivo]))}
+                    urlPrevia={(nome) => api.arquivo(projeto.id, "thumbnails", nome)}
+                    atual={projeto.versao} ocupado={!!ocupado}
+                    aoEscolher={(vid) => { escolherVersao(vid); setComparando(false); }}
+                    aoFechar={() => setComparando(false)} />
+                ) : (
+                  <div className="relative flex min-w-0 flex-1 flex-col">
+                    <BarraVersoes versoes={versoesIA} atual={versaoIA} aoEscolher={escolherVersaoIA}
+                      aoEditor={() => setVersaoIA(null)} aoAjustar={ajustarAMao} ajustando={ajustandoIA} />
+                    {versaoIA ? (
+                      <PlayerVersao versao={versaoIA} tempo={tempoVersao} aoTempo={setTempoVersao} alvo={alvoVersao}
+                        url={api.agenteArquivo(projeto.id, `versoes/${versaoIA}/final.mp4`)} />
+                    ) : (
+                    <Preview
+                      projeto={projetoVisivel} preset={preset} palavras={palavras}
+                      urlVideo={projeto.etapas?.proxy ? urlProxy : null}
+                      aoMudarPreset={mudarPreset}
+                      aoMudarMarca={(p) => mudar({ marca: p })}
+                      selecao={selecao} aoSelecionar={setSelecao}
+                      tempoAtual={tempoAtual} aoMudarTempo={setTempoAtual}
+                      tocando={tocando} aoTocar={setTocando}
+                      fundo={fundoVivo} cenas={elOcultos ? [] : cenasVivas} marca={marcaViva}
+                      elementos={elOcultos ? [] : (projeto.elementos || [])} elEspiado={elEspiado}
+                      elementos3d={elOcultos ? [] : tresDVivos}
+                      motion={elOcultos ? [] : motionVivo}
+                      aoMudar3d={mudar3d} aoMudarMotion={mudarMotion}
+                      rosto={rosto} mostrarRosto={mostrarRosto} aoMostrarRosto={() => setMostrarRosto((v) => !v)}
+                      aoMudarElemento={mudarElemento}
+                      aoApagarSelecao={ops.excluirSelecionado}
+                      aoEstadoRecorte={setEstadoRecorte}
+                      aoTranscrever={transcrever}
+                      qualidade={projeto.preview?.qualidade || "alta"}
+                      aoMudarQualidade={mudarPreview}
+                      refazendo={ocupado === "proxy"}
+                      infoProxy={projeto.proxy}
+                      mudo={!!trilhasVivas.A1.muda}
+                      aoSoltar={soltarItem}
+                    />
                     )}
-                    {aba === "legendas" && (
-                      <>
-                        <div className="flex gap-1 border-b border-zinc-800 px-3 py-2">
-                          {[["estilo", "Aparência"], ["texto", "Transcrição"]].map(([k, r]) => (
-                            <button key={k} onClick={() => setSubLegenda(k)}
-                              className={`rounded-md px-2.5 py-1 text-[11px] transition
-                                ${subLegenda === k
-                                  ? "bg-zinc-800 text-zinc-100"
-                                  : "text-zinc-500 hover:text-zinc-300"}`}>{r}</button>
-                          ))}
-                        </div>
-                        {subLegenda === "estilo" ? (
-                          <EditorLegenda preset={preset} aoMudar={mudarPreset}
-                            ativa={projeto.legenda?.ativa !== false}
-                            aoAtivar={(v) => mudar({ legenda: { ativa: v } })}
-                            aoSalvarPadrao={salvarPadrao} />
-                        ) : (
-                          <Transcricao palavras={palavras} aoMudar={salvarTranscricao}
-                            preset={preset} tempoAtual={tempoAtual}
-                            aoMudarTempo={setTempoAtual} aoTranscrever={transcrever}
-                            transcrevendo={ocupado === "transcrever"} salvando={salvando} />
-                        )}
-                      </>
-                    )}
-                    {aba === "fundo" && (
-                      <PainelFundo fundo={{ ...FUNDO_PADRAO, ...(projeto.fundo || {}) }}
-                        aoMudar={(p) => mudar({ fundo: p })}
-                        aoEnviarArquivo={enviarMidia} enviando={ocupado === "midia"}
-                        estadoRecorte={estadoRecorte}
-                        cenas={projeto.cenas || []}
-                        aoMudarCenas={(c) => mudar({ cenas: c })}
-                        tempoAtual={tempoAtual}
-                        duracao={projeto.video?.duracao || 0} />
-                    )}
-                    {aba === "elementos" && (
-                      <PainelElementos catalogo={catalogoEl}
-                        elementos={projeto.elementos || []}
-                        selecao={selecao?.startsWith?.("elemento:")
-                          ? selecao.slice(9) : null}
-                        aoSelecionar={(id) => setSelecao("elemento:" + id)}
-                        aoAdicionar={addElemento}
-                        aoMudar={mudarElemento}
-                        aoRemover={removerElemento}
-                        aoEspiar={setElEspiado}
-                        urlIcone={api.iconePng}
-                        tempoAtual={tempoAtual}
-                        duracao={projeto.video?.duracao || 0} />
-                    )}
-                    {aba === "efeitos" && (
-                      <>
-                        <CaixaPrompt aoInterpretar={interpretarPedido}
-                          aoAplicar={aplicarPedido} resultado={leitura}
-                          ocupado={ocupado === "prompt"}
-                          aoLimpar={() => setLeitura(null)} />
-                        <EdicaoIA auto={projeto.auto} aoMudar={(p) => mudar({ auto: p })}
-                          silencios={silencios} analisando={ocupado === "silencios"}
-                          aoAnalisar={medirSilencios} aoAuto={editarAuto}
-                          rodandoAuto={ocupado === "auto"} somenteImagem
-                          remotion={remotion} aoInstalarRemotion={() => setPrimeiraAbertura(true)} />
-                        <PainelMarca tempoAtual={tempoAtual} marca={projeto.marca}
-                          aoMudar={(p) => mudar({ marca: p })}
-                          aoEnviarLogo={(f) => enviarMidia(f, "logo")}
-                          enviando={ocupado === "midia"} />
-                      </>
-                    )}
-                    {aba === "audio" && (
-                      <PainelAudio auto={projeto.auto} aoMudar={(p) => mudar({ auto: p })}
-                        silencios={silencios} analisando={ocupado === "silencios"}
-                        aoAnalisar={medirSilencios} />
-                    )}
-                  </>
+                  </div>
+                )}
+
+                {gaveta && (
+                  <GavetaIA aoFechar={() => setGaveta(null)} projeto={projeto} api={api}
+                    aoConfigurar={() => setModal("config")} pedidoInicial={pedidoIA}
+                    versaoAtual={versaoIA} aoVersoes={aoVersoesIA} />
+                )}
+
+                {!gaveta && (
+                  <aside className="flex w-[300px] shrink-0 flex-col border-l border-zinc-800 bg-zinc-900">
+                    <PainelPropriedades camada={camadaSel} aoMudar={mudarCamadaSel}
+                      aoFechar={() => setSelecao(null)} aoApagar={ops.excluirSelecionado}
+                      aoDuplicar={camadaSel && camadaSel.tipo !== "marca" && camadaSel.tipo !== "legenda" ? duplicarCamadaSel : null}
+                      formato={projeto.formato || "9:16"} formatos={caps?.formatos}
+                      aoFormato={(f) => { mudar({ formato: f }); avisar(`formato ${f}`); }}
+                      aoAbrirBiblioteca={setBiblioteca} />
+                  </aside>
                 )}
               </div>
-            </aside>
-            )}
-          </div>
 
-          <Divisor altura={alturaTimeline} aoMudar={setAlturaTimeline} />
-          <div className="shrink-0" style={{ height: alturaTimeline }}>
-            {projeto ? (
-              <Timeline projeto={projeto} preset={preset} palavras={palavras}
-                tempoAtual={tempoAtual} aoMudarTempo={setTempoAtual}
-                cortes={projeto.cortes || []}
-                aoMudarCortes={(c) => mudar({ cortes: c })}
-                selecao={selecao} aoSelecionar={setSelecao} ops={ops}
-                menu={{
-                  aoAdicionarCena: addCena,
-                  aoAdicionarElemento: () => setAba("elementos"),
-                  aoTranscrever: transcrever,
-                  aoImportar: importar,
-                  temTranscricao: !!projeto.etapas?.transcricao,
-                  ocupado: !!ocupado,
-                }} />
-            ) : <Vazio>—</Vazio>}
-          </div>
-        </div>
+              <Divisor altura={alturaTimeline} aoMudar={setAlturaTimeline} />
+              <div className="shrink-0" style={{ height: alturaTimeline }}>
+                {versaoIA ? (
+                  <TimelineVersao edicao={edicaoIA} tempo={tempoVersao}
+                    aoBuscar={(t) => { setTempoVersao(t); setAlvoVersao({ t, em: Date.now() }); }} />
+                ) : (
+                <Timeline projeto={projeto} preset={preset} palavras={palavras}
+                  tempoAtual={tempoAtual} aoMudarTempo={setTempoAtual}
+                  cortes={projeto.cortes || []}
+                  aoMudarCortes={(c) => mudar({ cortes: c })}
+                  selecao={selecao} aoSelecionar={setSelecao} ops={ops}
+                  api={api} trilhas={trilhasVivas} aoMudarTrilhas={(t) => mudar({ trilhas: t })}
+                  aoSoltar={soltarItem}
+                  aoMais={(t) => { setTempoAtual(t); setBiblioteca("motion"); }}
+                  menu={{
+                    aoAdicionarCena: addCena,
+                    aoAdicionarElemento: () => setBiblioteca("motion"),
+                    aoTranscrever: transcrever,
+                    aoImportar: importar,
+                    temTranscricao: !!projeto.etapas?.transcricao,
+                    ocupado: !!ocupado,
+                  }} />
+                )}
+              </div>
+            </div>
+          </>
+        )}
       </div>
 
       {ocupado && ocupado !== "proxy" && tarefa && (
         <div className="pointer-events-none fixed bottom-4 left-1/2 z-40 -translate-x-1/2
-          rounded-lg border border-zinc-700 bg-zinc-900/95 px-4 py-2 shadow-2xl">
+          rounded-r2 border border-zinc-700 bg-zinc-900/95 px-4 py-2 shadow-2xl">
           <p className="text-[11px] text-zinc-300">
             {tarefa.etapas?.[tarefa.etapa]?.nome} —{" "}
             <span className="text-zinc-500">{tarefa.mensagem}</span>
@@ -1235,7 +1349,7 @@ export default function App() {
       )}
 
       {recado && (
-        <div className={`fixed bottom-4 right-4 z-50 max-w-sm rounded-lg border px-3 py-2
+        <div className={`fixed bottom-4 right-4 z-50 max-w-sm rounded-r2 border px-3 py-2
           text-[11px] shadow-2xl
           ${recado.tipo === "erro" ? "border-red-500/40 bg-red-950/90 text-red-200"
             : "border-emerald-500/40 bg-emerald-950/90 text-emerald-200"}`}>
@@ -1278,6 +1392,7 @@ export default function App() {
   );
 }
 
+
 // ----------------------------------------------------------------- peças ----
 
 /** Formato de saída: vertical, YouTube ou quadrado.
@@ -1310,7 +1425,7 @@ function SeletorFormato({ formatos, atual, video, aoEscolher }) {
                 height: f.id === "16:9" ? 16 : f.id === "1:1" ? 18 : 21,
               }} />
             <span className="block text-[11px] font-medium text-zinc-200">{f.nome}</span>
-            <span className="block text-[9px] text-zinc-500">{f.id}</span>
+            <span className="block text-[11px] text-zinc-500">{f.id}</span>
           </button>
         ))}
       </div>
@@ -1340,138 +1455,111 @@ function funde(dst, src) {
 }
 
 function Cabecalho({ saude, projeto, sujo, salvando, navegavel, andarHistorico,
-  configIA, aoSalvar, aoExportar, aoConfigurar, atualizacao, telaIA, aoTelaIA }) {
+  configIA, aoSalvar, aoExportar, aoConfigurar, aoRenomear, atualizacao, gaveta, aoGaveta }) {
+  const [editandoNome, setEditandoNome] = useState(false);
+  const [nome, setNome] = useState("");
+  const confirmar = () => {
+    setEditandoNome(false);
+    const n = nome.trim();
+    if (n && n !== projeto?.nome) aoRenomear(n);
+  };
   return (
-    <header className="flex h-12 shrink-0 items-center gap-3 border-b border-zinc-800
-      bg-zinc-900/80 px-3">
-      <span className="text-[13px] font-bold tracking-wide">
+    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-zinc-800 bg-zinc-900 px-3" data-barra-topo>
+      <span className="text-[13px] font-extrabold tracking-wide">
         VOX <span className="text-emerald-400">VIDEOS</span>
       </span>
-      <span className="hidden text-[10px] text-zinc-600 sm:inline">
+      <span className="hidden text-[11px] text-zinc-600 sm:inline" title="encoder disponível">
         {saude?.ok ? saude.encoder : "backend fora do ar"}
       </span>
       <div className="h-5 w-px bg-zinc-800" />
-      <span className="min-w-0 truncate text-[11px] text-zinc-400">
-        {projeto ? projeto.nome : "nenhum projeto"}
-      </span>
+      {projeto ? (
+        editandoNome ? (
+          <input autoFocus value={nome} onChange={(e) => setNome(e.target.value)}
+            onBlur={confirmar}
+            onKeyDown={(e) => { if (e.key === "Enter") confirmar(); if (e.key === "Escape") { e.stopPropagation(); setEditandoNome(false); } }}
+            aria-label="nome do projeto"
+            className="w-64 rounded-r1 border border-emerald-500 bg-zinc-950 px-2 py-1 text-[13px] font-semibold text-zinc-100 outline-none" />
+        ) : (
+          <button onClick={() => { setNome(projeto.nome || ""); setEditandoNome(true); }}
+            title="Clique para renomear o projeto" data-nome-projeto
+            className="flex min-w-0 items-center gap-1.5 rounded-r1 border border-transparent px-2 py-1 text-[13px] font-semibold text-zinc-100 hover:border-zinc-700">
+            <span className="truncate">{projeto.nome}</span>
+            <Ic.Lapis t={12} className="shrink-0 text-zinc-500" />
+          </button>
+        )
+      ) : (
+        <span className="text-[12px] text-zinc-500">Projetos</span>
+      )}
+      {projeto && (
+        <span className={`rounded-full border px-2 py-0.5 text-[11px]
+          ${salvando ? "border-zinc-700 text-zinc-400" : sujo ? "border-amber-700 text-amber-300" : "border-emerald-800 text-emerald-400"}`}
+          data-salvamento={salvando ? "salvando" : sujo ? "pendente" : "salvo"}>
+          {salvando ? "salvando…" : sujo ? "alterações pendentes" : "tudo salvo"}
+        </span>
+      )}
       <div className="flex-1" />
-      {/* O menu "Editar com IA": um modo da tela, separado do chat Rapido.
-          Sem nome de produto de terceiro no botao; o "powered by Claude"
-          fica em letra pequena dentro do painel. */}
-      <button onClick={aoTelaIA} disabled={!projeto}
-        title="Editar com IA: um agente edita o vídeo a partir do seu pedido"
-        className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px]
-          font-medium transition disabled:opacity-40
-          ${telaIA
-            ? "border-violet-500 bg-violet-700/40 text-violet-100"
-            : "border-zinc-700 text-zinc-300 hover:border-violet-700 hover:text-violet-200"}`}>
-        <Ic.Faisca t={13} />
-        Editar com IA
-      </button>
       {atualizacao?.disponivel && (
         <button onClick={aoConfigurar}
           title={`Versão ${atualizacao.versao} publicada. Clique para atualizar.`}
           className="rounded-full border border-amber-700/60 bg-amber-950/40 px-2 py-0.5
-            text-[10px] text-amber-300 hover:bg-amber-900/40">
+            text-[11px] text-amber-300 hover:bg-amber-900/40">
           atualização {atualizacao.versao} disponível
         </button>
-      )}
-      <IconeBotao icone={Ic.Engrenagem}
-        dica={configIA?.tem_chave
-          ? `IA configurada (${configIA.chave_disfarcada})`
-          : "Configurar a chave de IA"}
-        onClick={aoConfigurar} />
-      {configIA && !configIA.tem_chave && (
-        <span className="-ml-2 h-1.5 w-1.5 rounded-full bg-amber-400"
-          title="sem chave de IA" />
       )}
       <IconeBotao icone={Ic.Desfazer} dica="Desfazer (Ctrl+Z)"
         onClick={() => andarHistorico(-1)} disabled={!navegavel.atras} />
       <IconeBotao icone={Ic.Refazer} dica="Refazer (Ctrl+Shift+Z)"
         onClick={() => andarHistorico(1)} disabled={!navegavel.frente} />
-      <span className={`text-[10px] ${sujo ? "text-amber-400" : "text-emerald-500"}`}>
-        {salvando ? "salvando…" : sujo ? "alterações pendentes" : "✓ tudo salvo"}
-      </span>
-      <Botao variante="normal" icone={Ic.Salvar} onClick={aoSalvar}
-        disabled={!projeto} dica="Ctrl+S">Salvar</Botao>
+      <div className="h-5 w-px bg-zinc-800" />
+      {/* O menu "Editar com IA": abre a gaveta ao lado do video, nunca por
+          cima. Sem nome de produto de terceiro no botao; o "powered by Claude"
+          fica em letra pequena dentro do painel. */}
+      <button onClick={aoGaveta} disabled={!projeto}
+        title="Editar com IA: um agente edita o vídeo a partir do seu pedido"
+        className={`flex items-center gap-1.5 rounded-r1 border px-2.5 py-1.5 text-[12px]
+          font-medium transition disabled:opacity-40
+          ${gaveta
+            ? "border-emerald-500 bg-emerald-500/15 text-emerald-200"
+            : "border-emerald-800 text-emerald-300 hover:border-emerald-500"}`}>
+        <Ic.Faisca t={13} />
+        Editar com IA
+      </button>
       <Botao variante="forte" icone={Ic.Exportar} onClick={aoExportar}
-        disabled={!projeto}>EXPORTAR</Botao>
+        disabled={!projeto} dica="Gera o MP4 final">Exportar</Botao>
+      <IconeBotao icone={Ic.Engrenagem}
+        dica={configIA?.tem_chave
+          ? `Configuração (IA configurada: ${configIA.chave_disfarcada})`
+          : "Configuração (configurar a chave de IA)"}
+        onClick={aoConfigurar} />
+      {configIA && !configIA.tem_chave && (
+        <span className="-ml-2 h-1.5 w-1.5 rounded-full bg-amber-400"
+          title="sem chave de IA" />
+      )}
+      <Botao variante="fantasma" icone={Ic.Salvar} onClick={aoSalvar}
+        disabled={!projeto || (!sujo && !salvando)} dica="Salvar (Ctrl+S)">Salvar</Botao>
     </header>
   );
 }
 
-function Biblioteca({ lista, projeto, abrir, importar, ocupado, setLista }) {
+/** Zona de soltar/clicar para importar um video (biblioteca Midia). */
+function ZonaImportar({ importar, ocupado }) {
   const entrada = useRef(null);
   const [sobre, setSobre] = useState(false);
   return (
-    <aside className="flex w-[232px] shrink-0 flex-col border-r border-zinc-800 bg-zinc-900/40">
-      <div className="border-b border-zinc-800 p-3">
-        <div onDragOver={(e) => { e.preventDefault(); setSobre(true); }}
-          onDragLeave={() => setSobre(false)}
-          onDrop={(e) => {
-            e.preventDefault(); setSobre(false);
-            importar(e.dataTransfer.files?.[0]);
-          }}
-          onClick={() => entrada.current?.click()}
-          className={`grid cursor-pointer place-items-center rounded-lg border
-            border-dashed p-5 text-center transition
-            ${sobre ? "border-emerald-400 bg-emerald-500/10"
-              : "border-zinc-700 hover:border-zinc-500"}`}>
-          <Ic.Upload t={20} className="mb-1.5 text-zinc-500" />
-          <p className="text-[11px] text-zinc-300">
-            {ocupado === "importar" ? "importando…" : "Arraste um vídeo"}
-          </p>
-          <p className="text-[9px] text-zinc-600">ou clique para escolher</p>
-        </div>
-        <input ref={entrada} type="file" accept="video/*" className="hidden"
-          onChange={(e) => importar(e.target.files?.[0])} />
-      </div>
-
-      <div className="min-h-0 flex-1 overflow-y-auto p-2">
-        <h3 className="mb-1.5 px-1 text-[10px] font-semibold uppercase
-          tracking-[.14em] text-zinc-500">Projetos</h3>
-        {lista.length === 0 && (
-          <p className="px-1 text-[10px] text-zinc-600">nenhum ainda</p>
-        )}
-        {lista.map((p) => (
-          <div key={p.id} className="group relative">
-            <button onClick={() => abrir(p.id)}
-              className={`mb-1 w-full rounded-md border px-2 py-1.5 text-left transition
-                ${projeto?.id === p.id
-                  ? "border-emerald-500/60 bg-emerald-500/10"
-                  : "border-transparent hover:bg-zinc-800"}`}>
-              <p className="truncate text-[11px] text-zinc-200">{p.nome}</p>
-              <p className="font-mono text-[9px] text-zinc-600">
-                {p.video?.duracao?.toFixed(1)}s · {p.video?.largura}×{p.video?.altura}
-              </p>
-              <div className="mt-1 flex gap-1">
-                {[["proxy", "P"], ["transcricao", "T"], ["galeria", "G"], ["render", "R"]]
-                  .map(([k, s]) => (
-                    <span key={k} title={k}
-                      className={`grid h-3 w-3 place-items-center rounded-sm text-[7px]
-                        ${p.etapas?.[k] ? "bg-emerald-500/80 text-zinc-950"
-                          : "bg-zinc-800 text-zinc-600"}`}>{s}</span>
-                  ))}
-              </div>
-            </button>
-            <button title="remover projeto"
-              onClick={async (e) => {
-                e.stopPropagation();
-                if (!confirm(`Remover o projeto "${p.nome}"? O vídeo original vai junto.`)) return;
-                await api.apagar(p.id);
-                setLista(await api.projetos());
-              }}
-              className="absolute right-1 top-1 hidden rounded p-1 text-zinc-500
-                hover:bg-red-500/20 hover:text-red-300 group-hover:block">
-              <Ic.Lixeira t={11} />
-            </button>
-          </div>
-        ))}
-      </div>
-    </aside>
+    <div onDragOver={(e) => { e.preventDefault(); setSobre(true); }}
+      onDragLeave={() => setSobre(false)}
+      onDrop={(e) => { e.preventDefault(); setSobre(false); importar(e.dataTransfer.files?.[0]); }}
+      onClick={() => entrada.current?.click()}
+      className={`grid cursor-pointer place-items-center rounded-r2 border border-dashed p-4 text-center transition
+        ${sobre ? "border-emerald-400 bg-emerald-500/10" : "border-zinc-700 hover:border-zinc-500"}`}>
+      <Ic.Upload t={18} className="mb-1 text-zinc-500" />
+      <p className="text-[11px] text-zinc-300">{ocupado === "importar" ? "importando…" : "Arraste um vídeo (abre como projeto novo)"}</p>
+      <p className="text-[11px] text-zinc-600">ou clique para escolher</p>
+      <input ref={entrada} type="file" accept="video/*" className="hidden"
+        onChange={(e) => { importar(e.target.files?.[0]); e.target.value = ""; }} />
+    </div>
   );
 }
-
 
 /** Ouve Esc enquanto um modal esta aberto. Na fase de captura, para ganhar
  *  dos atalhos do editor (que ignoram teclas com modal aberto). */

@@ -93,6 +93,12 @@ async function comecar() {
       '{display:none!important;visibility:hidden!important}';
     document.documentElement.appendChild(css);
     document.body.style.overflow = "visible";
+    // barra de menu fixa/grudada (imirante.com, 12/10/2026): cobria o titulo
+    // na hora do print. Tudo o que fica preso na tela sai do quadro.
+    for (const e of document.querySelectorAll("body *")) {
+      const p = getComputedStyle(e).position;
+      if (p === "fixed" || p === "sticky") e.style.setProperty("display", "none", "important");
+    }
   })()` });
 
   // o bloco do titulo: h1 (+ subtitulo logo abaixo), com folga
@@ -113,7 +119,7 @@ async function comecar() {
       if (!/^(H2|H3|P|DIV|SPAN)$/.test(n.tagName)) break;
       bottom = Math.max(bottom, nr.bottom + scrollY); left = Math.min(left, nr.left); right = Math.max(right, nr.right);
     }
-    const pad = 28;
+    const pad = 40;
     const x = Math.max(0, left - pad), y = Math.max(0, top - pad);
     return { x, y, width: Math.min(innerWidth - x, right - left + 2 * pad), height: Math.min(900, bottom - top + 2 * pad),
              titulo: h.innerText.trim().slice(0, 200) };

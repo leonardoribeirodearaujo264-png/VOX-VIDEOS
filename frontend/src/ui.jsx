@@ -35,7 +35,7 @@ export function Secao({ titulo, children, acao }) {
   return (
     <div className="border-b border-zinc-800 px-3 py-3">
       <div className="mb-2 flex items-center justify-between">
-        <h3 className="text-[10px] font-semibold uppercase tracking-[.14em] text-zinc-500">
+        <h3 className="text-[11px] font-semibold uppercase tracking-[.14em] text-zinc-500">
           {titulo}
         </h3>
         {acao}
@@ -75,7 +75,7 @@ export function Numero({ valor, aoMudar, min, max, passo = 1, sufixo = "" }) {
         className="w-16 rounded border border-zinc-700 bg-zinc-900 px-1.5 py-1
           text-right font-mono text-[11px] text-zinc-100 outline-none
           focus:border-emerald-500" />
-      {sufixo && <span className="text-[10px] text-zinc-500">{sufixo}</span>}
+      {sufixo && <span className="text-[11px] text-zinc-500">{sufixo}</span>}
     </div>
   );
 }
@@ -127,7 +127,7 @@ export function SeletorCor({ valor, aoMudar }) {
           bg-zinc-900 px-1.5 py-1 hover:border-zinc-600">
         <span className="h-4 w-4 rounded-sm border border-white/25"
           style={{ background: "#" + hex }} />
-        <span className="font-mono text-[10px] text-zinc-400">{hex}</span>
+        <span className="font-mono text-[11px] text-zinc-400">{hex}</span>
         <Ic.Baixo t={11} />
       </button>
       {aberto && (
@@ -153,7 +153,7 @@ export function SeletorCor({ valor, aoMudar }) {
               className="w-full rounded border border-zinc-700 bg-zinc-950 px-1.5 py-1
                 font-mono text-[11px] text-zinc-200 outline-none focus:border-emerald-500" />
           </div>
-          <p className="mt-1 text-[9px] text-zinc-600">Personalizada</p>
+          <p className="mt-1 text-[11px] text-zinc-600">Personalizada</p>
         </div>
       )}
     </div>
@@ -194,4 +194,31 @@ export function tempo(s, comFrames = false, fps = 30) {
   return comFrames
     ? `${p(h)}:${p(m)}:${p(seg)}:${p(f)}`
     : `${p(m)}:${p(seg)}`;
+}
+
+
+/** Estados de carregando / vazio / erro, iguais em toda tela.
+ *  `tipo`: "carregando" (barra opcional com `fracao` 0..1), "vazio" (titulo +
+ *  frase + acao opcional) ou "erro" (motivo + acao). */
+export function Estado({ tipo = "vazio", titulo, children, acao, aoAcao, fracao, className = "" }) {
+  const cor = tipo === "erro" ? "border-red-900/60 bg-red-950/30 text-red-200"
+    : tipo === "carregando" ? "border-zinc-800 bg-zinc-900/60 text-zinc-300"
+      : "border-dashed border-zinc-700 bg-transparent text-zinc-400";
+  return (
+    <div className={`rounded-r2 border p-3 text-[11px] leading-relaxed ${cor} ${className}`} data-estado={tipo}>
+      {titulo && <p className="mb-0.5 text-[12px] font-semibold text-zinc-100">{titulo}</p>}
+      {children && <div>{children}</div>}
+      {tipo === "carregando" && (
+        <div className="mt-2 h-1 overflow-hidden rounded-full bg-zinc-800">
+          <div className={`h-full bg-emerald-400 ${fracao == null ? "w-1/3 animate-pulse" : "transition-all"}`}
+            style={fracao != null ? { width: `${Math.round(fracao * 100)}%` } : undefined} />
+        </div>
+      )}
+      {acao && (
+        <button onClick={aoAcao} className="mt-2 rounded-r1 border border-zinc-700 px-2 py-1 text-[11px] text-zinc-200 hover:border-emerald-500 hover:text-emerald-300">
+          {acao}
+        </button>
+      )}
+    </div>
+  );
 }

@@ -17,48 +17,42 @@ PRECOS = {
 }
 MODELO_PRINCIPAL = "claude-opus-5-5"
 MODELO_PESQUISA = "claude-sonnet-5-5"
-TETO_PADRAO_USD = 2.00
+TETO_PADRAO_USD = 3.00           # a edicao automatica medida custou ~0,76
 DOLAR_EM_REAL = 5.5           # so para mostrar; a cobranca e em dolar
 
 
-def tokens_aprox(texto: str) -> int:
-    # ~3,5 caracteres por token em portugues; medido com count_tokens em
-    # transcricoes do proprio produto (D-longo: 22 254 chars -> 6,2-7,9k)
-    return max(1, int(len(texto or "") / 3.5))
+# Medido em 12/10/2026 (agente independente, claude-opus-5-5, i5-3470):
+#   edicao automatica de 35 s ......... US$ 0,76 (33 turnos, 17 min)
+#   edicao automatica de 5 min ........ US$ 0,75 (15 min; o agente escolheu 1 de 9 gravacoes)
+#   ajustes pelo chat ................. US$ 0,41 a 0,49 (inclusive "volta para a anterior")
+# O custo e dominado pelo contexto (skills, guia, conversa), nao pela duracao.
+EDICAO_USD = (0.60, 1.20)
+AJUSTE_USD = (0.30, 0.70)
+PALAVRAS_AUTOMATICO = ("automatic", "edita esse", "edita o video", "edita o vídeo", "edicao completa",
+                       "edição completa", "do zero")
 
 
-def estimar(palavras: list[dict], pedido: str = "", turnos: int = 8) -> dict:
-    """Estimativa GROSSEIRA e declarada como tal.
-
-    Cada turno reenvia o contexto inteiro (sistema + catalogo + transcricao
-    + historico), entao a entrada cresce com o numero de turnos. O cache de
-    prompt costuma cortar isso por 3-5x, mas a estimativa nao conta com
-    ele: melhor errar para cima.
-    """
-    base = 9000                                # sistema + catalogo de ferramentas
-    transcricao = tokens_aprox(" ".join(w.get("text") or "" for w in palavras))
-    # Video longo: o agente chama um ajudante por trecho de ~7 min e da mais
-    # voltas. Medido em 10/10/2026 num video de 30 min: 30 turnos e
-    # US$ 2,14 contra 8 turnos previstos (US$ 0,66). Acima de 10 min a
-    # conta cresce 6 turnos por trecho de 7 min.
+def estimar(palavras: list[dict], pedido: str = "", tem_versao: bool = False) -> dict:
+    """Faixa medida, declarada como estimativa. Primeira edicao (ou pedido de
+    edicao completa) custa a faixa de edicao; com versao entregue, a de ajuste.
+    Video longo (acima de 10 min) soma 15% a cada 10 min a mais de fala."""
+    p = (pedido or "").lower()
+    completa = (not tem_versao) or any(k in p for k in PALAVRAS_AUTOMATICO)
+    lo, hi = EDICAO_USD if completa else AJUSTE_USD
     dur = max((float(w.get("end") or 0) for w in palavras), default=0.0)
     if dur > 600:
-        turnos = turnos + 6 * int((dur - 600) // 420 + 1)
-    entrada_por_turno = base + transcricao + tokens_aprox(pedido) + 1500
-    saida_por_turno = 700
-    pi, po = PRECOS[MODELO_PRINCIPAL]
-    sem_cache = round((entrada_por_turno * turnos * pi + saida_por_turno * turnos * po) / 1e6, 3)
-    com_cache = round(sem_cache / 4.0, 3)
-    return {"minimo_usd": com_cache, "maximo_usd": sem_cache,
-            "minimo_brl": round(com_cache * DOLAR_EM_REAL, 2),
-            "maximo_brl": round(sem_cache * DOLAR_EM_REAL, 2),
-            "tokens_transcricao": transcricao, "turnos": turnos,
+        fator = 1 + 0.15 * ((dur - 600) / 600.0)
+        lo, hi = lo * fator, hi * fator
+    lo, hi = round(lo, 2), round(hi, 2)
+    return {"minimo_usd": lo, "maximo_usd": hi,
+            "minimo_brl": round(lo * DOLAR_EM_REAL, 2), "maximo_brl": round(hi * DOLAR_EM_REAL, 2),
+            "tipo": "edicao" if completa else "ajuste",
             "modelo": MODELO_PRINCIPAL, "teto_usd": TETO_PADRAO_USD,
-            "aviso": "estimativa; o valor real aparece no fim da rodada e no "
-                     "contador de Configuracao"}
+            "aviso": "estimativa pelos custos medidos; o valor real aparece no fim da rodada e no "
+                     "contador de Configuração"}
 
 
-def registrar(arquivo: Path, resultado) -> dict:
+def registrar(arquivo: Path, resultado, custo: float | None = None) -> dict:
     """Grava o custo medido (ResultMessage do SDK) no mesmo registro do chat,
     para o contador de Configuracao somar tudo num lugar so."""
     uso = resultado.usage or {}
@@ -70,7 +64,9 @@ def registrar(arquivo: Path, resultado) -> dict:
                           + int(uso.get("cache_creation_input_tokens") or 0),
         "tokens_saida": int(uso.get("output_tokens") or 0),
         "segundos": round((resultado.duration_ms or 0) / 1000.0, 1),
-        "custo": resultado.total_cost_usd,
+        # `custo` = so desta rodada (o SDK acumula na conversa retomada)
+        "custo": resultado.total_cost_usd if custo is None else custo,
+        "custo_acumulado_conversa": resultado.total_cost_usd,
         "turnos": resultado.num_turns,
         "por_modelo": resultado.model_usage or {},
     }

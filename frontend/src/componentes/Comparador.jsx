@@ -56,7 +56,7 @@ export default function Comparador({ versoes, previas, urlPrevia, atual,
         <span className="text-[12px] font-semibold text-zinc-100">
           Três edições do mesmo vídeo
         </span>
-        <span className="text-[10px] text-zinc-500">
+        <span className="text-[11px] text-zinc-500">
           {rodando ? "tocando em sincronia" : "pausado"} · escolha uma para aplicar
         </span>
         <div className="flex-1" />
@@ -94,7 +94,7 @@ export default function Comparador({ versoes, previas, urlPrevia, atual,
                   {v.nome}
                 </span>
               </div>
-              <p className="mt-2 line-clamp-3 text-[10px] leading-relaxed text-zinc-500">
+              <p className="mt-2 line-clamp-3 text-[11px] leading-relaxed text-zinc-500">
                 {v.descricao}
               </p>
               <Botao variante={sel ? "normal" : "forte"} icone={sel ? Ic.Ok : Ic.Camada}

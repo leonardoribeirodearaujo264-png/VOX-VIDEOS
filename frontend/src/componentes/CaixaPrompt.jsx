@@ -29,7 +29,7 @@ export default function CaixaPrompt({ aoInterpretar, aoAplicar, resultado,
     <div className="space-y-2 border-b border-zinc-800 p-3">
       <div className="flex items-center gap-1.5">
         <Ic.Faisca t={12} className="text-emerald-400" />
-        <h3 className="text-[10px] font-semibold uppercase tracking-[.14em] text-zinc-500">
+        <h3 className="text-[11px] font-semibold uppercase tracking-[.14em] text-zinc-500">
           Editar escrevendo
         </h3>
       </div>
@@ -57,12 +57,12 @@ export default function CaixaPrompt({ aoInterpretar, aoAplicar, resultado,
 
       {resultado && resultado.entendido?.length > 0 && (
         <div className="rounded-md border border-emerald-500/40 bg-emerald-950/40 p-2.5">
-          <p className="mb-1.5 text-[10px] font-semibold text-emerald-300">
+          <p className="mb-1.5 text-[11px] font-semibold text-emerald-300">
             Entendi isto — confira antes de aplicar:
           </p>
           <ul className="space-y-0.5">
             {resultado.entendido.map((x, i) => (
-              <li key={i} className="flex gap-1.5 text-[10px] text-zinc-300">
+              <li key={i} className="flex gap-1.5 text-[11px] text-zinc-300">
                 <Ic.Ok t={10} className="mt-0.5 shrink-0 text-emerald-400" />
                 {x}
               </li>
@@ -75,10 +75,10 @@ export default function CaixaPrompt({ aoInterpretar, aoAplicar, resultado,
 
       {resultado && resultado.entendido?.length === 0 && (
         <div className="rounded-md border border-amber-500/40 bg-amber-950/40 p-2.5">
-          <p className="text-[10px] leading-relaxed text-amber-200">
+          <p className="text-[11px] leading-relaxed text-amber-200">
             Não reconheci nenhum ajuste nessa frase.
           </p>
-          <p className="mt-1 text-[10px] leading-relaxed text-amber-200/70">
+          <p className="mt-1 text-[11px] leading-relaxed text-amber-200/70">
             Isto aqui não é um modelo de linguagem: ele procura pedidos
             concretos (estilo, cor, tamanho, posição, silêncio, zoom, ruído,
             fundo, marca). Pedidos abertos como "deixa mais emocionante" ele
@@ -92,7 +92,7 @@ export default function CaixaPrompt({ aoInterpretar, aoAplicar, resultado,
           {EXEMPLOS.map((ex) => (
             <button key={ex} onClick={() => setTexto(ex)}
               className="block w-full truncate rounded px-1.5 py-1 text-left
-                text-[10px] text-zinc-600 transition hover:bg-zinc-800 hover:text-zinc-400">
+                text-[11px] text-zinc-600 transition hover:bg-zinc-800 hover:text-zinc-400">
               {ex}
             </button>
           ))}
