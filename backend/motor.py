@@ -934,6 +934,12 @@ def filtro_audio(p: dict, blocos: list[list[float]] | None,
     pos.append("alimiter=limit=0.891:level=false")
     pos.append("aresample=%d" % sr)
 
+    a1 = (p.get("trilhas") or {}).get("A1") or {}
+    if a1.get("desvinculada"):
+        # sem o envelope das emendas da V1: aqui cada trecho traz o proprio fade
+        pos_d = [x for x in pos if x != env]
+        return filtro_audio_trechos(p, faixas, dur, pos_d, sr)
+
     if not faixas:
         return "[0:a]" + ",".join(pos) + "[a]"
 
@@ -955,6 +961,69 @@ def filtro_audio(p: dict, blocos: list[list[float]] | None,
     # com os quadros do video. Se algum filtro adiante encurtar por conta
     # propria, o `-shortest` ainda termina no video.
     partes.append("[corte]%s,apad[a]" % ",".join(pos))
+    return ";".join(partes)
+
+
+def filtro_audio_trechos(p: dict, faixas: list, dur: float, pos: list[str],
+                         sr: int = 48000) -> str:
+    """A1 desvinculada (CONTRATO-VERSAO-MAO.md, secao 4): o audio sai SO dos
+    `audio_trechos` -- {t0, t1 (FONTE), em (SAIDA), volume, fade_in, fade_out}.
+
+    Cada trecho: corte por amostra na fonte, volume, fades e `adelay` ate o
+    `em`. Uma base muda do tamanho EXATO da saida (soma das faixas da V1, ou
+    o video inteiro) entra primeiro no `amix` com duration=first: e ela que
+    fixa o comprimento, e buraco entre trechos vira silencio. normalize=0
+    para o amix nao dividir o volume pelo numero de entradas. A mesma regra
+    roda no preview (frontend/src/audio_trechos.js, `tocarEm`).
+    """
+    v = p.get("video") or {}
+    total = sum(b - a for a, b in faixas) if faixas else int(round(dur * sr))
+    total = max(1, int(total))
+    trechos = []
+    for t in p.get("audio_trechos") or []:
+        try:
+            t0 = max(0.0, float(t.get("t0") or 0))
+            t1 = min(float(t.get("t1") or 0), dur) if dur else float(t.get("t1") or 0)
+            em = max(0.0, float(t.get("em") or 0))
+        except (TypeError, ValueError):
+            continue
+        a, b = int(round(t0 * sr)), int(round(t1 * sr))
+        ini = int(round(em * sr))
+        if b - a < 1 or ini >= total:
+            continue
+        b = min(b, a + (total - ini))      # nada passa do fim da saida
+        trechos.append((a, b, ini, t))
+
+    entrada = ["aresample=%d" % sr]
+    atraso = float(v.get("audio_inicio") or 0)
+    if atraso > 0.0005:
+        entrada.append("adelay=%.3f:all=1" % (atraso * 1000.0))
+    n = len(trechos)
+    partes = ["[0:a]%s,asplit=%d%s" % (",".join(entrada), n + 1,
+                                       "".join("[c%d]" % i for i in range(n + 1)))]
+    # base muda: o proprio audio a volume 0, completado e cortado no total
+    partes.append("[c0]volume=0,apad,atrim=end_sample=%d,asetpts=N/SR/TB[b]" % total)
+    for i, (a, b, ini, t) in enumerate(trechos):
+        n_am = b - a
+        len_s = n_am / sr
+        f = ["atrim=start_sample=%d:end_sample=%d" % (a, b), "asetpts=N/SR/TB"]
+        vol = t.get("volume")
+        vol = 1.0 if vol is None else max(0.0, min(2.0, float(vol)))
+        if abs(vol - 1.0) > 1e-6:
+            f.append("volume=%.4f" % vol)
+        fi = max(0.0, min(len_s, float(t.get("fade_in") or 0)))
+        fo = max(0.0, min(len_s - fi, float(t.get("fade_out") or 0)))
+        if fi > 0.0005:
+            f.append("afade=t=in:st=0:d=%.4f" % fi)
+        if fo > 0.0005:
+            f.append("afade=t=out:st=%.4f:d=%.4f" % (len_s - fo, fo))
+        if ini > 0:
+            # adelay em AMOSTRAS (sufixo S): exato como o atrim
+            f.append("adelay=%dS:all=1" % ini)
+        partes.append("[c%d]%s[t%d]" % (i + 1, ",".join(f), i))
+    partes.append("[b]%samix=inputs=%d:duration=first:dropout_transition=0:"
+                  "normalize=0[mix]" % ("".join("[t%d]" % i for i in range(n)), n + 1))
+    partes.append("[mix]%s,apad[a]" % ",".join(pos))
     return ";".join(partes)
 
 

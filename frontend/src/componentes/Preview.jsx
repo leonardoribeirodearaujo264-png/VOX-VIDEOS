@@ -5,6 +5,7 @@ import CaixaTransformacao from "./CaixaTransformacao.jsx";
 import { estado as estadoAnim, estiloCss, normalizar as normalizarAnim } from "../animacao.js";
 import { avisarGlobal } from "../avisos.js";
 import * as T from "../tempo.js";
+import * as AT from "../audio_trechos.js";
 import { modoDoQuadro } from "../layout.js";
 import { IconeBotao, Selecao, tempo } from "../ui.jsx";
 import {
@@ -148,6 +149,39 @@ export default function Preview({
   const dur = projeto?.video?.duracao || 0;
   const fps = projeto?.video?.fps || 30;
   const cortes = projeto?.cortes;
+
+  // ---------------------------------------- A1 desvinculada (contrato §4)
+  // Cada quadro: instante da SAÍDA -> `tocarEm` -> {fonteT, volume} ou null.
+  // null = silêncio. Busca só quando o <audio> desgarra mais de 0,12 s (cada
+  // busca é um estalo); volume acima de 100% fica em 100% no preview, porque
+  // o <audio> não passa de 1 -- a exportação aplica o ganho inteiro.
+  const a1Solto = !!projeto?.trilhas?.A1?.desvinculada;
+  const audioTrechos = projeto?.audio_trechos;
+  const audioA1 = useRef(null);
+  useEffect(() => {
+    const a = audioA1.current;
+    const v = elVideo;
+    if (!a1Solto || !a || !v) return;
+    let vivo = true;
+    let id = null;
+    const passo = () => {
+      if (!vivo) return;
+      const tS = T.fonteParaSaida(v.currentTime, cortes, dur);
+      const r = tS == null ? null : AT.tocarEm(audioTrechos || [], tS);
+      if (!r || !tocando) {
+        a.volume = 0;
+        if (!a.paused) a.pause();
+      } else {
+        if (Math.abs(a.currentTime - r.fonteT) > 0.12) a.currentTime = r.fonteT;
+        a.volume = Math.max(0, Math.min(1, r.volume));
+        if (a.paused) a.play().catch(() => {});
+      }
+      if (tocando) id = requestAnimationFrame(passo);
+    };
+    passo();
+    return () => { vivo = false; if (id) cancelAnimationFrame(id); a.pause(); };
+  }, [a1Solto, audioTrechos, elVideo, tocando, cortes, dur]);
+
   useEffect(() => {
     const v = elVideo;
     if (!v || !tocando) return;
@@ -362,7 +396,10 @@ export default function Preview({
                 <div data-faixa="dividida" className="pointer-events-none absolute left-0 top-0 w-full"
                   style={{ height: `${Number(divisao.altura) * 100}%`, background: `#${(divisao.cor || "0B0B0F").replace("#", "")}` }} />
               )}
-              <video ref={guardarVideo} src={urlVideo} playsInline preload="auto" muted={!!mudo}
+              {/* A1 desvinculada: o som sai deste <audio>, guiado por
+                  `tocarEm` (mesma regra da exportação); o <video> fica mudo */}
+              {a1Solto && <audio ref={audioA1} src={urlVideo} preload="auto" muted={!!mudo} data-a1-audio />}
+              <video ref={guardarVideo} src={urlVideo} playsInline preload="auto" muted={!!mudo || a1Solto}
                 style={{ ...estiloZoom(estadoZoom(projeto, tempoAtual)),
                   ...((divisao && !compondo) ? estiloPessoaDividida(enqDiv) : {}),
                   ...((divisao && !compondo && estadoZoom(projeto, tempoAtual).z !== 1)

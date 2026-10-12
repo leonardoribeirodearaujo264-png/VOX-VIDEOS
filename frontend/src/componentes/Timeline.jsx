@@ -5,6 +5,8 @@ import { montarBlocos } from "../legenda.js";
 import { trechos as fatiar } from "../cortes.js";
 import { assinaturas, novidades } from "../aovivo.js";
 import MenuAdicionar from "./MenuAdicionar.jsx";
+import * as AT from "../audio_trechos.js";
+import * as T from "../tempo.js";
 
 // Trilhas mais altas: com 44/30/26 as tres ficavam espremidas num notebook
 // e a de legenda encostava na borda da janela.
@@ -80,6 +82,8 @@ function useTiraEOnda(api, pid, proxyPronto) {
 export default function Timeline({
   projeto, preset, palavras, tempoAtual, aoMudarTempo, cortes, aoMudarCortes,
   selecao, aoSelecionar, ops, menu, api, trilhas, aoMudarTrilhas, aoSoltar, aoMais,
+  // aoMudarAudio({audio_trechos, trilhas}): patch da trilha A1 desvinculada
+  aoMudarAudio,
 }) {
   const faixa = useRef(null);
   const [larg, setLarg] = useState(900);
@@ -147,6 +151,103 @@ export default function Timeline({
 
   const mudarTrilha = (nome, campo) => aoMudarTrilhas?.({ ...tr, [nome]: { ...tr[nome], [campo]: !tr[nome][campo] } });
 
+  // ------------------------------------------- A1 desvinculada (contrato §4)
+  // A timeline mostra o tempo da FONTE; os trechos de áudio vivem no tempo da
+  // SAÍDA (`em`). As conversões passam por tempo.js, as mesmas do preview.
+  const desvinculada = !!tr.A1.desvinculada;
+  const audioTr = projeto?.audio_trechos || [];
+  const durSaida = T.duracaoSaida(cortes, dur);
+  const [selA, setSelA] = useState(null);           // id do trecho de áudio
+  const [arrasteA, setArrasteA] = useState(null);   // {id, x0, em0, em}
+  const trechoSel = audioTr.find((t) => t.id === selA) || null;
+  const tSaidaCursor = T.fonteParaSaida(tempoAtual, cortes, dur);
+  const podeCortarA = desvinculada && tSaidaCursor != null
+    && !!AT.cortarEm(audioTr, tSaidaCursor);
+  const mudarAudio = (lista, trilhasNovas = tr) =>
+    aoMudarAudio?.({ audio_trechos: lista, trilhas: trilhasNovas });
+  const alternarVinculo = () => {
+    if (!desvinculada) {
+      // nasce igual aos cortes da V1: nada muda no som até a pessoa mexer
+      mudarAudio(AT.desvincular(cortes, dur), { ...tr, A1: { ...tr.A1, desvinculada: true } });
+    } else {
+      mudarAudio(audioTr, { ...tr, A1: { ...tr.A1, desvinculada: false } });
+      setSelA(null);
+    }
+  };
+  const cortarAudio = () => {
+    if (!podeCortarA) return;
+    mudarAudio(AT.cortarEm(audioTr, tSaidaCursor));
+  };
+  const apagarAudio = () => {
+    if (!desvinculada || !trechoSel) return;
+    mudarAudio(AT.apagar(audioTr, trechoSel.id));
+    setSelA(null);
+  };
+  // ref com as ações atuais: o atalho de teclado não reinscreve a cada render
+  const acoesA = useRef({});
+  acoesA.current = { alternarVinculo, cortarAudio, apagarAudio, pronto: !!aoMudarAudio };
+  useEffect(() => {
+    // fase de CAPTURA: roda antes do atalho do App (S = dividir V1,
+    // Delete = excluir corte) e o impede de agir junto
+    const tecla = (e) => {
+      const alvo = e.target;
+      if (alvo && (alvo.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(alvo.tagName))) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || !acoesA.current.pronto) return;
+      const k = e.key.toLowerCase();
+      let f = null;
+      if (k === "u" && !e.shiftKey) f = acoesA.current.alternarVinculo;
+      else if (k === "s" && e.shiftKey) f = acoesA.current.cortarAudio;
+      else if ((k === "delete" || k === "backspace") && e.shiftKey) f = acoesA.current.apagarAudio;
+      if (!f) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      f();
+    };
+    window.addEventListener("keydown", tecla, true);
+    return () => window.removeEventListener("keydown", tecla, true);
+  }, []);
+
+  // arrastar um trecho de áudio na horizontal (só grava ao soltar: um patch)
+  useEffect(() => {
+    if (!arrasteA) return;
+    const m = (e) => {
+      const em = arrasteA.em0 + (e.clientX - arrasteA.x0) / px;
+      const l = AT.mover(audioTr, arrasteA.id, em, durSaida);
+      setArrasteA((a) => a && { ...a, em: l.find((t) => t.id === a.id)?.em ?? a.em0 });
+    };
+    const u = () => {
+      const a = arrasteA;
+      setArrasteA(null);
+      if (a && Math.abs(a.em - a.em0) > 1e-4) mudarAudio(AT.mover(audioTr, a.id, a.em, durSaida));
+    };
+    window.addEventListener("mousemove", m);
+    window.addEventListener("mouseup", u);
+    return () => {
+      window.removeEventListener("mousemove", m);
+      window.removeEventListener("mouseup", u);
+    };
+  }, [arrasteA, audioTr, px, durSaida]);
+
+  /** Pedaços na régua da FONTE de um trecho de áudio: a saída [em, fim]
+   *  atravessa os cortes da V1, então vira um pedaço por corte. Cada pedaço
+   *  leva o tempo da FONTE DO ÁUDIO (para desenhar a onda certa). */
+  const pedacosA = (t) => {
+    const em = arrasteA?.id === t.id ? arrasteA.em : t.em;
+    const fim = em + (t.t1 - t.t0);
+    const out = [];
+    let acc = 0;
+    for (const [a, b] of T.trechos(cortes, dur)) {
+      const s0 = Math.max(em, acc);
+      const s1 = Math.min(fim, acc + (b - a));
+      if (s1 - s0 > 1e-4) {
+        out.push({ x0: a + (s0 - acc), x1: a + (s1 - acc),
+                   f0: t.t0 + (s0 - em), f1: t.t0 + (s1 - em) });
+      }
+      acc += b - a;
+    }
+    return out;
+  };
+
   // soltar um item da biblioteca: entra no instante do ponto onde caiu
   const soltar = (e) => {
     const bruto = e.dataTransfer?.getData("application/x-vox-item");
@@ -213,6 +314,62 @@ export default function Timeline({
             title="Volta o vídeo inteiro, sem cortes"
             className="rounded-r1 border border-zinc-700 px-2 py-1 text-[11px]
               text-zinc-400 hover:bg-zinc-800 disabled:opacity-30">Limpar cortes</button>
+        )}
+        {/* A1: áudio solto da V1 (contrato §4) */}
+        {projeto?.video?.tem_audio && aoMudarAudio && (
+          <div className="ml-1 flex items-center gap-1 border-l border-zinc-800 pl-2" data-a1-barra>
+            <button onClick={alternarVinculo}
+              title={desvinculada
+                ? "Volta o áudio a seguir os cortes do vídeo (U)"
+                : "Solta o áudio do vídeo para cortar, mover e ajustar à parte (U)"}
+              className={`rounded-r1 border px-2 py-1 text-[11px] transition
+                ${desvinculada ? "border-violet-400/60 bg-violet-500/15 text-violet-200 hover:bg-violet-500/25"
+                  : "border-zinc-700 bg-zinc-800/70 text-zinc-300 hover:bg-zinc-700"}`}>
+              {desvinculada ? "Vincular áudio" : "Desvincular áudio"}
+            </button>
+            {desvinculada && (
+              <>
+                <button onClick={cortarAudio} disabled={!podeCortarA}
+                  title={podeCortarA ? "Cortar áudio no cursor (Shift+S)"
+                    : "Ponha o cursor dentro de um trecho de áudio para cortar (Shift+S)"}
+                  className="rounded-r1 border border-zinc-700 bg-zinc-800/70 px-2 py-1
+                    text-[11px] text-zinc-300 transition hover:bg-zinc-700 disabled:opacity-30">
+                  Cortar áudio</button>
+                <button onClick={apagarAudio} disabled={!trechoSel}
+                  title={trechoSel ? "Apagar trecho de áudio: vira silêncio (Shift+Delete)"
+                    : "Clique num trecho da trilha A1 para apagar (Shift+Delete)"}
+                  className="rounded-r1 border border-zinc-700 bg-zinc-800/70 px-2 py-1
+                    text-[11px] text-zinc-300 transition hover:bg-zinc-700 disabled:opacity-30">
+                  Apagar áudio</button>
+                {trechoSel && (
+                  <>
+                    <label className="flex items-center gap-1 text-[11px] text-zinc-400"
+                      title="Volume do trecho selecionado (0% a 200%)">
+                      Vol
+                      <input type="range" min={0} max={2} step={0.05} value={trechoSel.volume ?? 1}
+                        onChange={(e) => mudarAudio(AT.volume(audioTr, trechoSel.id, Number(e.target.value)))}
+                        className="w-20 accent-violet-400" data-a1-volume />
+                      <span className="w-9 font-mono">{Math.round((trechoSel.volume ?? 1) * 100)}%</span>
+                    </label>
+                    <label className="flex items-center gap-1 text-[11px] text-zinc-400"
+                      title="Fade de entrada do trecho, em segundos">
+                      Entrada
+                      <input type="number" min={0} step={0.1} value={trechoSel.fade_in || 0}
+                        onChange={(e) => mudarAudio(AT.fades(audioTr, trechoSel.id, Number(e.target.value), null))}
+                        className="w-12 rounded border border-zinc-700 bg-zinc-900 px-1 text-zinc-200" data-a1-fade-in />
+                    </label>
+                    <label className="flex items-center gap-1 text-[11px] text-zinc-400"
+                      title="Fade de saída do trecho, em segundos">
+                      Saída
+                      <input type="number" min={0} step={0.1} value={trechoSel.fade_out || 0}
+                        onChange={(e) => mudarAudio(AT.fades(audioTr, trechoSel.id, null, Number(e.target.value)))}
+                        className="w-12 rounded border border-zinc-700 bg-zinc-900 px-1 text-zinc-200" data-a1-fade-out />
+                    </label>
+                  </>
+                )}
+              </>
+            )}
+          </div>
         )}
         <span className="font-mono text-[11px] text-zinc-500">
           cursor em {tempoAtual.toFixed(2)}s
@@ -303,7 +460,25 @@ export default function Timeline({
 
             {/* A1: a onda do audio da fonte, cortada como o video */}
             <Trilha altura={ALTURA.A1} className={tr.A1.muda ? "opacity-40" : ""}>
-              {projeto?.video?.tem_audio ? faixas.map((c) => (
+              {projeto?.video?.tem_audio && desvinculada ? audioTr.flatMap((t) =>
+                pedacosA(t).map((pd, j) => (
+                  <div key={t.id + ":" + j} data-a1-trecho={t.id}
+                    title={`Áudio ${t.t0.toFixed(2)}s–${t.t1.toFixed(2)}s da fonte · arraste para mover`}
+                    onMouseDown={(e) => {
+                      e.stopPropagation();
+                      setSelA(t.id);
+                      if (e.button === 0) setArrasteA({ id: t.id, x0: e.clientX, em0: t.em, em: t.em });
+                    }}
+                    className={`absolute top-0 h-full cursor-grab overflow-hidden rounded border
+                      bg-violet-950/60 active:cursor-grabbing
+                      ${selA === t.id ? "border-emerald-400 ring-1 ring-emerald-400"
+                        : "border-violet-300/70 hover:border-violet-200"}`}
+                    style={{ left: emX(pd.x0), width: Math.max(2, emX(pd.x1 - pd.x0)),
+                             opacity: 0.5 + 0.5 * Math.min(1, t.volume ?? 1) }}>
+                    {/* a onda é da FONTE DO ÁUDIO (f0..f1), não da V1 */}
+                    {onda && <Onda onda={onda} inicio={pd.f0} fim={pd.f1} px={px} altura={ALTURA.A1 - 2} />}
+                  </div>
+                ))) : projeto?.video?.tem_audio ? faixas.map((c) => (
                 <div key={c.id} className="absolute top-0 h-full overflow-hidden rounded border
                   border-violet-400/40 bg-violet-950/60"
                   style={{ left: emX(c.inicio), width: Math.max(2, emX(c.fim - c.inicio)) }}>
