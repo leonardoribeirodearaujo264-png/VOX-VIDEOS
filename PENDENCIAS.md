@@ -2,6 +2,17 @@
 
 ## Agente independente (aceitação de 12/10/2026)
 
+**Rodada rápida (12/10/2026, noite).** Edição automática de 35 s: de 17 min /
+US$ 0,76 para 8,5 min / US$ 0,50 (medido). Ainda abertas:
+- **Meta de 6 min não atingida.** O render final ainda leva ~3,5 min
+  (imagem 117 s + legenda queimada à parte 95 s). Próximo passo: queimar a
+  legenda no mesmo passo e gravar sem_legenda junto (split no ffmpeg).
+- **Custo do ajuste simples (Sonnet, sessão nova) é estimativa**: ~US$ 0,09
+  pela conta; falta medir num ajuste real.
+- **Correção da legenda escolheu o plural** ("saídas temporárias"); a fala
+  é ambígua no áudio. Confirmar com a cliente qual forma prefere.
+- **Cards de resultado da pesquisa** continuam sem teste real.
+
 Encontradas no teste de aceitação do novo "Editar com IA"
 (`_relatorios/agente-independente-2026-10-12/`). As que travavam a entrega
 já foram corrigidas; estas ficam abertas.
