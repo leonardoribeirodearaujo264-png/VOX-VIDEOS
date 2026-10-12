@@ -1062,3 +1062,17 @@ fila escrevia entre as duas e o `ok` se perdia de novo, medido em 12/10 com
 quando algo em memória ainda está pendente (o agente lia `fila` para sempre
 e achava que o render tinha travado). Teste: `test_acerto_de_cache_nao_e_
 perdido_por_um_contexto_de_chat_com_estado_velho` (falha no código antigo).
+
+### Empacotador e os `.pth` (2026-10-12)
+
+`empacotar.py` cortava todo `.pth` de `site-packages` (um `.pth` órfão de
+pacote removido imprime erro em toda execução). Mas o `pywin32.pth` é parte
+do pywin32 — é ele que põe `win32/`, `win32/lib/` e `pythonwin/` no
+`sys.path` — e o `mcp` do Claude Agent SDK importa `pywintypes` ao carregar:
+sem o `.pth`, o backend não subia **dentro do pacote** (a esteira v1.2.0
+parou em "Montar o pacote"; o `conferir.py` de dentro do pacote pegou). Regra
+nova: sai só o `.pth` de pacote cortado (`distutils-precedence.pth` do
+setuptools e os de `SEM_USO`); o resto fica. Teste em `test_instalacao.py`.
+Lição: o dev tem o `.pth`, o pacote não — toda dependência nova precisa ser
+provada pelo `empacotar.py --completo --sem-build --licenca-exemplo` local
+(3 min), que roda a conferência dentro do pacote.

@@ -225,14 +225,67 @@ def main() -> int:
         pid = proj["id"]
         diz("importado: projeto %s (HTTP %d)" % (pid, st), st == 200)
 
-        # --- edita: legenda e um elemento ---
-        st, t = pedir("%s/api/projetos/%s/auto" % (base, pid), {},
-                      metodo="POST")
-        r = esperar_tarefa(base, t["id"])
-        if r.get("estado") not in ("ok", "concluida"):
-            diz("a edicao automatica falhou: %s" % r.get("erro"), False)
+        # --- Remotion e OBRIGATORIO para a edicao automatica (decisao da
+        # cliente, Etapa 4): numa instalacao limpa o /auto recusa com 409 e
+        # o motivo. So depois de ativar e que a edicao automatica roda.
+        try:
+            pedir("%s/api/projetos/%s/auto" % (base, pid), {}, metodo="POST")
+            diz("sem Remotion a edicao automatica deveria recusar (409) e nao recusou", False)
             return 1
-        diz("edicao automatica concluida", True)
+        except urllib.error.HTTPError as ex:
+            motivo = ""
+            try:
+                motivo = json.loads(ex.read().decode("utf-8", "replace")).get("detail", "")
+            except Exception:
+                pass
+            diz("sem Remotion a edicao automatica recusa (HTTP %d): %s" % (ex.code, str(motivo)[:70]),
+                ex.code == 409 and "Remotion" in str(motivo))
+
+        remotion_ok = False
+        # --- motion graphics (Remotion): instala ANTES da edicao automatica ---
+        if a.remotion:
+            # O instalador NAO traz o Remotion. Aqui se prova o caminho
+            # inteiro que o cliente percorre: sem ativar nada existe; ativar
+            # baixa e instala (download real, ~220 MB, podado para ~450 MB).
+            _, e = pedir(base + "/api/remotion/estado")
+            diz("Remotion antes de ativar: pronto=%s faltam=%s" % (e["pronto"], e["faltam"]),
+                e["pronto"] is False and "node" in e["faltam"])
+            _, cat = pedir(base + "/api/projetos/%s/chat" % pid)
+            nomes = {f["nome"] for f in cat.get("ferramentas", [])}
+            diz("sem Remotion, o chat nao oferece adicionar_motion",
+                "adicionar_motion" not in nomes)
+            try:
+                pedir(base + "/api/remotion/ativar", {"aceito": False}, metodo="POST")
+                diz("ativar sem aceite foi aceito (nao devia)", False)
+            except urllib.error.HTTPError as ex:
+                diz("ativar sem aceite e recusado (HTTP %d)" % ex.code, ex.code == 400)
+            st, t = pedir(base + "/api/remotion/ativar", {"aceito": True}, metodo="POST")
+            t0 = time.time()
+            r = esperar_tarefa(base, t["id"], limite=1800)
+            diz("instalacao do Remotion: %s em %.0fs (%s)"
+                % (r.get("estado"), time.time() - t0,
+                   (r.get("resultado") or {}).get("tamanho_mb", "?") if r.get("estado") == "ok" else r.get("erro")),
+                r.get("estado") == "ok")
+            if r.get("estado") == "ok":
+                _, e = pedir(base + "/api/remotion/estado")
+                diz("Remotion pronto (Node %s)" % e.get("node"), e["pronto"] is True)
+                remotion_ok = bool(e["pronto"])
+
+        # --- edita: legenda e um elemento ---
+        if remotion_ok:
+            st, t = pedir("%s/api/projetos/%s/auto" % (base, pid), {},
+                          metodo="POST")
+            r = esperar_tarefa(base, t["id"])
+            if r.get("estado") not in ("ok", "concluida"):
+                diz("a edicao automatica falhou: %s" % r.get("erro"), False)
+                return 1
+            diz("edicao automatica concluida (com Remotion)", True)
+        else:
+            # sem --remotion (ou instalacao falhou): a legenda entra a mao,
+            # como a pessoa faria pela aba Legenda; o resto do teste segue
+            pedir("%s/api/projetos/%s" % (base, pid),
+                  {"legenda": {"estilo": "01-reels-impacto", "ajustes": {}, "ativa": True}}, metodo="PATCH")
+            diz("edicao automatica pulada (sem Remotion); legenda aplicada a mao", True)
 
         _, p = pedir("%s/api/projetos/%s" % (base, pid))
         # ESQUEMA DO ELEMENTO. As chaves sao `icone`, `t0` e `t1` -- e o que
@@ -266,56 +319,31 @@ def main() -> int:
             el.get("icone") == "calendar" and el.get("t0") == 1.0)
         diz("formato 16:9 aplicado", p.get("formato") == "16:9")
 
-        # --- motion graphics (Remotion), opcional ---
-        # O instalador NAO traz o Remotion. Aqui se prova o caminho inteiro
-        # que o cliente percorre: sem ativar nada existe; ativar baixa e
-        # instala (download real, ~220 MB); um titulo entra na fila e sai
-        # renderizado; a exportacao o inclui; desativar apaga tudo.
-        if a.remotion:
-            _, e = pedir(base + "/api/remotion/estado")
-            diz("Remotion antes de ativar: pronto=%s faltam=%s" % (e["pronto"], e["faltam"]),
-                e["pronto"] is False and "node" in e["faltam"])
+        # --- motion graphics (Remotion): um titulo entra na fila e sai renderizado ---
+        if a.remotion and remotion_ok:
             _, cat = pedir(base + "/api/projetos/%s/chat" % pid)
             nomes = {f["nome"] for f in cat.get("ferramentas", [])}
-            diz("sem Remotion, o chat nao oferece adicionar_motion",
-                "adicionar_motion" not in nomes)
-            try:
-                pedir(base + "/api/remotion/ativar", {"aceito": False}, metodo="POST")
-                diz("ativar sem aceite foi aceito (nao devia)", False)
-            except urllib.error.HTTPError as ex:
-                diz("ativar sem aceite e recusado (HTTP %d)" % ex.code, ex.code == 400)
-            st, t = pedir(base + "/api/remotion/ativar", {"aceito": True}, metodo="POST")
+            diz("com Remotion, o chat oferece adicionar_motion", "adicionar_motion" in nomes)
+            st, m = pedir(base + "/api/projetos/%s/motion" % pid,
+                          {"tipo": "titulo", "texto": "TESTE DE FUMACA", "subtexto": "VOX",
+                           "t0": 0.5, "t1": 3.5, "entrada": "pop"}, metodo="POST")
+            diz("titulo entrou na fila: %s" % m.get("resumo"), st == 200)
             t0 = time.time()
-            r = esperar_tarefa(base, t["id"], limite=1800)
-            diz("instalacao do Remotion: %s em %.0fs (%s)"
-                % (r.get("estado"), time.time() - t0,
-                   (r.get("resultado") or {}).get("tamanho_mb", "?") if r.get("estado") == "ok" else r.get("erro")),
-                r.get("estado") == "ok")
-            if r.get("estado") == "ok":
-                _, e = pedir(base + "/api/remotion/estado")
-                diz("Remotion pronto (Node %s)" % e.get("node"), e["pronto"] is True)
-                _, cat = pedir(base + "/api/projetos/%s/chat" % pid)
-                nomes = {f["nome"] for f in cat.get("ferramentas", [])}
-                diz("com Remotion, o chat oferece adicionar_motion", "adicionar_motion" in nomes)
-                st, m = pedir(base + "/api/projetos/%s/motion" % pid,
-                              {"tipo": "titulo", "texto": "TESTE DE FUMACA", "subtexto": "VOX",
-                               "t0": 0.5, "t1": 3.5, "entrada": "pop"}, metodo="POST")
-                diz("titulo entrou na fila: %s" % m.get("resumo"), st == 200)
-                t0 = time.time()
-                fim_fila = time.time() + 600
-                estado_m = None
-                while time.time() < fim_fila:
-                    _, lista = pedir(base + "/api/projetos/%s/motion" % pid)
-                    estado_m = (lista["motion"] or [{}])[-1]
-                    if estado_m.get("estado") in ("ok", "falhou"):
-                        break
-                    time.sleep(2)
-                diz("render do titulo de 3 s: %s em %.0fs %s"
-                    % (estado_m.get("estado"), time.time() - t0, estado_m.get("erro") or ""),
-                    estado_m.get("estado") == "ok")
-                _, p = pedir("%s/api/projetos/%s" % (base, pid))
-                arq = (p.get("motion") or [{}])[-1].get("arquivo")
-                diz("webm do motion gravado no projeto: %s" % arq, bool(arq))
+            fim_fila = time.time() + 600
+            estado_m = None
+            while time.time() < fim_fila:
+                _, lista = pedir(base + "/api/projetos/%s/motion" % pid)
+                estado_m = (lista["motion"] or [{}])[-1]
+                if estado_m.get("estado") in ("ok", "falhou"):
+                    break
+                time.sleep(2)
+            diz("render do titulo de 3 s: %s em %.0fs %s"
+                % (estado_m.get("estado"), time.time() - t0, estado_m.get("erro") or ""),
+                estado_m.get("estado") == "ok")
+            _, p = pedir("%s/api/projetos/%s" % (base, pid))
+            arq = (p.get("motion") or [{}])[-1].get("arquivo")
+            diz("webm do motion gravado no projeto: %s" % arq, bool(arq))
+
 
         # --- exporta ---
         if a.chave:

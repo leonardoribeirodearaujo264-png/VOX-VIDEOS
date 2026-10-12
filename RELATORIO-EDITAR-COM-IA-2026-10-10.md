@@ -1005,9 +1005,16 @@ com camada atrás; 3ª — cache da fila e "atrás" ilegível; cada uma está em
   (`_referencias/analise`) se perdeu** — o que ela decidiu está em
   `ARQUITETURA.md`, nos presets e no `_referencias/README.md` novo; refazê-la
   é uma sessão própria. Lição registrada: nunca `rm -rf` em worktree.
-- **Esteira:** o YuNet vinha do `raw.githubusercontent`, que entrega o
-  ponteiro LFS (131 bytes) e derrubava a etapa; passou para o endpoint
-  `media.githubusercontent` (commit `570d347`, tag `v1.2.0` movida para ele).
+- **Esteira (duas causas, lidas pelo log da Actions):** (1) o YuNet vinha
+  do `raw.githubusercontent`, que entrega o ponteiro LFS (131 bytes) e
+  derrubava a v1.1.0 e a 1ª v1.2.0; passou para `media.githubusercontent`
+  (`570d347`). (2) Em "Montar o pacote" o `conferir.py` de dentro do pacote
+  acusou `ModuleNotFoundError: pywintypes`: o `mcp` (Claude Agent SDK)
+  importa `pywintypes` na carga e o pywin32 só entra no `sys.path` pelo
+  `pywin32.pth`, que o `empacotar.py` cortava com todos os `.pth`. Agora só
+  saem os `.pth` de pacote cortado; reproduzido e provado localmente, teste
+  que falha no código antigo (`678ddcc`, **v1.2.1** — mesmo conteúdo da
+  1.2.0).
 
 ## Checklist de 5 minutos
 
