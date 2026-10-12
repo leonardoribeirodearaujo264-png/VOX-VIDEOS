@@ -3,8 +3,8 @@ import * as Ic from "../icones.jsx";
 /** As bibliotecas do editor, na ordem do trilho da esquerda. */
 export const BIBLIOTECAS = [
   { id: "midia", nome: "Mídia", icone: Ic.Midia, dica: "Vídeo, formato, edição automática e B-roll" },
-  { id: "motion", nome: "Motion", icone: Ic.Motion, dica: "Títulos, contadores, listas, destaques e transições animados" },
-  { id: "cards", nome: "Cards", icone: Ic.Cartao, dica: "Cards de notícia e manchete" },
+  { id: "motion", nome: "Motion", icone: Ic.Motion, dica: "Os motions do vídeo e pedir um novo à IA" },
+  { id: "cards", nome: "Cards", icone: Ic.Cartao, dica: "Os cards do vídeo e pedir um novo à IA" },
   { id: "texto", nome: "Texto", icone: Ic.Texto, dica: "Título, lower third e o @ do perfil" },
   { id: "legendas", nome: "Legendas", icone: Ic.Legenda, dica: "Estilo da legenda e transcrição" },
   { id: "audio", nome: "Áudio", icone: Ic.Audio, dica: "Voz, silêncios e ritmo dos cortes" },

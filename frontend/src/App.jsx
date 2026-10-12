@@ -1216,7 +1216,10 @@ export default function App() {
                         bloqueio={remotion?.pronto === false ? (remotion.bloqueio || remotion.motivo) : null}
                         aoInstalar={() => setPrimeiraAbertura(true)}
                         aoPesquisarNoticia={() => abrirGaveta("agente", { texto: "Pesquisa notícias sobre o assunto do vídeo e me mostra" })}
-                        aoPrint
+                        projeto={projeto} edicao={versaoIA ? (edicaoIA || { camadas: [] }) : null}
+                        aoIr={(t, chave) => { setTocando(false); setTempoAtual(t); if (chave) setSelecao(chave); }}
+                        aoIrVersao={(t) => { setTempoVersao(t); setAlvoVersao({ t, em: Date.now() }); }}
+                        aoPedirIA={(texto) => abrirGaveta("agente", { texto })}
                         catalogo={catalogoMotion.catalogo} carregando={catalogoMotion.carregando}
                         erro={catalogoMotion.erro} aoTentarDeNovo={catalogoMotion.recarregar} />
                       {biblioteca === "motion" && (
