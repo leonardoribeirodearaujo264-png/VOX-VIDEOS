@@ -32,6 +32,7 @@ import { BarraModoMao, BarraVersoes, PlayerVersao, TimelineVersao, prepararModoM
 import PainelPropriedades from "./componentes/PainelPropriedades.jsx";
 import { caixaLegenda, encaixar as encaixarCamada, uniao as uniaoRosto } from "./arranjo.js";
 import { ModalExportar, ModalProgresso, escolherExportacao } from "./componentes/ModalExportar.jsx";
+import { AvisoProjetoAntigo } from "./componentes/AvisoProjetoAntigo.jsx";
 import * as Cortes from "./cortes.js";
 import { FUNDO_PADRAO } from "./composicao.js";
 
@@ -359,6 +360,19 @@ export default function App() {
       const p = await api.criar(arquivo);
       setLista(await api.projetos());
       await abrir(p.id);
+      if (p.aviso_iphone) {
+        avisar(p.aviso_iphone);
+        // a conversão do vídeo do iPhone segue numa tarefa: a barra de
+        // progresso de sempre mostra o andamento e o projeto é relido no fim
+        const tid = typeof p.tarefa === "string" ? p.tarefa : p.tarefa?.id;
+        if (tid) {
+          setOcupado("importar");
+          const t = await acompanhar(tid, setTarefa);
+          setTarefa(null);
+          if (t.estado === "erro") throw new Error(t.erro);
+          await abrir(p.id);
+        }
+      }
       avisar("vídeo importado");
     } catch (e) {
       avisar("importação falhou: " + e.message, "erro");
@@ -1014,6 +1028,16 @@ export default function App() {
     setTocando(false); setSelecao(null); setTempoVersao(0); setAlvoVersao(null); setVersaoIA(v);
   }, []);
 
+  const abrirProjetoOriginal = useCallback(async (info) => {
+    if (!info?.projeto) return;
+    try {
+      await abrir(info.projeto);
+      if (info.versao) escolherVersaoIA(info.versao);
+    } catch (e) {
+      avisar("não consegui abrir o projeto original: " + e.message, "erro");
+    }
+  }, [abrir, escolherVersaoIA, avisar]);
+
   const aoVersoesIA = useCallback((lista, nova) => {
     setVersoesIA(lista || []);
     if (nova) escolherVersaoIA(nova);
@@ -1328,6 +1352,7 @@ export default function App() {
                     aoFechar={() => setComparando(false)} />
                 ) : (
                   <div className="relative flex min-w-0 flex-1 flex-col">
+                    <AvisoProjetoAntigo info={projeto.projeto_antigo_mao} aoAbrir={abrirProjetoOriginal} />
                     <BarraVersoes versoes={versoesIA} atual={versaoIA} base={projeto.modo_mao?.base}
                       aoEscolher={escolherVersaoIA}
                       aoEditor={() => setVersaoIA(null)} aoAjustar={ajustarAMao} ajustando={ajustandoIA} />
@@ -1461,11 +1486,12 @@ export default function App() {
       )}
       {modal === "exportar" && (
         <ModalExportar projeto={projeto} capacidades={caps} versao={versaoIA}
+          duracaoVersao={versoesIA.find((v) => v.versao === versaoIA)?.duracao ?? edicaoIA?.duracao_saida}
           aoFechar={() => setModal(null)}
           aoExportar={(opc) => exportar(opc)} />
       )}
       {modal === "progresso" && (
-        <ModalProgresso tarefa={tarefa} projeto={projeto}
+        <ModalProgresso tarefa={tarefa} projeto={projeto} versao={versaoIA}
           aoFechar={() => { setModal(null); setTarefa(null); }}
           aoAbrirPasta={() => api.abrirPasta(projeto.id)}
           aoNova={() => { setModal("exportar"); setTarefa(null); }} />

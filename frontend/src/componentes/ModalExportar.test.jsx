@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { ModalExportar, ModalProgresso, escolherExportacao, rotuloExportado, urlExportado } from "./ModalExportar.jsx";
+import {
+  ModalExportar, ModalProgresso, escolherExportacao, estimativaExportar, nomeArquivoExportado,
+  opcoesFps, rotuloExportado, salvarComo, tituloExportando, urlExportado,
+} from "./ModalExportar.jsx";
+import { AvisoProjetoAntigo } from "./AvisoProjetoAntigo.jsx";
 import { BarraModoMao, sairDoModoMao, versaoMaisNova } from "./VersaoIA.jsx";
 
 const PROJ = { id: "p1", nome: "Meu vídeo", formato: "9:16" };
@@ -76,5 +80,86 @@ describe("sair do modo à mão", () => {
     expect(r.aviso).toBeNull();
     expect(r.mostrar).toBe("v1");
     expect(versaoMaisNova([])).toBeNull();
+  });
+});
+
+describe("opções de exportação", () => {
+  const modal = (props) => renderToStaticMarkup(
+    <ModalExportar aoFechar={() => {}} aoExportar={() => {}} {...props} />);
+
+  it("FPS padrão é o original; qualidade padrão é Alta (CRF 20)", () => {
+    const h = modal({ projeto: { ...PROJ, video: { fps: 29.97, duracao: 30 } } });
+    expect(h).toMatch(/<option value="" selected="">Original \(30\)<\/option>/);
+    expect(h).toMatch(/<option value="alta" selected="">Alta \(CRF 20\)<\/option>/);
+    for (const r of ["Máxima (CRF 18)", "Média", "Rápida"]) expect(h).toContain(r);
+    expect(h).not.toContain("libx264");
+  });
+
+  it("60 só aparece quando o original tem 60 quadros", () => {
+    expect(opcoesFps({ video: { fps: 30 } }).map((o) => o.v)).not.toContain("60");
+    expect(opcoesFps({ video: { fps: 59.94 } }).map((o) => o.v)).toContain("60");
+    expect(modal({ projeto: { ...PROJ, video: { fps: 30 } } })).not.toContain('value="60"');
+    const h60 = modal({ projeto: { ...PROJ, video: { fps: 60 } } });
+    expect(h60).toContain("Original (60)");
+    expect(h60).toContain('value="60"');
+  });
+
+  it("estimativa antes de exportar", () => {
+    expect(estimativaExportar(30, null)).toBe("cerca de 3 min");
+    expect(estimativaExportar(30, { tempo_por_segundo: 1 })).toBe("menos de 1 min");
+    expect(estimativaExportar(61, { tempo_por_segundo: 1 })).toBe("cerca de 2 min");
+    const h = modal({ projeto: { ...PROJ, video: { fps: 30, duracao: 100 } }, versao: "v3", duracaoVersao: 20,
+      capacidades: { tempo_por_segundo: 6, aviso_cliente: "Seu computador tem placa de vídeo." } });
+    expect(h).toContain("cerca de 2 min");
+    expect(h).toContain("Seu computador tem placa de vídeo.");
+    expect(modal({ projeto: PROJ })).toContain("Este computador vai usar o processador");
+  });
+
+  it("título Exportando: v3 antes e durante", () => {
+    expect(tituloExportando("v3", PROJ)).toBe("Exportando: v3");
+    expect(tituloExportando(null, { ...PROJ, modo_mao: { base: "v2" } })).toBe("Exportando: edição à mão");
+    expect(tituloExportando(null, PROJ)).toBe("Exportando: Meu vídeo");
+    expect(modal({ projeto: PROJ, versao: "v3" })).toContain("Exportando: v3");
+    const durante = renderToStaticMarkup(<ModalProgresso tarefa={{ estado: "rodando", etapas: [], progresso: 0.3 }}
+      projeto={PROJ} versao="v3" aoFechar={() => {}} />);
+    expect(durante).toContain("Exportando: v3");
+  });
+});
+
+describe("salvar como", () => {
+  it("o vídeo pronto tem Salvar como... no rodapé, ao lado de Abrir pasta", () => {
+    const h = renderToStaticMarkup(
+      <ModalProgresso tarefa={{ estado: "ok", resultado: { ...RESULTADO, versao: "v3" }, etapas: [] }}
+        projeto={PROJ} aoFechar={() => {}} aoAbrirPasta={() => {}} aoNova={() => {}} />);
+    const rodape = h.slice(h.indexOf("data-rodape-exportar"));
+    expect(rodape).toContain("Salvar como...");
+    expect(rodape.indexOf("Abrir pasta")).toBeLessThan(rodape.indexOf("Salvar como..."));
+    expect(rodape).toMatch(/download="Meu vídeo-v3.mp4"/);
+    expect(rodape).toContain("versoes/v3/final.mp4");
+  });
+
+  it("usa a janela de salvar quando existe e grava o MP4", async () => {
+    expect(nomeArquivoExportado({ versao: "v3" }, { nome: 'a/b:c' })).toBe("abc-v3.mp4");
+    const escrita = { write: vi.fn(), close: vi.fn() };
+    const janela = { showSaveFilePicker: vi.fn().mockResolvedValue({ createWritable: async () => escrita }) };
+    const blob = new Blob(["x"]);
+    const f = vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: true, blob: async () => blob });
+    expect(await salvarComo("/u.mp4", "n.mp4", janela)).toBe("salvo");
+    expect(janela.showSaveFilePicker.mock.calls[0][0].suggestedName).toBe("n.mp4");
+    expect(f).toHaveBeenCalledWith("/u.mp4");
+    expect(escrita.write).toHaveBeenCalledWith(blob);
+    expect(escrita.close).toHaveBeenCalled();
+    f.mockRestore();
+  });
+});
+
+describe("projeto antigo da edição à mão", () => {
+  it("mostra o aviso e o botão que abre o projeto original", () => {
+    const info = { projeto: "p9", versao: "v4", texto: "Esta edição continua no projeto Meu vídeo (v4)." };
+    const h = renderToStaticMarkup(<AvisoProjetoAntigo info={info} aoAbrir={() => {}} />);
+    expect(h).toContain("data-aviso-projeto-antigo");
+    expect(h).toContain(info.texto);
+    expect(h).toContain("Abrir no projeto original");
+    expect(renderToStaticMarkup(<AvisoProjetoAntigo info={null} />)).toBe("");
   });
 });
