@@ -38,7 +38,7 @@ cortar: o montador traduz para o tempo da saída.
 | `fundo` | `null` = fundo original. `cenario` (id do `vox cenarios`) ou `arquivo` (imagem em assets/). Recorta a pessoa (minutos sem GPU) |
 | `zoom` | `alternado`: troca o enquadramento de leve a cada emenda (esconde o corte). `lento`: aproximação contínua no vídeo todo. `trechos`: punch-in numa frase |
 | `audio` | normalizar loudness, reduzir ruído, melhorar voz |
-| `marca` | o @ da pessoa (opcional) |
+| `marca` | o @ da pessoa (opcional): `pos` = `sup-esq`/`sup-dir`/`inf-esq`/`inf-dir`, ou `x`,`y` (centro, fração da tela). "@ no topo" = `"x": 0.5, "y": 0.10` |
 
 Saída em `versoes/vN/`: `final.mp4`, `sem_legenda.mp4`, `legenda.ass`,
 `legenda.srt`, `palavras.json` (tempo da saída), `capa.jpg` e o
