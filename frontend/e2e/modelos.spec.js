@@ -61,13 +61,20 @@ test("galeria de modelos: miniatura animada, aplicar, salvar e apagar", async ({
   // so o meu tem "apagar"
   await expect(galeria.locator('[data-modelo="escritorio"]').getByText("apagar")).toBeVisible();
   await expect(card.getByText("apagar")).toHaveCount(0);
-  // aplicar: POST com o id e a tela adota o projeto devolvido (sem PATCH de volta)
+  // aplicar (Rodada 4): o clique pede ao editor pelo chat ("usa o modelo X")
+  // e gera versao nova; o app nao aplica mais o modelo com as proprias ferramentas
+  await page.route(`**/api/projetos/${PID}/agente**`, async (r) => {
+    if (r.request().method() === "POST" && r.request().url().endsWith("/agente")) {
+      pedidos.push({ agente: r.request().postDataJSON() });
+      return r.fulfill({ status: 200, contentType: "text/event-stream",
+        body: 'data: {"tipo": "fim", "uso": null, "versoes": []}\n\n' });
+    }
+    return r.fulfill({ status: 200, contentType: "application/json",
+      body: JSON.stringify({ mensagens: [], ativa: false, versoes: [] }) });
+  });
   await card.locator("button").first().click();
-  await expect(page.getByText(/modelo Notícia Urgente aplicado/)).toBeVisible();
-  expect(pedidos.find((x) => x.aplicar)?.aplicar).toEqual({ nome: "noticia-urgente" });
-  await page.waitForTimeout(900);
-  expect(pedidos.filter((x) => x.patch).length).toBe(0);
-  await expect(card).toHaveClass(/border-emerald-400/);
+  await expect.poll(() => pedidos.find((x) => x.agente)?.agente?.texto).toBe("usa o modelo Notícia Urgente");
+  expect(pedidos.some((x) => x.aplicar)).toBe(false);
   // salvar como meu modelo
   await galeria.locator('[data-campo="nome-modelo"]').fill("Escritório 2");
   await galeria.getByText("Salvar como meu modelo").click();

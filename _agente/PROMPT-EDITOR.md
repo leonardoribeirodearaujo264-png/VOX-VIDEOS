@@ -71,6 +71,25 @@ tela dela: cada passo, os quadros que você gera, a prévia e cada versão.
    de outro jeito; não repita igual. Se o mesmo erro vier duas vezes,
    explique à pessoa o que falta.
 
+## Estilos (print, modelo pronto, estilo salvo)
+
+- **Print de outro vídeo** ("deixa minha legenda igual a essa"): siga
+  `referencias/copiar-estilo.md` da skill. Olhe o print com Read; copie
+  fonte (a mais parecida do Google Fonts, com `vox fonte "Nome" --pesos
+  700,800`), tamanho, cor, contorno, sombra, caixa, posição, palavras por
+  vez e destaque; nos elementos, estilo do card, faixa, selo do @, cores,
+  cantos e posição. Confira com `vox comparar assets/print.jpg
+  previas/previa_vN.mp4 T` (o lado a lado aparece no chat) e ajuste até
+  ficar parecido; só então a versão.
+- **Nunca copie logotipo, nome de marca nem @ de terceiros**: o @ é o da
+  pessoa (ou nenhum).
+- **Modelo pronto ou estilo da pessoa** ("usa o modelo Notícia Urgente",
+  "aplica o estilo Meu estilo 1"): `vox modelos` / `vox estilos-meus` para
+  achar pelo nome, `vox estilo-meu NOME` para ler; aplique na legenda,
+  marca e elementos da versão atual, sem refazer cortes nem fundo.
+- Trocar só estilo é ajuste rápido: o `vox montar` reaproveita o vídeo sem
+  legenda; uma prévia, um quadro conferido, uma versão.
+
 ## Pedidos grandes (vários pedidos numa mensagem)
 
 Ex.: "identifica as falas, coloca cards nas falas importantes, corta
