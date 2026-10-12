@@ -94,6 +94,7 @@ export default function App() {
   const [estilos, setEstilos] = useState([]);
   const [presets, setPresets] = useState([]);
   const [modelos, setModelos] = useState(null);
+  const [meusEstilos, setMeusEstilos] = useState([]);
   const [lista, setLista] = useState([]);
   const [projeto, setProjeto] = useState(null);
   const [palavras, setPalavras] = useState([]);
@@ -1009,6 +1010,22 @@ export default function App() {
     if (pedido) setPedidoIA({ ...pedido, em: Date.now() });
   }, []);
 
+  // ---------------------------------------------------- meus estilos ----
+  const recarregarMeusEstilos = useCallback(() => {
+    api.estilosMeus().then((d) => setMeusEstilos(d.estilos || [])).catch(() => { });
+  }, []);
+  useEffect(() => {
+    if (biblioteca === "modelos") recarregarMeusEstilos();
+  }, [biblioteca, recarregarMeusEstilos]);
+  const salvarMeuEstilo = useCallback(async (versao, nome) => {
+    if (!projeto?.id || !versao) return;
+    try {
+      const e = await api.salvarEstilo(projeto.id, versao, nome);
+      avisar(`Estilo '${e.nome || nome}' salvo`);
+      recarregarMeusEstilos();
+    } catch (e) { avisar("não consegui salvar o estilo: " + e.message, "erro"); }
+  }, [projeto?.id, avisar, recarregarMeusEstilos]);
+
   // ---------------------------------------------- versoes do agente ----
   useEffect(() => {
     if (!projeto?.id) return;
@@ -1308,13 +1325,14 @@ export default function App() {
                         <BloqueioRemotion estado={remotion} aoInstalar={() => setPrimeiraAbertura(true)} className="mb-2" />
                       )}
                       <GaleriaModelos modelos={modelos} estilos={estilos} atual={projeto.modelo}
-                        ocupado={ocupado}
-                        aoAplicar={async (m) => {
+                        ocupado={ocupado} meusEstilos={meusEstilos} miniaturaEstilo={api.miniaturaEstiloMeu}
+                        // quem aplica modelo/estilo agora é o agente: abre o Editar com IA e já envia
+                        aoPedir={(texto) => abrirGaveta("agente", { texto, enviar: true })}
+                        aoApagarEstilo={async (e) => {
                           try {
-                            const r = await api.aplicarModelo(projeto.id, m.id);
-                            aplicarProjeto(r.projeto); registrar(r.projeto); setSujo(false);
-                            avisar(r.resumo);
-                          } catch (e) { avisar("não consegui aplicar o modelo: " + e.message, "erro"); }
+                            await api.apagarEstiloMeu(e.id);
+                            recarregarMeusEstilos(); avisar(`estilo "${e.nome}" apagado`);
+                          } catch (err) { avisar("não consegui apagar: " + err.message, "erro"); }
                         }}
                         aoSalvar={async (nome) => {
                           try {
@@ -1358,7 +1376,8 @@ export default function App() {
                     <AvisoProjetoAntigo info={projeto.projeto_antigo_mao} aoAbrir={abrirProjetoOriginal} />
                     <BarraVersoes versoes={versoesIA} atual={versaoIA} base={projeto.modo_mao?.base}
                       aoEscolher={escolherVersaoIA}
-                      aoEditor={() => setVersaoIA(null)} aoAjustar={ajustarAMao} ajustando={ajustandoIA} />
+                      aoEditor={() => setVersaoIA(null)} aoAjustar={ajustarAMao} ajustando={ajustandoIA}
+                      aoSalvarEstilo={salvarMeuEstilo} />
                     {!versaoIA && (
                       <BarraModoMao modo={projeto.modo_mao} aoSalvar={salvarMao} salvando={salvandoMao}
                         aoSair={sairModoMao} saindo={saindoMao} />

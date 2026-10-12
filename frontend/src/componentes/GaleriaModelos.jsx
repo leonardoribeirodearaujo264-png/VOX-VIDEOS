@@ -6,13 +6,21 @@ import { ehChave, estiloPalavra, estilosDoPreset } from "../legenda.js";
 const L_CARD = 150;   // largura do card, em px (a mesma da galeria de estilos)
 const PALAVRAS_PADRAO = ["assim", "fica", "a", "legenda"];
 
-/** Galeria de modelos de edicao, com miniatura ANIMADA: cada card e um
- *  quadro esquematico (fundo do tema, titulo no estilo do motion padrao, a
- *  legenda desenhada pelo MESMO codigo do preview com a palavra ativa
- *  andando, o @ no estilo do modelo e um elemento pulsando). Nao e um render:
- *  e a identidade visual do modelo em movimento, para escolher sem adivinhar.
+/** O pedido que o clique num card manda ao Editar com IA: quem aplica o
+ *  visual agora é o agente (ele lê o modelo/estilo e entrega uma versão). */
+export function pedidoDoCard(tipo, nome) {
+  return tipo === "meu" ? `aplica o estilo ${nome}` : `usa o modelo ${nome}`;
+}
+
+/** Galeria de modelos em duas seções: "Prontos" (os modelos do VOX, com
+ *  miniatura ANIMADA: fundo do tema, título no estilo do motion padrão, a
+ *  legenda desenhada pelo MESMO código do preview, o @ e um elemento
+ *  pulsando) e "Meus estilos" (o visual de uma versão que a pessoa guardou,
+ *  com a capa da versão). Clicar em qualquer um abre o Editar com IA e já
+ *  envia o pedido de aplicar.
  */
-export default function GaleriaModelos({ modelos, estilos, atual, aoAplicar, aoSalvar, aoApagar, ocupado }) {
+export default function GaleriaModelos({ modelos, estilos, meusEstilos, atual, aoPedir, aoSalvar, aoApagar,
+  aoApagarEstilo, miniaturaEstilo, ocupado }) {
   const [passo, setPasso] = useState(0);
   const [nome, setNome] = useState("");
   useEffect(() => {
@@ -25,13 +33,15 @@ export default function GaleriaModelos({ modelos, estilos, atual, aoAplicar, aoS
     <div className="p-3" data-galeria="modelos">
       <p className="mb-2.5 text-[11px] leading-relaxed text-zinc-500">
         Um modelo troca só o visual: legenda, @, cores, fonte, zoom e animações.
-        Cortes e textos ficam. Clique para aplicar.
+        Cortes e textos ficam. Clique e o Editar com IA aplica.
       </p>
+      <h3 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-400" data-secao="prontos">Prontos</h3>
       <div className="grid grid-cols-2 gap-2.5">
         {modelos.map((m) => (
           <CartaoModelo key={m.id} modelo={m} preset={(estilos || []).find((e) => e.id === m.legenda)?.params}
             passo={passo} selecionado={atual === m.id} ocupado={ocupado}
-            aoAplicar={() => aoAplicar(m)} aoApagar={m.origem === "meu" ? () => aoApagar(m) : null} />
+            aoAplicar={() => aoPedir(pedidoDoCard("pronto", m.nome))}
+            aoApagar={m.origem === "meu" ? () => aoApagar(m) : null} />
         ))}
       </div>
       <div className="mt-3 flex items-center gap-1.5 border-t border-zinc-800 pt-3">
@@ -44,6 +54,40 @@ export default function GaleriaModelos({ modelos, estilos, atual, aoAplicar, aoS
           Salvar como meu modelo
         </Botao>
       </div>
+      <h3 className="mb-1.5 mt-4 text-[11px] font-semibold uppercase tracking-wide text-zinc-400" data-secao="meus-estilos">
+        Meus estilos
+      </h3>
+      {!meusEstilos?.length ? (
+        <p className="text-[11px] leading-relaxed text-zinc-500" data-meus-estilos-vazio>
+          Nenhum estilo salvo ainda. Escolha uma versão na barra de versões e clique em “Salvar como meu estilo”.
+        </p>
+      ) : (
+        <div className="grid grid-cols-2 gap-2.5">
+          {meusEstilos.map((e) => (
+            <div key={e.id} data-meu-estilo={e.id}
+              className="overflow-hidden rounded-lg border border-zinc-800 text-left transition hover:border-zinc-600">
+              <button onClick={() => aoPedir(pedidoDoCard("meu", e.nome))} className="block w-full text-left"
+                title={`Pede ao Editar com IA: ${pedidoDoCard("meu", e.nome)}`}>
+                <div className="relative bg-zinc-900" style={{ width: "100%", aspectRatio: "9/16" }}>
+                  {e.miniatura && miniaturaEstilo ? (
+                    <img src={miniaturaEstilo(e.id)} alt="" className="h-full w-full object-cover" />
+                  ) : (
+                    <span className="absolute inset-0 grid place-items-center text-[11px] text-zinc-500">sem capa</span>
+                  )}
+                </div>
+                <div className="px-2 py-1.5">
+                  <span className="block truncate text-[11px] font-semibold text-zinc-100">{e.nome}</span>
+                </div>
+              </button>
+              {aoApagarEstilo && (
+                <button onClick={() => aoApagarEstilo(e)}
+                  className="w-full border-t border-zinc-800 py-1 text-[11px] text-red-300 hover:bg-red-950"
+                  title="apagar este estilo">apagar</button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

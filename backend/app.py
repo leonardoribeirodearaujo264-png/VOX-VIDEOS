@@ -3118,6 +3118,53 @@ def agente_versao(pid: str, v: str):
     return json.loads((p / "edicao.json").read_text(encoding="utf-8"))
 
 
+# ------------------------------------------------------- meus estilos -----
+import meus_estilos  # noqa: E402
+
+
+@app.post("/api/projetos/{pid}/agente/salvar-estilo")
+def agente_salvar_estilo(pid: str, corpo: dict):
+    """Guarda o visual de uma versao (da IA ou a mao) como "meu estilo"."""
+    v = str((corpo or {}).get("versao") or "")
+    nome = str((corpo or {}).get("nome") or "").strip()
+    if not re.fullmatch(r"v\d{1,4}", v):
+        raise HTTPException(400, "versao invalida")
+    if not nome:
+        raise HTTPException(400, "de um nome ao estilo")
+    trab = agente_trabalho.pasta(proj_dir(_pid_agente(pid)))
+    p = trab / "versoes" / v
+    if not (p / "edicao.json").exists():
+        raise HTTPException(404, "versao %s nao existe" % v)
+    ed = json.loads((p / "edicao.json").read_text(encoding="utf-8"))
+    capa = p / "capa.jpg"
+    return meus_estilos.salvar(nome, ed, capa if capa.exists() else None, trabalho=trab)
+
+
+@app.get("/api/estilos-meus")
+def estilos_meus():
+    return {"estilos": meus_estilos.listar()}
+
+
+@app.get("/api/estilos-meus/{eid}/miniatura")
+def estilo_meu_miniatura(eid: str):
+    try:
+        f = meus_estilos.miniatura(eid)
+    except KeyError:
+        f = None
+    if not f:
+        raise HTTPException(404, "estilo sem miniatura")
+    return FileResponse(f, media_type="image/jpeg")
+
+
+@app.delete("/api/estilos-meus/{eid}")
+def estilo_meu_apagar(eid: str):
+    try:
+        meus_estilos.apagar(eid)
+    except KeyError:
+        raise HTTPException(404, "estilo nao encontrado")
+    return {"ok": True}
+
+
 # so estes tipos, so estas subpastas: o resto da pasta de trabalho (scripts,
 # entrada) nao sai pela rede
 _AGENTE_SUBPASTAS = ("versoes", "previas", "assets", "agente")

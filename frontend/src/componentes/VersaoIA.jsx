@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as Ic from "../icones.jsx";
 
 /**
@@ -19,8 +19,10 @@ export function rotuloVersao(v) {
   return v?.rotulo || v?.versao || "";
 }
 
-export function BarraVersoes({ versoes, atual, base, aoEscolher, aoEditor, aoAjustar, ajustando }) {
+export function BarraVersoes({ versoes, atual, base, aoEscolher, aoEditor, aoAjustar, ajustando, aoSalvarEstilo,
+  nomeInicial = null }) {
   if (!versoes?.length) return null;
+  const selecionada = atual || base;   // versão da IA tocando ou a versão à mão de onde o editor partiu
   return (
     <div className="flex shrink-0 items-center gap-1.5 border-b border-zinc-800 bg-zinc-900/80 px-3 py-1.5"
       data-barra-versoes>
@@ -45,6 +47,9 @@ export function BarraVersoes({ versoes, atual, base, aoEscolher, aoEditor, aoAju
         );
       })}
       <span className="flex-1" />
+      {selecionada && aoSalvarEstilo && (
+        <SalvarEstilo versao={selecionada} aoSalvar={aoSalvarEstilo} nomeInicial={nomeInicial} />
+      )}
       {atual && (
         <button onClick={() => aoAjustar(atual)} disabled={ajustando} data-ajustar-a-mao
           title="Abre esta versão no editor deste projeto: cortes, camadas, @ e legenda ficam editáveis"
@@ -57,6 +62,42 @@ export function BarraVersoes({ versoes, atual, base, aoEscolher, aoEditor, aoAju
         Editor
       </button>
     </div>
+  );
+}
+
+/** "Salvar como meu estilo": abre um campo para o nome e guarda o visual da
+ *  versão escolhida (nomeInicial != null já nasce com o campo aberto). */
+export function SalvarEstilo({ versao, aoSalvar, nomeInicial = null }) {
+  const [nome, setNome] = useState(nomeInicial);   // null = campo fechado
+  if (nome === null) {
+    return (
+      <button onClick={() => setNome("")} data-salvar-estilo
+        title={`Guarda o visual da ${versao} (legenda, @, cores, fontes, motion) para aplicar em outros vídeos`}
+        className="flex items-center gap-1 rounded-r1 border border-zinc-700 px-2 py-0.5 text-[12px] text-zinc-200 hover:border-emerald-700">
+        Salvar como meu estilo
+      </button>
+    );
+  }
+  const salvar = (e) => {
+    e?.preventDefault?.();
+    const n = nome.trim();
+    if (!n) return;
+    aoSalvar(versao, n);
+    setNome(null);
+  };
+  return (
+    <form className="flex items-center gap-1" data-form-estilo onSubmit={salvar}>
+      <input autoFocus value={nome} onChange={(e) => setNome(e.target.value)}
+        onKeyDown={(e) => { if (e.key === "Escape") setNome(null); }}
+        placeholder="nome do estilo" data-campo="nome-estilo" aria-label="nome do estilo"
+        className="w-36 rounded-r1 border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[12px] text-zinc-100 outline-none focus:border-emerald-500" />
+      <button type="submit" disabled={!nome.trim()} data-confirmar-estilo
+        className="rounded-r1 bg-emerald-700 px-2 py-0.5 text-[12px] text-white hover:bg-emerald-600 disabled:opacity-50">
+        Salvar
+      </button>
+      <button type="button" onClick={() => setNome(null)}
+        className="rounded-r1 px-1.5 py-0.5 text-[12px] text-zinc-400 hover:text-zinc-100">cancelar</button>
+    </form>
   );
 }
 

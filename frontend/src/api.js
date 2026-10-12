@@ -186,6 +186,13 @@ export const api = {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pid, nome, descricao }),
   }),
   apagarModelo: (mid) => j(`/api/modelos/${encodeURIComponent(mid)}`, { method: "DELETE" }),
+  // meus estilos: o visual de uma versão, guardado fora dos projetos
+  salvarEstilo: (pid, versao, nome) => j(`/api/projetos/${pid}/agente/salvar-estilo`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ versao, nome }),
+  }),
+  estilosMeus: () => j("/api/estilos-meus"),
+  miniaturaEstiloMeu: (eid) => `/api/estilos-meus/${encodeURIComponent(eid)}/miniatura`,
+  apagarEstiloMeu: (eid) => j(`/api/estilos-meus/${encodeURIComponent(eid)}`, { method: "DELETE" }),
   presets: () => j("/api/presets"),
   salvarPreset: (corpo) => j("/api/presets", {
     method: "POST",
