@@ -150,10 +150,15 @@ def _limpo(p: Path) -> bool:
         return False
     # Um .pth orfao de pacote removido faz o Python imprimir
     # ModuleNotFoundError em TODA execucao -- inclusive na primeira do
-    # cliente. Eles so servem para registrar pacote instalado por pip, que
-    # aqui nao existe.
+    # cliente. Por isso os .pth de pacote CORTADO (setuptools:
+    # distutils-precedence.pth) saem. Mas o .pth de pacote que FICA e
+    # parte dele: o pywin32 so e importavel pelo pywin32.pth (poe win32/,
+    # win32/lib/ e pythonwin/ no sys.path), e o `mcp` do Claude Agent SDK
+    # importa `pywintypes` na carga -- sem o .pth o backend nao subia dentro
+    # do pacote (esteira v1.2.0, 12/10/2026; o conferir.py pegou).
     if p.suffix == ".pth" and "site-packages" in p.parts:
-        return False
+        raiz = p.stem.split("-")[0].split(".")[0]
+        return not (p.name == "distutils-precedence.pth" or raiz in SEM_USO)
     # _python/Scripts/ sao atalhos de console criados pelo pip (tqdm.exe,
     # wheel.exe, uvicorn.exe...). O app nunca os chama -- ele importa os
     # modulos. Varios apontam para pacotes que o corte removeu, entao

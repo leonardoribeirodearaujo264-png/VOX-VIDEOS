@@ -365,3 +365,16 @@ def test_referencias_de_estilo_nunca_entram_no_pacote():
     assert empacotar._limpo(Path("_referencias") / "ref1.mp4") is False
     assert empacotar._limpo(Path("_referencias") / "analise" / "ref1.perfil.json") is False
     assert empacotar._limpo(Path("backend") / "app.py") is True
+
+
+def test_pth_do_pywin32_fica_no_pacote_e_o_do_setuptools_sai():
+    """Esteira v1.2.0 (12/10/2026): o pacote nao subia -- `mcp` importa
+    `pywintypes`, que so existe no sys.path pelo pywin32.pth; o empacotador
+    cortava TODOS os .pth. Fica o .pth de pacote que viaja; sai o de pacote
+    cortado."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    import empacotar
+    sp = Path("_python") / "Lib" / "site-packages"
+    assert empacotar._limpo(sp / "pywin32.pth") is True
+    assert empacotar._limpo(sp / "distutils-precedence.pth") is False
+    assert empacotar._limpo(sp / "pytest-9.1.1.pth") is False      # pacote cortado: .pth orfao sai
