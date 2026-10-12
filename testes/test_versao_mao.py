@@ -1,0 +1,144 @@
+"""Versao a mao (CONTRATO-VERSAO-MAO.md): edicao.json <-> editor, no MESMO projeto.
+
+    python -m pytest testes/test_versao_mao.py -q
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(RAIZ / "motor"))
+sys.path.insert(0, str(RAIZ / "backend"))
+
+from agente import sessao, trabalho, versao_mao  # noqa: E402
+
+
+def _base(tmp_path):
+    d = tmp_path / "Projetos" / "p1"
+    (d / "source").mkdir(parents=True)
+    (d / "captions").mkdir()
+    (d / "source" / "bruto.MOV").write_bytes(b"x" * 1000)
+    p = {"id": "p1", "nome": "teste", "formato": "9:16",
+         "video": {"arquivo": "bruto.MOV", "duracao": 35.4, "largura": 1080, "altura": 1920, "fps": 30}}
+    (d / "project.json").write_text(json.dumps(p), encoding="utf-8")
+    trab = trabalho.preparar(d, p)
+    (trab / "assets" / "card.webm").write_bytes(b"webm" * 50)
+    (trab / "assets" / "card.webm.props.json").write_text(json.dumps(
+        {"tipo": "card_noticia", "props": {"titulo": "Oi", "x": 0.5, "y": 0.3, "escala": 0.9}}), encoding="utf-8")
+    (trab / "assets" / "forum.jpg").write_bytes(b"jpg" * 30)
+    v = trab / "versoes" / "v3"
+    v.mkdir(parents=True)
+    (v / "final.mp4").write_bytes(b"mp4")
+    ed = {"versao": "v3", "pedido": "edita", "manter": [[0.0, 1.46], [2.18, 35.3]],
+          "legenda": {"estilo": "08-juridico-premium", "ajustes": {"y_pct": 74}},
+          "camadas": [{"tipo": "motion", "arquivo": "assets/card.webm", "t0": 5.8, "t1": 10.8,
+                       "rotulo": "card da notícia"},
+                      {"tipo": "imagem", "arquivo": "assets/forum.jpg", "t0": 14.0, "t1": 17.0,
+                       "x": 0.5, "y": 0.2, "largura": 0.6, "entrada": {"tipo": "deslizar_cima", "dur": 0.4}}],
+          "fundo": {"cenario": "escritorio-lounge", "desfoque": 4},
+          "zoom": {"alternado": True, "intensidade": 1.06, "lento": False, "trechos": []},
+          "audio": {"normalizar": True, "reduzir_ruido": False, "melhorar_voz": True},
+          "marca": {"arroba": "@perfil", "pos": "sup-esq", "x": 0.1, "y": 0.05}}
+    (v / "edicao.json").write_text(json.dumps(ed, ensure_ascii=False), encoding="utf-8")
+    return d, p, trab, ed
+
+
+def test_ida_e_volta_mantem_camadas_posicoes_e_tempos(tmp_path):
+    d, p, trab, ed = _base(tmp_path)
+    patch = versao_mao.edicao_para_editor(trab, d, ed, p)
+    assert patch["cortes"][1] == {"id": "m1", "inicio": 2.18, "fim": 35.3, "ativo": True}
+    mo = patch["motion"][0]
+    assert mo["id"] == "k0" and mo["tipo"] == "card_noticia" and mo["props"]["titulo"] == "Oi"
+    assert mo["estado"] == "ok" and (d / "midia" / mo["arquivo"]).exists() and mo["y"] == 0.3
+    el = patch["elementos"][0]
+    assert el["id"] == "k1" and el["escala"] == 0.6 and (d / "midia" / el["arquivo"]).exists()
+    assert patch["marca"]["ativa"] and patch["marca"]["id"] == "marca"
+    assert patch["auto"]["remover_silencios"] is False and patch["fundo"]["modo"] == "cenario"
+    proj = {**p, **patch}
+    volta = versao_mao.editor_para_edicao(proj, ed, trab, d)
+    assert volta["manter"] == ed["manter"] and volta["origem"] == "mao" and volta["base"] == "v3"
+    assert [c["id"] for c in volta["camadas"]] == ["k0", "k1"]
+    assert volta["camadas"][0]["arquivo"] == "assets/card.webm"          # mesmo arquivo: mesmo caminho
+    assert (volta["camadas"][1]["x"], volta["camadas"][1]["y"], volta["camadas"][1]["largura"]) == (0.5, 0.2, 0.6)
+    assert (volta["camadas"][1]["t0"], volta["camadas"][1]["t1"]) == (14.0, 17.0)
+    assert volta["fundo"]["cenario"] == "escritorio-lounge" and volta["legenda"]["estilo"] == "08-juridico-premium"
+    assert volta["notas"].startswith("sem mudanças")
+
+
+def test_apagar_card_e_mover_marca_aparecem_nas_notas(tmp_path):
+    d, p, trab, ed = _base(tmp_path)
+    proj = {**p, **versao_mao.edicao_para_editor(trab, d, ed, p)}
+    proj["motion"] = []
+    proj["marca"].update({"x": 0.8, "y": 0.12})
+    proj["trilhas"]["A1"]["desvinculada"] = True
+    proj["audio_trechos"] = [{"id": "a0", "t0": 0.0, "t1": 1.46, "em": 0.0},
+                             {"id": "a1", "t0": 2.18, "t1": 12.0, "em": 1.46},
+                             {"id": "a2", "t0": 14.5, "t1": 35.3, "em": 11.28}]
+    n = versao_mao.editor_para_edicao(proj, ed, trab, d)["notas"]
+    assert "card da notícia apagado" in n
+    assert "@ movido para x=0,8 y=0,12" in n
+    assert "áudio cortado 12,0–14,5 s" in n
+
+
+def test_salvar_mao_cria_vn_listada_sem_render_e_ligar_render(tmp_path):
+    d, p, trab, ed = _base(tmp_path)
+    versao_mao.entrar_modo_mao(d, "v3")
+    r = versao_mao.salvar_mao(d)
+    assert r["versao"] == "v4" and r["rotulo"] == "v4 à mão"
+    v4 = [v for v in r["versoes"] if v["versao"] == "v4"][0]
+    assert v4["sem_render"] is True and v4["origem"] == "mao" and v4["rotulo"] == "v4 à mão"
+    h = sessao.historico(d)
+    assert h[-1]["papel"] == "versao" and h[-1]["versao"] == "v4"
+    assert sessao.versao_mao_mais_nova(trab) == "v4"
+    assert "versoes/v4/edicao.json" in sessao.resumo_sessao_nova(trab, d)
+    (d / "renders").mkdir()
+    (d / "renders" / "final.mp4").write_bytes(b"render")
+    assert versao_mao.ligar_render(d, d / "renders" / "final.mp4") == "v4"
+    v4 = [v for v in trabalho.versoes(trab) if v["versao"] == "v4"][0]
+    assert v4["sem_render"] is False
+
+
+def _cliente(tmp_path, monkeypatch):
+    import app as backend
+    import locais
+    from starlette.testclient import TestClient
+    monkeypatch.setattr(backend, "PROJETOS", tmp_path / "Projetos")
+    monkeypatch.setattr(locais, "cache_do_projeto", lambda pid: tmp_path / "Cache" / pid)
+    return TestClient(backend.app, raise_server_exceptions=False)
+
+
+def test_rota_modo_mao_nao_cria_projeto_novo(tmp_path, monkeypatch):
+    d, p, trab, ed = _base(tmp_path)
+    c = _cliente(tmp_path, monkeypatch)
+    antes = sorted(x.name for x in (tmp_path / "Projetos").iterdir())
+    r = c.post("/api/projetos/p1/agente/modo-mao", json={"versao": "v3"})
+    assert r.status_code == 200, r.text
+    q = r.json()
+    print("MODO-MAO", json.dumps({k: q[k] for k in ("id", "modo_mao", "cortes", "motion", "elementos", "marca")},
+                                 ensure_ascii=False))
+    assert q["id"] == "p1" and q["modo_mao"]["base"] == "v3"
+    assert sorted(x.name for x in (tmp_path / "Projetos").iterdir()) == antes
+    assert (d / "agente" / "editor_antes_modo_mao.json").exists()
+    r2 = c.post("/api/projetos/p1/agente/salvar-mao")
+    assert r2.status_code == 200, r2.text
+    print("SALVAR-MAO", json.dumps(r2.json(), ensure_ascii=False))
+    assert r2.json()["versao"] == "v4" and r2.json()["rotulo"] == "v4 à mão"
+    assert c.post("/api/projetos/p1/agente/modo-mao", json={"versao": "../x"}).status_code == 400
+    assert c.post("/api/projetos/p1/agente/modo-mao", json={"versao": "v9"}).status_code == 404
+
+
+def test_projeto_antigo_a_mao_continua_abrindo(tmp_path, monkeypatch):
+    d, p, trab, ed = _base(tmp_path)
+    velho = tmp_path / "Projetos" / "p2"
+    (velho / "source").mkdir(parents=True)
+    (velho / "project.json").write_text(json.dumps({**p, "id": "p2", "nome": "teste · v3 (à mão)",
+                                                    "origem_agente": {"projeto": "p1", "versao": "v3"}}),
+                                        encoding="utf-8")
+    c = _cliente(tmp_path, monkeypatch)
+    r = c.get("/api/projetos/p2")
+    assert r.status_code == 200, r.text
+    assert r.json()["origem_agente"] == {"projeto": "p1", "versao": "v3"}
+    assert c.post("/api/projetos/p2/agente/modo-mao", json={"versao": "v3"}).status_code == 400

@@ -99,16 +99,25 @@ def versoes(trab: Path) -> list[dict]:
     out = []
     for p in sorted((Path(trab) / "versoes").glob("v*"), key=lambda x: int(x.name[1:]) if x.name[1:].isdigit() else 0):
         ed = p / "edicao.json"
-        if not (p / "final.mp4").exists() or not ed.exists():
+        if not ed.exists():
             continue
         try:
             d = json.loads(ed.read_text(encoding="utf-8"))
         except ValueError:
             continue
+        # versao a mao (CONTRATO-VERSAO-MAO.md): aparece antes de exportar,
+        # com sem_render; as da IA so contam com o final.mp4
+        mao = d.get("origem") == "mao"
+        tem_final = (p / "final.mp4").exists()
+        if not tem_final and not mao:
+            continue
         out.append({"versao": p.name, "criado_em": d.get("criado_em"), "duracao": d.get("duracao_saida"),
                     "notas": d.get("notas") or "", "pedido": d.get("pedido") or "",
                     "camadas": len(d.get("camadas") or []), "manter": d.get("manter"),
-                    "tem_legenda": bool((d.get("arquivos") or {}).get("legenda_ass"))})
+                    "tem_legenda": bool((d.get("arquivos") or {}).get("legenda_ass")),
+                    "origem": "mao" if mao else "ia", "base": d.get("base"),
+                    "sem_render": not tem_final,
+                    "rotulo": "%s à mão" % p.name if mao else p.name})
     return out
 
 

@@ -1962,6 +1962,13 @@ def exportar(pid: str, opcoes: dict | None = None):
                               "encoder": escolhido,
                               "em": datetime.now().isoformat(timespec="seconds")}
         gravar(pid, q)
+        if q.get("modo_mao"):
+            # versao a mao: o render vira o final.mp4 da versao salva
+            # (CONTRATO-VERSAO-MAO.md). Falhar aqui nao desfaz a exportacao.
+            try:
+                agente_versao_mao.ligar_render(d, saida)
+            except Exception as e:  # noqa: BLE001 -- o arquivo exportado ja esta pronto
+                avisos.append("a versao a mao nao recebeu o render: %s" % e)
         return {"arquivo": "final.mp4", **info, "encoder": escolhido,
                 "pasta": str(saida.parent), "avisos": avisos}
 
@@ -2863,6 +2870,7 @@ def _ctx_chat(pid: str):
 from agente import sessao as agente_sessao  # noqa: E402
 from agente import custo as agente_custo  # noqa: E402
 from agente import trabalho as agente_trabalho  # noqa: E402
+from agente import versao_mao as agente_versao_mao  # noqa: E402
 
 
 @app.get("/api/agente/estado")
@@ -3102,6 +3110,38 @@ def agente_ajustar_a_mao(pid: str, corpo: dict):
         shutil.rmtree(d, ignore_errors=True)
         raise
     return conferir_etapas(com_padroes(p))
+
+
+@app.post("/api/projetos/{pid}/agente/modo-mao")
+def agente_modo_mao(pid: str, corpo: dict):
+    """"Ajustar a mao" no MESMO projeto (CONTRATO-VERSAO-MAO.md): o editor
+    passa a mostrar a versao como camadas (cortes, cards, imagens, @,
+    legenda, audio). O estado anterior do editor fica guardado em
+    agente/editor_antes_modo_mao.json; nenhum projeto novo e criado."""
+    if (ler(pid).get("origem_agente") or {}).get("projeto"):
+        raise HTTPException(400, "este e um projeto \"(à mão)\" antigo: abra o projeto de origem "
+                                 "para ajustar uma versao a mao")
+    try:
+        p = agente_versao_mao.entrar_modo_mao(proj_dir(pid), str(corpo.get("versao") or ""),
+                                              gravar=lambda q: gravar(pid, com_padroes(q)))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e))
+    return conferir_etapas(com_padroes(p))
+
+
+@app.post("/api/projetos/{pid}/agente/salvar-mao")
+def agente_salvar_mao(pid: str):
+    """O editor de agora vira a versao vN a mao (edicao.json, sem render ate
+    exportar). Devolve {versao, rotulo, versoes}."""
+    try:
+        return agente_versao_mao.salvar_mao(proj_dir(pid), com_padroes(ler(pid)),
+                                            gravar=lambda q: gravar(pid, q))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e))
 
 
 @app.get("/api/elementos-3d")

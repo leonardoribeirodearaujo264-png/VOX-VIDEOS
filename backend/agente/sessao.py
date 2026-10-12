@@ -627,6 +627,9 @@ class Rodada:
             p += "\n\n(a pessoa enviou estas imagens, ja em assets/: %s)" % ", ".join(self.anexos)
         if self.versao_atual:
             p +="\n\n(a pessoa esta vendo a versao %s no preview)" % self.versao_atual
+        mao = versao_mao_mais_nova(self.trab) if self.trab is not None else None
+        if mao and not (self.com_resumo and self.trab is not None):
+            p += "\n\n" + _frase_mao(mao)          # com resumo, a frase ja vai nele
         return p
 
     async def _fechar(self, resultado) -> None:
@@ -923,13 +926,18 @@ def resumo_sessao_nova(trab: Path, pasta: Path, versao_atual: str | None = None)
     def curto(t: str) -> str:
         return " ".join((t or "").split())[:RESUMO_CHARS]
 
+    mao = versao_mao_mais_nova(trab)
+    if mao:
+        atual = mao                      # a pessoa ajustou a mao depois: parte dela
     for v in vs:
-        linhas.append("- %s: pedido \"%s\"; notas: %s" % (v["versao"], curto(v.get("pedido")),
+        linhas.append("- %s: pedido \"%s\"; notas: %s" % (v.get("rotulo") or v["versao"], curto(v.get("pedido")),
                                                           curto(v.get("notas")) or "-"))
     if not vs:
         linhas.append("- nenhuma")
     if atual:
         linhas += ["", "### Versao em tela", "%s -- edicao em versoes/%s/edicao.json" % (atual, atual)]
+        if mao:
+            linhas.append(_frase_mao(mao))
     msgs = [h for h in historico(pasta) if h.get("papel") in ("eu", "ia") and (h.get("texto") or "").strip()]
     if msgs and msgs[-1].get("papel") == "eu":
         msgs = msgs[:-1]                 # o pedido desta rodada ja vem abaixo
@@ -938,6 +946,22 @@ def resumo_sessao_nova(trab: Path, pasta: Path, versao_atual: str | None = None)
         for h in msgs[-RESUMO_MENSAGENS:]:
             linhas.append("- %s: %s" % ("pessoa" if h["papel"] == "eu" else "voce", curto(h["texto"])))
     return "\n".join(linhas)
+
+
+def versao_mao_mais_nova(trab: Path | None) -> str | None:
+    """A versao mais nova, se for a mao (CONTRATO-VERSAO-MAO.md): o proximo
+    pedido parte dela, e nao da ultima versao da IA."""
+    try:
+        vs = trabalho.versoes(trab) if trab is not None else []
+    except OSError:
+        return None
+    return vs[-1]["versao"] if vs and vs[-1].get("origem") == "mao" else None
+
+
+def _frase_mao(v: str) -> str:
+    return ("(a pessoa esta na %s à mão -- ela mexeu nas camadas no editor: parta de "
+            "versoes/%s/edicao.json, que tem as mudancas dela em `notas` e os ids das camadas; "
+            "mantenha o que ela ajustou e mude so o que for pedido)" % (v, v))
 
 
 # ============================================================== historico ===
