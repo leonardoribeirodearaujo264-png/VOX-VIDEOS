@@ -12,6 +12,8 @@ import {
   indiceAtivo, montarBlocos,
 } from "../legenda.js";
 import Palco from "./Palco.jsx";
+import { precisaRecorte, prepararCamadasAtras, profundidadeDe } from "../profundidade.js";
+import { em as divisaoEm, enquadramento as enqDivisao, estiloPessoa as estiloPessoaDividida } from "../divisao.js";
 import { cantoMarca, estiloMarca } from "../marca.js";
 import { estadoZoom, estiloZoom } from "../zoom.js";
 import { caixaLegenda, presetDaCaixa } from "../legenda.js";
@@ -204,14 +206,44 @@ export default function Preview({
     };
   }, [elVideo, tocando, cortes, dur, fps, aoMudarTempo, aoTocar]);
 
+  // tela dividida neste instante (motor/divisao.py): a pessoa vai para a
+  // faixa de baixo, a legenda para a divisa -- a MESMA conta do render
+  const divisao = divisaoEm(projeto?.divisoes, tempoAtual);
+  const enqDiv = divisao ? { ...enqDivisao(divisao.altura, null), ...(divisao.oy != null ? { oy: Number(divisao.oy) } : {}) } : null;
+  const presetTela = (divisao && preset && divisao.y_pct_legenda != null)
+    ? { ...preset, y_pct: Number(divisao.y_pct_legenda) } : preset;
   const blocos = palavras?.length && preset
     ? montarBlocos(palavras, preset.max_palavras) : [];
   const bloco = blocoEm(blocos, tempoAtual);
   const ativo = indiceAtivo(bloco, tempoAtual);
   // o canvas so entra quando ha algo para compor: sem isso o <video> aparece
-  // direto e nao se paga nada pela segmentacao
-  const compondo = (fundo?.modo && fundo.modo !== "nenhum")
-    || (cenas || []).some((c) => c.url);
+  // direto e nao se paga nada pela segmentacao. Etapa 4: tambem quando ha
+  // camada atras da pessoa (profundidade.js), mesmo sem fundo trocado.
+  const compondo = precisaRecorte({ ...(projeto || {}), fundo, cenas: (cenas || []).filter((c) => c.url),
+    elementos, elementos3d, motion });
+  // fundo em modo cenario: a URL do arquivo (biblioteca ou midia/ do projeto)
+  const fundoPalco = fundo?.modo === "cenario"
+    ? { ...fundo, url: fundo.cenario_id
+        ? `/api/cenarios/${encodeURIComponent(fundo.cenario_id)}/arquivo`
+        : (fundo.arquivo && projeto?.id
+          ? `/api/projetos/${projeto.id}/arquivo/midia/${encodeURIComponent(fundo.arquivo)}` : null) }
+    : fundo;
+  // camadas atras/fundo no instante atual, prontas para o canvas do Palco.
+  // A fonte e o MESMO src que a camada da frente usaria.
+  const camadasAtras = compondo ? prepararCamadasAtras(
+    { ...(projeto || {}), elementos, elementos3d, motion }, tempoAtual, baseL, baseA,
+    (tipo, item) => {
+      if (tipo === "elemento") {
+        return { tipo: "imagem", src: item.arquivo
+          ? `/api/projetos/${projeto?.id}/arquivo/midia/${encodeURIComponent(item.arquivo)}`
+          : `/api/elemento.png?icone=${encodeURIComponent(item.icone)}`
+            + `&cor=${String(item.cor).replace("#", "")}&tamanho=${Math.round(item.tamanho)}`
+            + `&espessura=${item.espessura ?? 2.2}&sombra=${item.sombra ?? 0.45}` };
+      }
+      if (tipo === "motion") return item.url ? { tipo: "video", src: item.url } : null;
+      if (tipo === "3d") return item.posterUrl ? { tipo: "imagem", src: item.posterUrl } : null;
+      return null;
+    }) : [];
 
   // caixas das camadas vivas neste instante, para as guias magneticas
   const outrasCaixas = useCallback((excluir) => {
@@ -246,7 +278,7 @@ export default function Preview({
   // redimensiona (mover = y_pct/desloc_x_pct; altura = tamanho da letra;
   // largura = margens). Sem rotacao: o ASS do render nao gira.
   const linhasLegenda = bloco ? Math.max(1, Math.ceil((bloco.palavras?.length || 1) / Math.max(1, preset?.max_palavras || 4)) ) : 1;
-  const caixaLeg = preset ? caixaLegenda(preset, baseL, baseA, Math.min(2, linhasLegenda)) : null;
+  const caixaLeg = preset ? caixaLegenda(presetTela, baseL, baseA, Math.min(2, linhasLegenda)) : null;
 
   const passoFrame = (d) => aoMudarTempo(Math.max(0, Math.min(dur, tempoAtual + d / fps)));
 
@@ -301,14 +333,24 @@ export default function Preview({
                   MP4 -- ou o contrario, sem nada que explicasse. */}
               {/* zoom (global e por trecho, com tremor) e preto e branco:
                   as mesmas contas do zoompan/hue do render (zoom.js) */}
+              {/* faixa de cima da tela dividida (cor do modelo); o <video>
+                  e cortado/deslocado para a faixa de baixo (divisao.js) */}
+              {divisao && !compondo && (
+                <div data-faixa="dividida" className="pointer-events-none absolute left-0 top-0 w-full"
+                  style={{ height: `${Number(divisao.altura) * 100}%`, background: `#${(divisao.cor || "0B0B0F").replace("#", "")}` }} />
+              )}
               <video ref={guardarVideo} src={urlVideo} playsInline preload="auto"
-                style={estiloZoom(estadoZoom(projeto, tempoAtual))}
+                style={{ ...estiloZoom(estadoZoom(projeto, tempoAtual)),
+                  ...((divisao && !compondo) ? estiloPessoaDividida(enqDiv) : {}),
+                  ...((divisao && !compondo && estadoZoom(projeto, tempoAtual).z !== 1)
+                    ? { transform: `${estiloPessoaDividida(enqDiv).transform || ""} ${estiloZoom(estadoZoom(projeto, tempoAtual)).transform || ""}` } : {}) }}
                 className={`h-full w-full bg-black ${
                   modoDoQuadro(projeto?.video?.largura, projeto?.video?.altura,
                     baseL, baseA, compondo) === "contain"
                     ? "object-contain" : "object-cover"}
                   ${compondo && palcoPronto ? "opacity-0" : ""}`} />
-              <Palco video={video} fundo={fundo} cenas={cenas}
+              <Palco video={video} fundo={fundoPalco} cenas={cenas} camadasAtras={camadasAtras}
+                divisao={divisao ? { ...divisao, ...enqDiv } : null}
                 tempoAtual={tempoAtual} largura={cx.l} altura={cx.a}
                 ativo={compondo} aoEstado={aoEstadoRecorte}
                 aoPrimeiroQuadro={setPalcoPronto} />
@@ -340,7 +382,7 @@ export default function Preview({
 
           {/* legenda ao vivo */}
           {bloco && preset && projeto?.legenda?.ativa !== false && (
-            <div style={estilosDoPreset(preset, escala, baseL)}
+            <div style={estilosDoPreset(presetTela, escala, baseL)}
               className={preset.animacao === "fade" ? "vox-fade" : ""}
               key={`${bloco.inicio}-${preset.id}`}>
               {bloco.palavras.map((w, i) => {
@@ -414,16 +456,18 @@ export default function Preview({
             const an = estadoAnim(normalizarAnim(m, "motion"), tempoAtual - m.t0, m.t1 - m.t0);
             const tam = TAM_MOTION[m.tipo] || [0.6, 0.15];
             const pendente = m.estado === "fila" || m.estado === "renderizando";
+            // atras da pessoa: o canvas do Palco desenha; aqui fica so a caixa
+            const atras = compondo && profundidadeDe(m) !== "frente";
             return (
               <div key={m.id}>
-                <div style={{ position: "absolute", inset: 0, pointerEvents: "none",
+                {!atras && <div style={{ position: "absolute", inset: 0, pointerEvents: "none",
                   translate: `${(dx + an.dx) * 100}% ${(dy + an.dy) * 100}%`,
                   transform: `rotate(${rot - pr}deg) scale(${esc / pe})`,
                   transformOrigin: `${px * 100}% ${py * 100}%`,
                   ...semTransform(estiloCss(an, cx.l, cx.a, 0)) }}>
                   <VideoMotion url={m.url} t={tempoAtual - m.t0} tocando={tocando} />
-                </div>
-                <CaixaTransformacao rotulo={pendente ? m.tipo + " (renderizando)" : m.tipo} palco={cx}
+                </div>}
+                <CaixaTransformacao rotulo={(pendente ? m.tipo + " (renderizando)" : m.tipo) + (atras ? " · atrás" : "")} palco={cx}
                   caixa={{ x: m.x ?? px, y: m.y ?? py, w: tam[0] * esc, h: tam[1] * esc, rot }}
                   selecionada={selecao === "motion:" + m.id} anim={an}
                   aoSelecionar={() => aoSelecionar("motion:" + m.id)}
@@ -455,10 +499,12 @@ export default function Preview({
                   ...(pt.w != null ? { escala: pt.w } : {}), ...(pt.rot != null ? { rot: pt.rot } : {}),
                   ...(pt.travado != null ? { travado: pt.travado } : {}) })}
                 travada={!!el.travado} outras={outrasCaixas("3d:" + el.id)} formato={formato} anim={an}>
-                <div style={{ width: "100%", height: "100%", ...estiloCss(an, cx.l, cx.a, 0),
-                  transform: `scale(${an.escala})` }}>
-                  <TresDAnimado el={el} t={tempoAtual - el.t0} tocando={tocando} cheio />
-                </div>
+                {compondo && profundidadeDe(el) !== "frente"
+                  ? <div style={{ width: "100%", height: "100%" }} />
+                  : <div style={{ width: "100%", height: "100%", ...estiloCss(an, cx.l, cx.a, 0),
+                    transform: `scale(${an.escala})` }}>
+                    <TresDAnimado el={el} t={tempoAtual - el.t0} tocando={tocando} cheio />
+                  </div>}
               </CaixaTransformacao>
             );
           })}
@@ -480,7 +526,8 @@ export default function Preview({
                 + `&cor=${String(el.cor).replace("#", "")}&tamanho=${Math.round(el.tamanho)}`
                 + `&espessura=${el.espessura ?? 2.2}&sombra=${el.sombra ?? 0.45}`;
             return (
-              <CaixaTransformacao key={el.id} rotulo={deArquivo ? "imagem" : el.icone} palco={cx}
+              <CaixaTransformacao key={el.id} palco={cx}
+                rotulo={(deArquivo ? "imagem" : el.icone) + (compondo && profundidadeDe(el) !== "frente" ? " · atrás" : "")}
                 caixa={{ x: el.x, y: el.y, w, h, rot: el.rot ?? 0 }}
                 selecionada={selecao === "elemento:" + el.id}
                 aoSelecionar={() => aoSelecionar("elemento:" + el.id)}
@@ -491,20 +538,21 @@ export default function Preview({
                   ...(pt.travado != null ? { travado: pt.travado } : {}),   // mexeu a mao: trava
                 })}
                 travada={!!el.travado} outras={outrasCaixas("elemento:" + el.id)} formato={formato} anim={an}>
+                {compondo && profundidadeDe(el) !== "frente" ? <div style={{ width: "100%", height: "100%" }} /> :
                 <ImagemSegura draggable={false} src={src}
                   style={{ width: "100%", height: "100%", objectFit: deArquivo ? "contain" : "fill",
                     opacity: (el.opacidade ?? 1) * an.opacidade,
                     transform: `scale(${an.escala})`,
                     filter: an.desfoque > 0 ? `blur(${(an.desfoque * cx.l / 1080).toFixed(2)}px)` : "none",
                     clipPath: an.revelado < 1 ? `inset(0 ${((1 - an.revelado) * 100).toFixed(2)}% 0 0)` : "none",
-                    pointerEvents: "none", outline: esp ? "2px dashed #34d399" : "none" }} />
+                    pointerEvents: "none", outline: esp ? "2px dashed #34d399" : "none" }} />}
               </CaixaTransformacao>
             );
           })}
 
           {/* Marca d'agua: o mesmo objeto que o render le, desenhado em
               CSS pelo espelho de watermark.py. Arrastar troca de canto. */}
-          {marca?.ativa && (marca.arroba || marca.logoUrl) && marcaVisivel(marca, tempoAtual) && (
+          {marca?.ativa && (marca.arroba || marca.logoUrl) && marcaVisivel(marca, tempoAtual) && !divisao && (
             <CaixaMarca marca={marca} escala={escala} palco={cx} formato={formato}
               tempoAtual={tempoAtual} duracao={projeto?.video?.duracao || 0}
               selecionada={selecao === "marca"} aoSelecionar={() => aoSelecionar("marca")}
@@ -709,7 +757,12 @@ function TresDAnimado({ el, t, tocando, cheio = false }) {
 }
 
 
-export const TAM_MOTION = { titulo: [0.9, 0.18], lower_third: [0.6, 0.12], contador: [0.7, 0.2], card: [0.86, 0.22], checklist: [0.8, 0.32] };
+// (w, h) em fracao do quadro de cada tipo de motion -- os mesmos valores de
+// backend/motion_lib.py (`tam`); `card` e o antigo, mantido para projetos gravados
+export const TAM_MOTION = {
+  titulo: [0.9, 0.18], card_noticia: [0.9, 0.26], lower_third: [0.6, 0.12], contador: [0.7, 0.2],
+  card: [0.86, 0.22], checklist: [0.8, 0.32], destaque: [0.3, 0.07], juridico: [0.35, 0.2], transicao: [1, 1],
+};
 
 function semTransform(css) {
   // para camadas que ja posicionam por `translate` (motion): so opacidade/filtro/clip

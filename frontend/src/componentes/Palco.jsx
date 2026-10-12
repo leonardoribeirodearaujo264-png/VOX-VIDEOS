@@ -31,7 +31,7 @@ import { carregarSegmentador, delegadoEmUso, explicarFalha, segmentarQuadro }
  *  Quando nao ha fundo, cena nem camada atras, o canvas nem entra em cena
  *  -- o <video> aparece direto, sem custo de segmentacao.
  */
-export default function Palco({ video, fundo, cenas, camadasAtras, largura,
+export default function Palco({ video, fundo, cenas, camadasAtras, divisao, largura,
   altura, ativo, aoEstado, aoPrimeiroQuadro }) {
   const tela = useRef(null);
   const mascara = useRef(null);
@@ -54,6 +54,9 @@ export default function Palco({ video, fundo, cenas, camadasAtras, largura,
   // desenho ler a versao atual sem reiniciar o requestAnimationFrame.
   const camadasRef = useRef([]);
   useEffect(() => { camadasRef.current = camadasAtras || []; });
+  // tela dividida do instante (divisao.js): {altura, oy, hb, cor}
+  const divisaoRef = useRef(null);
+  useEffect(() => { divisaoRef.current = divisao || null; });
 
   // carrega o modelo so quando alguem liga o recorte
   useEffect(() => {
@@ -201,7 +204,13 @@ export default function Palco({ video, fundo, cenas, camadasAtras, largura,
       const bctx = bg.getContext("2d");
       bctx.clearRect(0, 0, W, H);
 
-      if (fundo.modo === "desfoque") {
+      if (fundo.modo === "nenhum") {
+        // camada atras da pessoa sem fundo trocado: a base e o proprio video
+        // (o mesmo enquadramento), nao preto -- igual ao grafo.py
+        const sw = v.videoWidth || W, sh = v.videoHeight || H;
+        const r = encaixar(sw, sh, W, H, "cover");
+        bctx.drawImage(v, r.x, r.y, r.w, r.h);
+      } else if (fundo.modo === "desfoque") {
         bctx.filter = `blur(${(fundo.desfoque_real * W / 1080).toFixed(1)}px)`;
         const r = cobrir(v.videoWidth, v.videoHeight, 1.12, 0, 0, W, H);
         bctx.drawImage(v, r.x, r.y, r.w, r.h);
@@ -273,13 +282,20 @@ export default function Palco({ video, fundo, cenas, camadasAtras, largura,
         if (cam.profundidade !== "fundo") desenharCamada(bctx, cam, W, H, t, tocando);
       }
 
+      // ---- 3c. faixa de cima da tela dividida (cor do modelo) ----
+      const dv = divisaoRef.current;
+      if (dv) {
+        bctx.fillStyle = `#${String(dv.cor || "0B0B0F").replace("#", "")}`;
+        bctx.fillRect(0, 0, W, Math.round(Number(dv.altura) * H));
+      }
+
       ctx.clearRect(0, 0, W, H);
       ctx.drawImage(bg, 0, 0);
 
       // ---- 4. sombra: a propria mascara, borrada e deslocada ----
       // Os numeros vem de composicao.SOMBRA, os mesmos do filtergraph
       // (cenarios.filtros_sombra / grafo): sigma, deslocamento e opacidade.
-      const som = parametrosSombra(fundo.sombra, W, H);
+      const som = parametrosSombra(fundo.modo === "nenhum" ? 0 : fundo.sombra, W, H);
       if (som) {
         ctx.save();
         ctx.globalAlpha = som.opacidade;
@@ -327,7 +343,15 @@ export default function Palco({ video, fundo, cenas, camadasAtras, largura,
         pctx.globalCompositeOperation = "source-over";
       }
 
-      ctx.drawImage(pf, 0, 0);
+      if (dv && dv.hb > 0) {
+        // a pessoa recortada vai para a faixa de baixo: janela [oy, oy+hb]
+        // do quadro desenhada a partir de y = altura (a MESMA conta de
+        // backend/dividir.py)
+        const sy = Math.round(dv.oy * H), sh = Math.round(dv.hb * H);
+        ctx.drawImage(pf, 0, sy, W, sh, 0, Math.round(dv.altura * H), W, sh);
+      } else if (!dv) {
+        ctx.drawImage(pf, 0, 0);
+      }
       // avisa a primeira vez que houve pintura: ate la o <video> fica visivel,
       // senao o usuario ve um retangulo preto enquanto o modelo carrega (ou
       // enquanto a janela esta atras de outra e o rAF nao roda)

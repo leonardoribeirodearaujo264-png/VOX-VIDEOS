@@ -82,6 +82,16 @@ O editor cumpre as duas coisas.
 
 ---
 
+## Cenários (troca de fundo)
+
+As fotos de `_cenarios/` são **CC0** (domínio público, sem exigência de
+crédito) do Wikimedia Commons, com a licença conferida pela API do Commons
+antes do download, mais dois fundos gerados pelo próprio VOX. A tabela com
+id, arquivo, título, autor, licença, origem e data está em
+`_cenarios/LICENCAS.md`; `backend/cenarios.py` só oferece ao usuário o que
+tem linha nessa tabela com licença aceita. CC BY ficou de fora de propósito:
+exigiria crédito dentro do vídeo do cliente.
+
 ## O que foi deliberadamente NÃO usado
 
 Isto não é curiosidade: é o registro de decisões que protegem quem vende este

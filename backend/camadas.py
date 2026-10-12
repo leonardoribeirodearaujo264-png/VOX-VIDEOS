@@ -121,7 +121,14 @@ def caixa_de(p: dict, ctx: dict, tipo: str, cam: dict) -> list | None:
             preset = ctx["preset_legenda"]() if ctx.get("preset_legenda") else None
         except Exception:
             preset = None
-        return arranjo.caixa_legenda(preset, (larg, alt)) if preset else None
+        if not preset:
+            return None
+        # tela dividida: neste instante a legenda esta na divisa
+        import divisao as _dv
+        div = _dv.em(p.get("divisoes"), float(ctx["_instante"])) if ctx.get("_instante") is not None else None
+        if div and div.get("y_pct_legenda") is not None:
+            preset = {**preset, "y_pct": float(div["y_pct_legenda"])}
+        return arranjo.caixa_legenda(preset, (larg, alt))
     if tipo == "elemento":
         if cam.get("arquivo"):
             w = float(cam.get("escala") or 0.8)
@@ -139,7 +146,9 @@ def caixa_de(p: dict, ctx: dict, tipo: str, cam: dict) -> list | None:
     if tipo == "motion":
         esc = float(cam.get("escala") or (cam.get("props") or {}).get("escala") or 1.0)
         tw, th = TAM_MOTION.get(cam.get("tipo"), (0.6, 0.15))
-        w, h = tw * esc, th * esc
+        # a composicao prende a largura em 90% do quadro (palavra gigante
+        # com escala 2,4 nao "sai pelas laterais")
+        w, h = min(0.9, tw * esc), th * esc
         x = float(cam.get("x", (cam.get("props") or {}).get("x", 0.5)))
         y = float(cam.get("y", (cam.get("props") or {}).get("y", 0.3)))
         return [round(x - w / 2, 4), round(y - h / 2, 4), round(w, 4), round(h, 4)]
@@ -190,6 +199,9 @@ def _visivel(tipo: str, cam: dict, p: dict, t: float) -> bool:
     if tipo == "marca":
         if not cam.get("ativa"):
             return False
+        import divisao as _dv
+        if _dv.em(p.get("divisoes"), t):
+            return False                     # some na tela dividida (grafo e Palco)
         tr = [x for x in (cam.get("trechos") or []) if isinstance(x, (list, tuple)) and len(x) == 2]
         return (not tr) or any(float(a) <= t <= float(b) for a, b in tr)
     if tipo == "legenda":
@@ -219,6 +231,8 @@ def _ficha(p: dict, ctx: dict, tipo: str, cam: dict) -> dict:
          "caixa": cx, "travado": bool(cam.get("travado") if tipo != "legenda" else (cam.get("ajustes") or {}).get("travado"))}
     if cx:
         f["centro"] = [round(cx[0] + cx[2] / 2, 3), round(cx[1] + cx[3] / 2, 3)]
+    if tipo in ("elemento", "3d", "motion"):
+        f["profundidade"] = cam.get("profundidade") or "frente"
     if tipo in ("elemento", "3d", "marca", "motion"):
         f["rot"] = cam.get("rot") or (cam.get("props") or {}).get("rot") if tipo == "motion" else cam.get("rot") or 0
         for k in ("entrada", "saida", "flutuar", "opacidade"):
@@ -296,23 +310,60 @@ def trilha_rosto(p: dict, ctx: dict, t0: float | None = None, t1: float | None =
             "cobertura": trilha.get("cobertura")}
 
 
+def _rosto_para_camada(p: dict, ctx: dict, tipo: str, cam: dict, t: float, div: dict | None):
+    """A caixa do rosto que ESTA camada precisa evitar: a uniao no trecho
+    inteiro da camada (maximo ao longo do tempo), levada para o quadro de
+    saida quando ha tela dividida (a pessoa esta na faixa de baixo)."""
+    import divisao as _dv
+    trilha = _trilha(ctx)
+    if tipo in ("legenda", "marca"):
+        r = _rosto.caixa_em(trilha, t)
+    else:
+        a, b = _janela(tipo, cam, p)
+        r = _rosto.uniao(trilha, a, b, margem=0.04) or _rosto.caixa_em(trilha, t)
+    if not r:
+        return None
+    if div:
+        enq = _dv.enquadramento(float(div.get("altura") or 0.4), r)
+        if div.get("oy") is not None:
+            enq["oy"] = max(0.0, min(1.0 - enq["hb"], float(div["oy"])))
+        return _dv.rosto_na_tela(r, enq["altura"], enq)
+    return r
+
+
 def relatorio_quadro(p: dict, ctx: dict, t: float) -> dict:
-    """Geometria do instante t: camadas na tela, cobertura do rosto e cruzamentos."""
+    """Geometria do instante t: camadas na tela, cobertura do rosto e cruzamentos.
+
+    O rosto conferido e a UNIAO no trecho de cada camada (nao so este quadro)
+    e, na tela dividida, a posicao dele no quadro de SAIDA. `cobre_rosto` e o
+    que reprova o quadro (conferir_quadro); um titulo de uma palavra gigante
+    com profundidade atras e efeito, nao conflito."""
+    import divisao as _dv
     larg, alt = tela(p)
-    rosto = _rosto.caixa_em(_trilha(ctx), t)
+    div = _dv.em(p.get("divisoes"), t)
+    rosto_q = _rosto.caixa_em(_trilha(ctx), t)
+    if rosto_q and div:
+        rosto_q = _rosto_para_camada(p, ctx, "legenda", {}, t, div)
     vis = [(tipo, cam) for tipo, cam in todas(p) if _visivel(tipo, cam, p, t)]
-    caixas = [(tipo, cam, caixa_de(p, ctx, tipo, cam)) for tipo, cam in vis]
+    ctx_t = {**ctx, "_instante": float(t)} if isinstance(ctx, dict) else ctx
+    caixas = [(tipo, cam, caixa_de(p, ctx_t, tipo, cam)) for tipo, cam in vis]
     conflitos = []
     for tipo, cam, cx in caixas:
         if not cx:
             continue
-        if rosto and tipo != "legenda":
+        if tipo == "legenda" or (tipo == "motion" and cam.get("profundidade") == "atras"):
+            continue
+        rosto = _rosto_para_camada(p, ctx, tipo, cam, t, div)
+        if rosto:
             inter = arranjo.area_cruzada(cx, rosto)
             if inter > 0:
                 pct = int(round(100 * inter / max(1e-6, rosto[2] * rosto[3])))
-                if pct >= 5:
+                if pct >= 2:
                     conflitos.append({"tipo": "cobre_rosto", "id": _id(tipo, cam), "pct_do_rosto": pct,
-                                      "texto": "%s cobre %d%% do rosto" % (_rotulo(tipo, cam), pct)})
+                                      "texto": "%s cobre %d%% do rosto (uniao no trecho %.1f-%.1f s%s)"
+                                      % (_rotulo(tipo, cam), pct, *_janela(tipo, cam, p),
+                                         ", tela dividida" if div else "")})
+    rosto = rosto_q
     for i, (tipo, cam, cx) in enumerate(caixas):
         for tipo2, cam2, cx2 in caixas[i + 1:]:
             if cx and cx2 and arranjo.cruza(cx, cx2) and "legenda" not in (tipo, tipo2) or \
@@ -326,8 +377,11 @@ def relatorio_quadro(p: dict, ctx: dict, t: float) -> dict:
     muitos = [c for c in vis if c[0] in ("elemento", "3d", "motion")]
     if len(muitos) > 2:
         conflitos.append({"tipo": "densidade", "texto": "%d camadas visuais ao mesmo tempo (regra: no maximo 2 alem da legenda e do @)" % len(muitos)})
-    return {"instante": round(t, 2), "rosto": rosto, "na_tela": [{"id": _id(tipo, cam), "rotulo": _rotulo(tipo, cam), "caixa": cx}
-                                                               for tipo, cam, cx in caixas], "conflitos": conflitos}
+    return {"instante": round(t, 2), "rosto": rosto,
+            "tela_dividida": ({"id": div.get("id"), "altura": div.get("altura"), "t0": div.get("t0"), "t1": div.get("t1")}
+                              if div else None),
+            "na_tela": [{"id": _id(tipo, cam), "rotulo": _rotulo(tipo, cam), "caixa": cx} for tipo, cam, cx in caixas],
+            "conflitos": conflitos}
 
 
 # ============================================================ posicao =======
@@ -381,30 +435,6 @@ def resolver_posicao(p: dict, ctx: dict, nome: str, w: float, h: float, t0: floa
     raise ErroCamada("posicao '%s' nao existe; use uma de: %s" % (nome, ", ".join(POSICOES)))
 
 
-def _cabe_ao_lado(p: dict, ctx: dict, w: float, h: float, t0: float, t1: float, posicionar, ignorar: str):
-    """O lado do rosto com a largura que couber (>= 55% da pedida); None se
-    nem assim couber."""
-    larg, alt = tela(p)
-    trilha = _trilha(ctx)
-    rosto = _rosto.uniao(trilha, t0, t1, margem=0.04) if trilha else [0.3, 0.18, 0.4, 0.3]
-    m = arranjo.MARGEM_LATERAL
-    esq = rosto[0] - m - 0.02
-    dir_ = 1 - (rosto[0] + rosto[2]) - m - 0.02
-    livre = max(esq, dir_)
-    if livre < w * 0.55:
-        return None
-    w2 = min(w, livre)
-    h2 = h * (w2 / w)
-    cy = rosto[1] + rosto[3] / 2
-    cx = (1 - m - w2 / 2) if dir_ >= esq else (m + w2 / 2)
-    arr = posicionar(ctx, p, t0, t1, w2, h2, preferido=(cx, cy), ignorar=ignorar)
-    if arr["modo"] in ("sem_espaco",):
-        return None
-    arr["escala"] = round(arr.get("escala", 1.0) * (w2 / w), 4)
-    arr["regiao"] = "lado"
-    return arr
-
-
 # ============================================================ ajustar =======
 def _anim(v, atual) -> dict:
     """Normaliza {tipo, dur, ease} vindo do modelo (tipo pode vir sozinho)."""
@@ -436,6 +466,7 @@ def ajustar(p: dict, ctx: dict, args: dict, posicionar) -> tuple[str, dict]:
     dur_v = float((p.get("video") or {}).get("duracao") or 0)
     mudou: list[str] = []
     notas: list[str] = []
+    patch_divisoes = None
     forcar = bool(args.get("forcar_posicao"))
     travada = bool(cam.get("travado") if tipo != "legenda" else (cam.get("ajustes") or {}).get("travado"))
     quer_mover = any(args.get(k) is not None for k in ("x", "y", "posicao"))
@@ -531,22 +562,29 @@ def ajustar(p: dict, ctx: dict, args: dict, posicionar) -> tuple[str, dict]:
             novo["ajustes"] = aj
             mudou.append("posicao (y %.0f%%)" % aj["y_pct"])
         else:
-            arr = posicionar(ctx, p, a, b, w, h, preferido=(px, py), forcar=forcar or tipo == "marca",
-                             ignorar=_id(tipo, cam))
-            if args.get("posicao") == "acima_da_cabeca" and arr["modo"] in ("reduzido", "sem_espaco") and not forcar:
-                # Decisao da cliente (2026-10-11): quando nao cabe acima da
-                # cabeca, o lado do rosto vem ANTES de reduzir e de forcar na
-                # faixa de cima. Tenta o lado com a largura que couber ali
-                # (ate 55% da pedida); so se nem isso couber, fica a resposta
-                # do layout -- e nunca dentro da area segura.
-                lado = _cabe_ao_lado(p, ctx, w, h, a, b, posicionar, _id(tipo, cam))
-                if lado is not None:
-                    arr = lado
-                    notas.append("nao coube acima da cabeca: foi para o lado do rosto")
+            # o @ tambem passa pelo layout: nunca em cima da legenda nem do
+            # rosto (decisao da cliente, 2026-10-11); forcar so se pedido
+            # o layout decide: acima da cabeca (pequeno tambem ao lado) ->
+            # tela dividida -> cobrir; nunca encolhe para a testa (2026-10-12)
+            # 'atras' pedido agora (ou ja gravado e nao mudado): o layout ignora o rosto
+            atras_ = (args.get("profundidade") == "atras") or (args.get("profundidade") is None and novo.get("profundidade") == "atras")
+            if atras_:
+                novo.pop("divisao", None)
+            arr = posicionar(ctx, p, a, b, w, h, preferido=(px, py), forcar=forcar,
+                             ignorar=_id(tipo, cam), ignorar_rosto=atras_)
+            if atras_ and arr.get("modo") in ("tela_dividida", "cobrir"):
+                # nem atras coube (outra camada no trecho): vai para a faixa na frente
+                novo.pop("profundidade", None)
+                notas.append("atras da pessoa nao coube neste trecho; ficou na faixa de cima, na frente")
             novo["x"], novo["y"] = arr["x"], arr["y"]
+            if arr.get("divisao"):
+                novo["divisao"] = arr["divisao"]
+                patch_divisoes = arr.get("patch_divisoes")
+            elif novo.get("divisao") and arr.get("modo") in ("livre", "reduzido", "forcado"):
+                novo.pop("divisao", None)        # saiu da faixa de cima; a divisao orfa e podada depois
             if tipo == "marca":
                 novo["pos"] = novo.get("pos") or "sup-esq"
-            if arr.get("nota") and not (tipo == "marca"):
+            if arr.get("nota"):
                 notas.append(arr["nota"])
             if tipo == "elemento" and arr.get("escala", 1.0) < 0.999 and (arr["modo"] == "reduzido" or arr.get("regiao") == "lado"):
                 if novo.get("arquivo"):
@@ -621,6 +659,46 @@ def ajustar(p: dict, ctx: dict, args: dict, posicionar) -> tuple[str, dict]:
         if args.get("flutuar") is not None:
             novo["flutuar"] = bool(args["flutuar"]); mudou.append("flutuar")
 
+    # -------------------------------------------------------- profundidade --
+    # "atras da pessoa" so para a PALAVRA GIGANTE (decisao da cliente,
+    # 2026-10-11): titulo de uma palavra, maior que a cabeca. O resto precisa
+    # ser lido inteiro e fica na frente (acima da cabeca ou tela dividida).
+    if args.get("profundidade") is not None:
+        prof = str(args["profundidade"])
+        if prof not in ("frente", "atras"):
+            raise ErroCamada("profundidade '%s' nao existe; use frente ou atras" % prof)
+        if prof == "atras":
+            import ferramentas as _f
+            if tipo != "motion":
+                raise ErroCamada("so um titulo (motion) de UMA palavra gigante pode ficar atras da pessoa; "
+                                 "%s precisa ser lido inteiro e fica na frente" % tipo)
+            ok, motivo = _f.pode_ir_atras(str(cam.get("tipo") or ""), novo.get("props") or cam.get("props") or {})
+            if not ok:
+                raise ErroCamada(motivo)
+            props_n = dict(novo.get("props") or cam.get("props") or {})
+            if float(props_n.get("escala") or 1.0) < _f.ESCALA_PALAVRA_GIGANTE:
+                props_n["escala"] = _f.ESCALA_PALAVRA_GIGANTE
+                novo["props"] = props_n
+                novo["escala"] = _f.ESCALA_PALAVRA_GIGANTE
+                mudou.append("escala %.2f (palavra gigante)" % _f.ESCALA_PALAVRA_GIGANTE)
+            novo["profundidade"] = "atras"
+            # atras da pessoa nao combina com a faixa de cima (la nao ha pessoa):
+            # sai da divisao (podada depois se ficar orfa) e volta a frente do rosto
+            if novo.get("divisao") and not any(k in args for k in ("x", "y", "posicao")):
+                # sai da faixa de cima e volta ao layout (ignorando o rosto)
+                novo.pop("divisao", None)
+                cx_ = caixa_de(p, ctx, tipo, novo) or [0.4, 0.4, 0.2, 0.1]
+                a_, b_ = _janela(tipo, novo, p)
+                arr_ = posicionar(ctx, p, a_, b_, cx_[2], cx_[3], ignorar=_id(tipo, cam), ignorar_rosto=True)
+                if arr_.get("modo") in ("tela_dividida", "cobrir"):
+                    raise ErroCamada("atras da pessoa nao coube neste trecho (outra camada ocupa o lugar); "
+                                     "a palavra fica na faixa de cima, na frente")
+                novo["x"], novo["y"] = arr_["x"], arr_["y"]
+                mudou.append("posicao (%.2f, %.2f)" % (novo["x"], novo["y"]))
+        else:
+            novo.pop("profundidade", None)
+        mudou.append("profundidade %s" % prof)
+
     # -------------------------------------------------------------- trava --
     if args.get("travado") is not None:
         if tipo == "legenda":
@@ -645,6 +723,8 @@ def ajustar(p: dict, ctx: dict, args: dict, posicionar) -> tuple[str, dict]:
         props_novas = novo.pop("_props_novas", None)
         itens = [novo if str(c.get("id")) == str(cam.get("id")) else c for c in (p.get(lista) or [])]
         patch = {lista: itens}
+        if patch_divisoes is not None:
+            patch["divisoes"] = patch_divisoes
         if tipo == "motion":
             precisa = (props_novas is not None and props_novas != (cam.get("props") or {}))                 or novo.get("escala") != cam.get("escala") or novo.get("rot") != cam.get("rot")
             if precisa:
@@ -690,10 +770,14 @@ def duplicar(p: dict, ctx: dict, id_: str, t0=None, t1=None, posicionar=None) ->
         cx = caixa_de(p, ctx, tipo, novo) or [0.4, 0.4, 0.2, 0.1]
         arr = posicionar(ctx, p, float(novo.get("t0") or 0), float(novo.get("t1") or 0), cx[2], cx[3])
         novo["x"], novo["y"] = arr["x"], arr["y"]
+        if arr.get("divisao"):
+            novo["divisao"] = arr["divisao"]
     if tipo == "motion":
         # o WebM e compartilhado ate um re-render; marca como copia
         novo["estado"] = cam.get("estado", "ok")
     patch = {lista: list(p.get(lista) or []) + [novo]}
+    if posicionar is not None and t0 is None and 'arr' in dir() and arr.get("patch_divisoes") is not None:
+        patch["divisoes"] = arr["patch_divisoes"]
     return ("%s duplicado como %s de %.1fs a %.1fs" % (_rotulo(tipo, cam), novo["id"],
                                                         float(novo.get("t0") or 0), float(novo.get("t1") or 0)), patch)
 

@@ -54,6 +54,14 @@ export default function PainelPropriedades({ camada, aoMudar, aoFechar, aoApagar
         {camada.podeRedimensionar && campo("larg", camada.w, (v) => aoMudar({ w: v }), { min: 0.02, max: 1 })}
         {camada.podeGirar && campo("rot°", camada.rot ?? 0, (v) => aoMudar({ rot: v }), { passo: 1, min: -180, max: 180, casas: 0, largura: "w-[56px]" })}
         {camada.temOpacidade && campo("opac", camada.opacidade ?? 1, (v) => aoMudar({ opacidade: v }), { passo: 0.05, min: 0, max: 1, casas: 2, largura: "w-[56px]" })}
+        {camada.temProfundidade && (
+          <label className="flex items-center gap-1 text-[10px] text-zinc-500" title="Atrás: a pessoa passa na frente da camada (título atrás da cabeça). A exportação recorta a pessoa.">
+            prof.
+            {sel(camada.profundidade || "frente", ["frente", "atras", "fundo"],
+              (v) => aoMudar({ profundidade: v }),
+              { frente: "Frente", atras: "Atrás da pessoa", fundo: "Fundo" })}
+          </label>
+        )}
       </div>
       {camada.temAnimacao && (
         <div className="mt-1.5 space-y-1 border-t border-zinc-800 pt-1.5">

@@ -184,7 +184,7 @@ def test_checklist_distribui_t_quando_falta_e_nao_passa_do_fim():
     ("juridico", {"item": "tribunal", "t0": 0, "t1": 3}, "nao existe"),
     ("juridico", {"item": "calendario", "texto": "15/03/2026x", "t0": 0, "t1": 3}, "caracteres"),
     ("transicao", {"tipo": "wipe", "t0": 0, "t1": 1.5}, "0.4 a 0.7"),
-    ("transicao", {"tipo": "fade", "t0": 0, "t1": 0.5}, "nao existe"),
+    ("transicao", {"efeito": "fade", "t0": 0, "t1": 0.5}, "nao existe"),
     ("holograma", {"t0": 0, "t1": 3}, "nao existe"),
 ])
 def test_validacao_levanta_value_error_em_portugues(tipo, args, trecho):

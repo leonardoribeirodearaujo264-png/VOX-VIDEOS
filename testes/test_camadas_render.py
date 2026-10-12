@@ -198,6 +198,13 @@ def test_fila_recompila_o_site_quando_as_composicoes_mudam(monkeypatch, tmp_path
     (proj / "site" / "index.html").write_text("x")
     (tmp_path / "Remotion" / "node").mkdir()
     (tmp_path / "Remotion" / "node" / "node.exe").write_bytes(b"x")
+    # bundler e CLI presentes: sem eles a fila reinstala as devDependencies
+    # antes de compilar (poda da Etapa 4), e isso e outro teste (test_remotion)
+    for rel in ("node_modules/@remotion/bundler/package.json", "node_modules/@remotion/cli/remotion-cli.js",
+                "node_modules/@remotion/renderer/package.json"):
+        (proj / rel).parent.mkdir(parents=True, exist_ok=True); (proj / rel).write_text("{}")
+    npm = tmp_path / "Remotion" / "node" / "node_modules" / "npm" / "bin" / "npm-cli.js"
+    npm.parent.mkdir(parents=True); npm.write_text("")       # a poda depois da compilacao usa o npm
     assert remotion.site_atualizado() is False                 # sem assinatura = velho
     rodou = []
 
@@ -206,7 +213,8 @@ def test_fila_recompila_o_site_quando_as_composicoes_mudam(monkeypatch, tmp_path
         return ""
     monkeypatch.setattr(remotion, "_rodar", rodar)
     assert remotion.garantir_site() is True
-    assert rodou == [("bundle.mjs", "compilacao")]
+    # compila e, em seguida, poda de novo (Etapa 4: instalacao menor)
+    assert rodou[0] == ("bundle.mjs", "compilacao") and any("prune" in r[1] or "poda" in r[1].lower() for r in rodou[1:]), rodou
     assert remotion.site_atualizado() is True
     assert (proj / "src" / "Root.tsx").exists()                 # copiou o codigo novo
     assert remotion.garantir_site() is False                   # ja esta em dia

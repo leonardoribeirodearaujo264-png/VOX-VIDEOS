@@ -353,3 +353,15 @@ def test_nada_do_app_escreve_na_pasta_do_programa():
     iss = (RAIZ / "instalador" / "vox.iss").read_text(encoding="utf-8")
     for nome in ("{app}\_python", "{app}\_uso", "{app}\models"):
         assert nome in iss, "o desinstalador nao apaga " + nome
+
+
+def test_referencias_de_estilo_nunca_entram_no_pacote():
+    """`_referencias/` (videos e analise de terceiros: material de estudo, nao
+    produto) esta na lista JAMAIS do empacotador, e o filtro recusa qualquer
+    caminho que passe por ela."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    import empacotar
+    assert "_referencias" in empacotar.JAMAIS
+    assert empacotar._limpo(Path("_referencias") / "ref1.mp4") is False
+    assert empacotar._limpo(Path("_referencias") / "analise" / "ref1.perfil.json") is False
+    assert empacotar._limpo(Path("backend") / "app.py") is True

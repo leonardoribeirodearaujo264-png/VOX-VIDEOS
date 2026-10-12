@@ -17,7 +17,11 @@ Um modelo e um JSON com:
             o que usar) -- vai para ler_timeline como `regras_modelo`
   cadencia  {elementos_a_cada_s, max_simultaneos}
   abertura  {tipo: "faixa", texto, t0, t1}: faixa gerada por nos no comeco
-            (ex.: URGENTE), como elemento de imagem com origem "abertura"
+            (ex.: URGENTE), como elemento de imagem com origem "abertura";
+            {tipo: "motion", motion: {tipo, texto...}, t0, t1, y}: um motion
+            da biblioteca premium (Etapa 4) com origem "abertura" -- quem
+            o enfileira e ferramentas.executar("aplicar_modelo"), que tem a
+            fila; aqui so se tira a abertura do modelo anterior
   referencia "ref1".."ref4" quando o modelo veio de um video de referencia
   miniatura {fundo, palavras, titulo} para a galeria animada
 
@@ -137,6 +141,10 @@ def aplicar(p: dict, modelo: dict, pasta: Path | None = None) -> tuple[str, dict
     if modelo.get("animacao"):
         patch["animacao_padrao"] = dict(modelo["animacao"])
     patch["motion_padrao"] = dict(modelo.get("motion_padrao") or {})
+    # como ESTE modelo divide a tela (motor/divisao.py): cor da faixa de cima,
+    # se usa o cenario do projeto e a altura padrao
+    patch["tela_dividida"] = {**{"cor": "0B0B0F", "altura": 0.4, "usa_cenario": False},
+                              **(modelo.get("tela_dividida") or {})}
     patch["regras_modelo"] = str(modelo.get("regras") or "")
     patch["cadencia"] = dict(modelo.get("cadencia") or {})
     tema = modelo.get("tema") or {}
@@ -144,6 +152,11 @@ def aplicar(p: dict, modelo: dict, pasta: Path | None = None) -> tuple[str, dict
     ab = modelo.get("abertura") or {}
     els_base = patch.get("elementos") if "elementos" in patch else list(p.get("elementos") or [])
     els_base = [e for e in els_base if e.get("origem") != "abertura"]
+    # motion da abertura anterior sai; o novo (se houver) e enfileirado por
+    # ferramentas.executar, que tem a fila do Remotion
+    mo_base = [m for m in (p.get("motion") or []) if m.get("origem") != "abertura"]
+    if mo_base != list(p.get("motion") or []):
+        patch["motion"] = mo_base
     if ab.get("tipo") == "faixa" and ab.get("texto") and pasta is not None:
         import noticia
         nome = noticia.desenhar_faixa(pasta, str(ab["texto"]), tema.get("cor_destaque") or "FF2B2B",
@@ -171,9 +184,54 @@ def aplicar(p: dict, modelo: dict, pasta: Path | None = None) -> tuple[str, dict
         if n:
             patch["elementos"] = els
             feito.append("%d icone(s) na cor do tema" % n)
+    # O @ nunca fica na area da legenda (decisao da cliente, 2026-10-11): se
+    # a caixa do @ cruzar a caixa da legenda deste modelo, ele vai para logo
+    # ABAIXO da legenda (se couber acima da faixa de baixo) ou logo ACIMA.
+    marca_f = patch.get("marca") or dict(p.get("marca") or {})
+    leg_f = patch.get("legenda") or (p.get("legenda") or {})
+    novo_xy = _arroba_fora_da_legenda(p, marca_f, leg_f)
+    if novo_xy:
+        marca_f = {**marca_f, "x": novo_xy[0], "y": novo_xy[1]}
+        patch["marca"] = marca_f
+        feito.append("@ movido para fora da legenda")
     patch["modelo"] = modelo.get("id") or _slug(modelo.get("nome", "modelo"))
     return ("modelo %s aplicado: %s. Cortes, falas e textos ficaram como estavam."
             % (modelo.get("nome"), ", ".join(feito) or "nada a mudar"), patch)
+
+
+def _arroba_fora_da_legenda(p: dict, marca: dict, legenda: dict):
+    """(x, y) novo para o @ quando ele cruza a caixa da legenda; None se ja
+    esta fora (ou se nao da para saber a legenda)."""
+    try:
+        import arranjo
+        import camadas
+        from pathlib import Path as _P
+        estilo = legenda.get("estilo")
+        if not estilo or not marca.get("ativa", True):
+            return None
+        f = caminhos.PRESETS_LEGENDA / ("%s.json" % estilo)
+        if not f.exists():
+            return None
+        base = json.loads(f.read_text(encoding="utf-8"))
+        preset = {**base, **(legenda.get("ajustes") or {})}
+        larg, alt = camadas.tela(p)
+        leg = arranjo.caixa_legenda(preset, (larg, alt), linhas=2)
+        if not leg:
+            return None
+        w, h = camadas._medida_marca(marca, larg, alt)
+        cx, cy = camadas._centro_marca(marca, w, h)
+        caixa = [cx - w / 2, cy - h / 2, w, h]
+        if not arranjo.cruza(caixa, leg, 0.01):
+            return None
+        fmt = p.get("formato") or "9:16"
+        base_segura = 1 - arranjo.SEGURA_BASE.get(fmt, 0.2)
+        abaixo = leg[1] + leg[3] + 0.015 + h / 2
+        if abaixo + h / 2 <= base_segura:
+            return (round(cx, 4), round(abaixo, 4))
+        acima = leg[1] - 0.015 - h / 2
+        return (round(cx, 4), round(max(0.12, acima), 4))
+    except Exception:
+        return None
 
 
 def extrair(p: dict, nome: str, descricao: str = "") -> dict:

@@ -222,10 +222,15 @@ def test_conferir_quadro_devolve_png_e_relatorio(tmp_path):
     png.write_bytes(b"\x89PNG\r\n\x1a\n")
     chamadas = []
     ctx = Ctx(tmp_path, quadro=lambda t: chamadas.append(t) or png)
+    # icone em cima do rosto (projeto_base): o quadro e REPROVADO, com a imagem
+    with pytest.raises(ferramentas.ErroFerramenta, match="REPROVADO.*gavel.*rosto") as ex:
+        rodar(ctx, "conferir_quadro", {"t": 4.5})
+    assert str(png) in str(ex.value) and chamadas == [4.5]
+    # sem nada sobre o rosto, o relatorio sai aprovado
+    ctx.p["elementos"][0]["y"] = 0.055            # acima da uniao do rosto (com a margem de 4%)
     texto, patch = rodar(ctx, "conferir_quadro", {"t": 4.5})
     d = json.loads(texto)
-    assert chamadas == [4.5] and d["png"] == str(png)
-    assert d["rosto"] and any(c["tipo"] == "cobre_rosto" for c in d["conflitos"])
+    assert d["png"] == str(png) and d["rosto"] and not any(c["tipo"] == "cobre_rosto" for c in d["conflitos"])
     assert ctx.d().get("anexo_imagem") is None        # o anexo fica no ctx que rodou
     sem = Ctx(tmp_path)
     with pytest.raises(ferramentas.ErroFerramenta, match="nao esta disponivel"):
@@ -317,7 +322,7 @@ def test_modelo_noticia_urgente_aplica_sem_mexer_em_cortes_e_textos(tmp_path, mo
     assert p["marca"]["estilo"] == "barra" and p["marca"]["arroba"] == "@adv"      # o @ da pessoa fica
     assert p["tema"]["cor_destaque"] == "FF2B2B" and p["auto"]["zoom_dinamico"] is True
     assert p["cortes"] == [[0, 2.0]] and p["elementos3d"][0]["texto"] == "15"
-    assert p["elementos"][0]["cor"] == "FF2B2B"                 # icone recolorido pelo tema
+    assert p["elementos"][0]["cor"] == "FFE600"                 # Etapa 4: o modelo nao mexe em icone simples
     assert p["elementos"][1]["arquivo"] == "manchete_x.png"     # imagem intacta
     assert p["modelo"] == "noticia-urgente" and "Cortes, falas e textos ficaram" in texto
     # icone novo nasce na cor do tema e com a animacao padrao do modelo
@@ -366,34 +371,47 @@ def test_modelo_com_abertura_regras_e_padroes_do_motion(tmp_path, monkeypatch):
     import locais
     import remotion
     monkeypatch.setattr(locais, "DADOS", tmp_path / "Config")
+    monkeypatch.setattr(remotion, "disponivel", lambda: True)
+    fila = []
+    monkeypatch.setattr(remotion.FILA, "enfileirar", lambda pid, mid, tipo, props, destino, lic: fila.append((tipo, props)) or {"posicao": 1})
+    import cofre
+    monkeypatch.setattr(cofre, "chave_remotion", lambda: None)
     ctx = Ctx(tmp_path)
     rodar(ctx, "aplicar_modelo", {"nome": "Notícia Urgente"})
     p = ctx.p
-    ab = [e for e in p["elementos"] if e.get("origem") == "abertura"]
+    # Etapa 4: a abertura e um motion premium (titulo URGENTE em caixa), travado
+    ab = [m for m in p["motion"] if m.get("origem") == "abertura"]
     assert len(ab) == 1 and ab[0]["t0"] == 0.0 and ab[0]["t1"] == 2.5 and ab[0]["travado"] is True
-    assert (tmp_path / "midia" / ab[0]["arquivo"]).exists()
+    assert ab[0]["tipo"] == "titulo" and ab[0]["props"]["texto"] == "*URGENTE*"
+    # palavra gigante: atras da pessoa quando ha lugar; aqui o mo1 do projeto de
+    # teste ocupa o trecho, entao ela vai para a faixa de cima (tela dividida)
+    assert ab[0].get("profundidade") == "atras" or ab[0].get("divisao")
+    assert ab[0]["props"]["escala"] >= 2.0
+    assert fila[0][0] == "titulo" and fila[0][1]["corDestaque"] == "FF2B2B"
+    assert not [e for e in p["elementos"] if e.get("origem") == "abertura"]      # nada de PNG chapado
     assert "URGENTE" in p["regras_modelo"] and p["cadencia"]["max_simultaneos"] == 2
     assert p["motion_padrao"]["titulo"]["fonte"] == "Anton"
-    # aplicar de novo nao duplica a faixa
+    # aplicar de novo nao duplica a abertura
     rodar(ctx, "aplicar_modelo", {"nome": "noticia-urgente"})
-    assert len([e for e in ctx.p["elementos"] if e.get("origem") == "abertura"]) == 1
+    assert len([m for m in ctx.p["motion"] if m.get("origem") == "abertura"]) == 1
     # ler_timeline leva o modelo e as regras para o agente
     tl = json.loads(rodar(ctx, "ler_timeline", {})[0])
-    assert tl["modelo"] == "noticia-urgente" and "faixa URGENTE" in tl["regras_modelo"]
-    # motion novo nasce com as cores do tema e a fonte/entrada do modelo
-    monkeypatch.setattr(remotion, "disponivel", lambda: True)
-    fila = []
-    monkeypatch.setattr(remotion.FILA, "enfileirar", lambda pid, mid, tipo, props, destino, lic: fila.append(props) or {"posicao": 1})
-    import cofre
-    monkeypatch.setattr(cofre, "chave_remotion", lambda: None)
+    assert tl["modelo"] == "noticia-urgente" and "URGENTE" in tl["regras_modelo"]
+    # motion novo nasce com as cores do tema e a fonte/estilo/entrada do modelo
+    n0 = len(fila)
     rodar(ctx, "adicionar_motion", {"tipo": "titulo", "texto": "SAIDINHA", "t0": 10, "t1": 13})
-    assert fila[0]["corDestaque"] == "FF2B2B" and fila[0]["fonte"] == "Anton" and fila[0]["entrada"] == "pop"
+    assert fila[n0][1]["corDestaque"] == "FF2B2B" and fila[n0][1]["fonte"] == "Anton"
+    assert fila[n0][1]["estilo"] == "destaque" and fila[n0][1]["maiusculas"] is True and fila[n0][1]["entrada"] == "pop"
     rodar(ctx, "adicionar_motion", {"tipo": "checklist", "t0": 14, "t1": 18, "titulo": "O que fiz",
                                     "itens": [{"texto": "zoom", "t": 0.3}, {"texto": "legenda", "t": 1.2}]})
-    assert fila[1]["itens"] == [{"texto": "zoom", "t": 0.3}, {"texto": "legenda", "t": 1.2}]
+    assert fila[n0 + 1][1]["itens"] == [{"texto": "zoom", "t": 0.3}, {"texto": "legenda", "t": 1.2}]
+    # card da noticia sai na variante do modelo (urgente) com titulo >= 48 px
+    rodar(ctx, "adicionar_motion", {"tipo": "card_noticia", "titulo": "Saidinha: STF decide", "veiculo": "G1",
+                                    "data": "2026-10-10", "t0": 5, "t1": 9})
+    assert fila[n0 + 2][0] == "card_noticia" and fila[n0 + 2][1]["variante"] == "urgente"
     # minimalista: sem elementos (cadencia 0) e sem abertura; o modelo anterior sai
     rodar(ctx, "aplicar_modelo", {"nome": "minimalista"})
-    assert not [e for e in ctx.p["elementos"] if e.get("origem") == "abertura"]
+    assert not [m for m in ctx.p["motion"] if m.get("origem") == "abertura"]
     assert ctx.p["cadencia"]["max_simultaneos"] == 0
 
 
@@ -408,15 +426,20 @@ def test_todos_os_modelos_do_vox_carregam_e_apontam_para_estilos_existentes():
         assert m["tema"].get("cor_destaque") and m["regras"]
 
 
-def test_acima_da_cabeca_sem_espaco_vai_para_o_lado(tmp_path):
+def test_acima_da_cabeca_sem_espaco_icone_vai_para_o_lado_e_motion_para_a_tela_dividida(tmp_path):
     ctx = Ctx(tmp_path)
-    # rosto alto demais para caber algo em cima: so sobra o lado
+    # rosto alto demais para caber algo em cima: icone (pequeno) vai para o lado
     ctx.rosto = {"amostras_por_s": 5, "caixas": [[0.3, 0.05, 0.4, 0.30]] * 100, "cobertura": 1.0}
     texto, _ = rodar(ctx, "ajustar_camada", {"id": "ia1", "posicao": "acima_da_cabeca"})
     el = ctx.p["elementos"][0]
-    assert "lado" in texto          # o layout ja prefere o lado (ou a regra de fallback levou para la)
+    assert "lado" in texto
     assert el["x"] < 0.3 - 0.04 or el["x"] > 0.7 + 0.04
     assert 0.10 <= el["y"] <= 0.45
+    # o motion (largo) pedido acima da cabeca vira tela dividida, com a divisao ligada a ele
+    texto, patch = rodar(ctx, "ajustar_camada", {"id": "mo1", "posicao": "acima_da_cabeca"})
+    mo = ctx.p["motion"][0]
+    assert "TELA DIVIDIDA" in texto and mo["divisao"] == "dv1" and "divisoes" in patch
+    assert mo["y"] < 0.3
 
 
 def test_rotas_de_modelos(tmp_path, monkeypatch):
@@ -442,3 +465,237 @@ def test_rotas_de_modelos(tmp_path, monkeypatch):
     assert c.delete("/api/modelos/meu-teste").status_code == 200
     assert not any(m["id"] == "meu-teste" for m in c.get("/api/modelos").json()["modelos"])
     assert c.post("/api/projetos/p1/modelos/aplicar", json={"nome": "nao-existe"}).status_code == 400
+
+
+def test_modelo_tira_o_arroba_da_area_da_legenda(tmp_path, monkeypatch):
+    import locais
+    monkeypatch.setattr(locais, "DADOS", tmp_path / "Config")
+    ctx = Ctx(tmp_path)
+    # @ colado na legenda (y 0.72, a legenda do Cartao Bege fica em y_pct 80 -> topo ~0.73)
+    ctx.p["marca"].update({"x": 0.5, "y": 0.76})
+    texto, _ = rodar(ctx, "aplicar_modelo", {"nome": "Cartão Bege"})
+    m = ctx.p["marca"]
+    assert "fora da legenda" in texto
+    assert m["y"] < 0.70 or m["y"] > 0.84         # acima ou abaixo da caixa, nunca dentro
+    # ja fora: nao mexe
+    ctx.p["marca"].update({"x": 0.2, "y": 0.12})
+    texto, _ = rodar(ctx, "aplicar_modelo", {"nome": "Cartão Bege"})
+    assert "fora da legenda" not in texto and ctx.p["marca"]["y"] == 0.12
+
+
+# ===================================================== etapa 4: profundidade
+def test_profundidade_atras_so_para_a_palavra_gigante(tmp_path, monkeypatch):
+    """Decisao da cliente (2026-10-11): atras da pessoa so um titulo de UMA
+    palavra, maior que a cabeca. Icone, cartao, checklist e @ sao recusados
+    com motivo e seguem na frente."""
+    import remotion
+    monkeypatch.setattr(remotion, "disponivel", lambda: True)
+    fila = []
+    monkeypatch.setattr(remotion.FILA, "enfileirar", lambda pid, mid, tipo, props, destino, lic: fila.append((tipo, props)) or {"posicao": 1})
+    import cofre
+    monkeypatch.setattr(cofre, "chave_remotion", lambda: None)
+    ctx = Ctx(tmp_path)
+    # icone nao tem mais `profundidade` na ferramenta de insercao; ajustar recusa
+    with pytest.raises(ferramentas.ErroFerramenta, match="UMA palavra gigante"):
+        rodar(ctx, "ajustar_camada", {"id": "ia1", "profundidade": "atras"})
+    with pytest.raises(ferramentas.ErroFerramenta, match="nao existe"):
+        rodar(ctx, "ajustar_camada", {"id": "ia1", "profundidade": "fundo"})
+    with pytest.raises(ferramentas.ErroFerramenta, match="UMA palavra gigante"):
+        rodar(ctx, "ajustar_camada", {"id": "marca", "profundidade": "atras"})
+    # titulo de duas palavras pedindo atras: recusado com motivo, entra na frente
+    texto, _ = rodar(ctx, "adicionar_motion", {"tipo": "titulo", "texto": "DUAS PALAVRAS", "t0": 14, "t1": 17,
+                                               "profundidade": "atras"})
+    mo = ctx.p["motion"][-1]
+    assert mo.get("profundidade", "frente") == "frente" and "recusada" in texto and "UMA palavra" in texto
+    # palavra gigante: aceita, com escala de palavra gigante (rosto medio: a palavra sobra dos lados)
+    texto, _ = rodar(ctx, "adicionar_motion", {"tipo": "titulo", "texto": "*URGENTE*", "t0": 17.5, "t1": 19.5,
+                                               "profundidade": "atras"})
+    mo = ctx.p["motion"][-1]
+    assert mo["profundidade"] == "atras" and mo["props"]["escala"] >= ferramentas.ESCALA_PALAVRA_GIGANTE
+    # enquadramento fechado (a cabeca cobriria a palavra inteira): recusa e vai para a tela dividida
+    ctx2 = Ctx(tmp_path, rosto={"amostras_por_s": 5, "caixas": [[0.04, 0.05, 0.92, 0.6]] * int(DUR * 5), "cobertura": 1.0})
+    texto, _ = rodar(ctx2, "adicionar_motion", {"tipo": "titulo", "texto": "*URGENTE*", "t0": 1, "t1": 3,
+                                                "profundidade": "atras"})
+    mo = ctx2.p["motion"][-1]
+    assert mo.get("profundidade", "frente") == "frente" and "TELA DIVIDIDA" in texto
+    # a ficha mostra a profundidade
+    texto, _ = rodar(ctx, "listar_camadas", {"t": 18.0})
+    assert '"profundidade": "atras"' in texto
+
+
+def test_remotion_obrigatorio_bloqueia_automatico_e_modelos(tmp_path, monkeypatch):
+    """Sem Remotion instalado, edicao automatica, tres versoes e modelos
+    recusam com o motivo (decisao da cliente); o resto segue funcionando."""
+    import remotion
+    monkeypatch.setattr(remotion, "bloqueio", lambda: "O Remotion ainda nao foi instalado. Instale na tela de abertura.", raising=False)
+    ctx = Ctx(tmp_path)
+    for nome, args in (("editar_automaticamente", {}), ("aplicar_modelo", {"nome": "Reels Dinâmico"}),
+                       ("gerar_tres_versoes", {})):
+        with pytest.raises(ferramentas.ErroFerramenta, match="Remotion"):
+            rodar(ctx, nome, args)
+    # o resto funciona: um icone entra normalmente
+    rodar(ctx, "adicionar_elemento", {"icone": "gavel", "t0": 14.0, "t1": 17.0})
+    assert len(ctx.p["elementos"]) == 2
+    # com o Remotion liberado, o modelo aplica
+    monkeypatch.setattr(remotion, "bloqueio", lambda: None, raising=False)
+    rodar(ctx, "aplicar_modelo", {"nome": "Reels Dinâmico"})
+    assert ctx.p["modelo"] == "reels-dinamico"
+
+
+def test_rotas_recusam_sem_remotion_com_409(tmp_path, monkeypatch):
+    import app as backend
+    import locais
+    import remotion
+    monkeypatch.setattr(locais, "DADOS", tmp_path / "Config")
+    projetos = tmp_path / "Projetos"; projetos.mkdir()
+    monkeypatch.setattr(backend, "PROJETOS", projetos)
+    d = projetos / "p1"; (d / "midia").mkdir(parents=True); (d / "captions").mkdir(); (d / "source").mkdir()
+    p = projeto_base(); p["id"] = "p1"
+    (d / "project.json").write_text(json.dumps(p), encoding="utf-8")
+    monkeypatch.setattr(remotion, "bloqueio", lambda: "O Remotion ainda nao foi instalado.", raising=False)
+    from starlette.testclient import TestClient
+    c = TestClient(backend.app, raise_server_exceptions=False)
+    r = c.post("/api/projetos/p1/modelos/aplicar", json={"nome": "Reels Dinâmico"})
+    assert r.status_code == 409 and "Remotion" in r.json()["detail"]
+    r = c.post("/api/projetos/p1/auto", json={})
+    assert r.status_code == 409, r.text
+    r = c.post("/api/projetos/p1/previas", json={})
+    assert r.status_code == 409, r.text
+    assert c.get("/api/modelos").status_code == 200       # listar continua livre
+
+
+def test_os_nove_modelos_tem_identidades_distintas_e_so_biblioteca_premium():
+    """Etapa 4: cada modelo com cara propria (estilo de titulo, variante do
+    cartao, forma do destaque, transicao) e regras que nao mandam inserir
+    icones chapados; motion_padrao so usa tipos e campos que o catalogo aceita."""
+    import motion_lib
+    lista = modelos.listar()
+    vox = [m for m in lista if m["origem"] == "vox"]
+    assert len(vox) == 9
+    assinaturas = set()
+    for m in vox:
+        mp = m["motion_padrao"]
+        assert set(mp) <= set(motion_lib.TIPOS), (m["id"], set(mp) - set(motion_lib.TIPOS))
+        assert "titulo" in mp and "transicao" in mp, m["id"]
+        assert "adicionar_elemento" not in m["regras"] and "Nunca ícones simples" in m["regras"] or m["id"] == "minimalista"
+        # o motion_padrao e aceito pelo catalogo: um titulo e uma transicao de exemplo validam
+        p = {"formato": "9:16", "video": {"fps": 30}, "tema": m["tema"], "motion_padrao": mp}
+        t = motion_lib.validar("titulo", {"t0": 0, "t1": 3, "texto": "*Teste* premium"}, p)
+        tr = motion_lib.validar("transicao", {"t0": 0, "t1": 0.5}, p)
+        for tipo in mp:
+            if tipo in ("titulo", "transicao"):
+                continue
+            exemplo = {"card_noticia": {"titulo": "Manchete de teste"}, "destaque": {}, "juridico": {},
+                       "contador": {"ate": 10}, "checklist": {"itens": [{"texto": "a"}]},
+                       "lower_third": {"nome": "Nome"}}[tipo]
+            motion_lib.validar(tipo, {"t0": 0, "t1": 3, **exemplo}, p)
+        assinaturas.add((t["fonte"], t["estilo"], t.get("marcador"), tr["tipo"], (mp.get("card_noticia") or {}).get("variante"),
+                         (mp.get("destaque") or {}).get("forma")))
+        assert not m.get("recolorir")
+    assert len(assinaturas) == 9, assinaturas          # nenhum par igual
+
+
+def test_sem_espaco_na_frente_vira_tela_dividida(tmp_path, monkeypatch):
+    """Enquadramento fechado (rosto ocupa quase tudo): titulo e cartao nao
+    encolhem para a testa nem vao para tras -- a composicao vira TELA
+    DIVIDIDA (motor/divisao.py): a pessoa na faixa de baixo, o elemento na de
+    cima, a divisao gravada no projeto e ligada a camada."""
+    import remotion
+    monkeypatch.setattr(remotion, "disponivel", lambda: True)
+    fila = []
+    monkeypatch.setattr(remotion.FILA, "enfileirar", lambda pid, mid, tipo, props, destino, lic: fila.append((tipo, props)) or {"posicao": 1})
+    import cofre
+    monkeypatch.setattr(cofre, "chave_remotion", lambda: None)
+    rosto_grande = {"amostras_por_s": 5, "caixas": [[0.08, 0.08, 0.84, 0.55]] * int(DUR * 5), "cobertura": 1.0}
+    ctx = Ctx(tmp_path, rosto=rosto_grande)
+    texto, patch = rodar(ctx, "adicionar_motion", {"tipo": "titulo", "texto": "*7* DE OUTUBRO", "t0": 14, "t1": 17})
+    mo = ctx.p["motion"][-1]
+    assert mo.get("profundidade", "frente") == "frente" and "TELA DIVIDIDA" in texto
+    assert mo["divisao"] == "dv1" and ctx.p["divisoes"][0]["t0"] == 14.0 and ctx.p["divisoes"][0]["t1"] == 17.0
+    d = ctx.p["divisoes"][0]
+    assert 0.35 <= d["altura"] <= 0.5 and mo["y"] == pytest.approx(d["altura"] / 2, abs=0.01)
+    assert "divisoes" in patch and "oy" in d and "y_pct_legenda" in d
+    # a legenda vai para a divisa, acima da testa reenquadrada
+    import divisao
+    enq = divisao.enquadramento(d["altura"], [0.08, 0.08, 0.84, 0.55])
+    r = divisao.rosto_na_tela([0.08, 0.08, 0.84, 0.55], d["altura"], enq)
+    assert d["y_pct_legenda"] / 100 <= r[1] and d["y_pct_legenda"] / 100 > d["altura"]
+    # o cartao no mesmo trecho reaproveita a divisao (alarga se precisar)
+    texto, _ = rodar(ctx, "adicionar_motion", {"tipo": "card_noticia", "titulo": "Manchete", "t0": 15, "t1": 18})
+    mo = ctx.p["motion"][-1]
+    assert mo["divisao"] == "dv1" and ctx.p["divisoes"][0]["t1"] == 18.0 and len(ctx.p["divisoes"]) == 1
+    # apagar as camadas apaga a divisao orfa
+    rodar(ctx, "apagar_camada", {"id": ctx.p["motion"][-1]["id"]})
+    rodar(ctx, "apagar_camada", {"id": ctx.p["motion"][-1]["id"]})
+    assert ctx.p["divisoes"] == []
+    # cobrir a pedido: faixa de 100%, a pessoa some
+    texto, _ = rodar(ctx, "adicionar_motion", {"tipo": "card_noticia", "titulo": "Manchete", "t0": 7, "t1": 10, "cobrir": True})
+    assert ctx.p["divisoes"][0]["altura"] == 1.0 and "COBRE" in texto
+    # contador mantem o espaco do sufixo; transicao aceita `efeito`
+    rodar(ctx, "adicionar_motion", {"tipo": "contador", "t0": 17.5, "t1": 19.5, "de": 0, "ate": 3000, "sufixo": " presos"})
+    assert fila[-1][1]["sufixo"] == " presos"
+    rodar(ctx, "adicionar_motion", {"tipo": "transicao", "t0": 12, "t1": 12.5, "efeito": "flash"})
+    assert fila[-1][0] == "transicao" and fila[-1][1]["tipo"] == "flash"
+
+
+def test_noticia_cache_por_url_e_cadeia_de_certificados(monkeypatch):
+    """Rodada real de 11/10/2026: (1) a segunda baixada da mesma pagina veio
+    vazia e a manchete que tinha passado foi recusada -> cache por URL;
+    (2) 'self-signed certificate in certificate chain' (antivirus) derrubava
+    a conferencia -> tenta os outros contextos SSL antes de desistir."""
+    import ssl
+    import urllib.error
+    noticia._PAGINAS.clear()
+    html = "<html><title>Saidinha libera presos no DF</title><body>Saidinha libera presos no DF hoje</body></html>"
+    chamadas = []
+
+    def falso_urlopen(req, timeout=None, context=None):
+        chamadas.append(context)
+        if context is None:
+            raise urllib.error.URLError(ssl.SSLError(1, "certificate verify failed: self-signed certificate in certificate chain"))
+
+        class R:
+            status = 200
+
+            def read(self, n):
+                return html.encode("utf-8")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+        return R()
+    monkeypatch.setattr(noticia.urllib.request, "urlopen", falso_urlopen)
+    r = noticia.conferir("https://exemplo.com/noticia", "Saidinha libera presos no DF")
+    assert r["ok"] and len(chamadas) >= 2 and chamadas[0] is None and chamadas[1] is not None
+    n = len(chamadas)
+    # mesma URL de novo: nao baixa (cache), mesmo resultado
+    r2 = noticia.conferir("https://exemplo.com/noticia", "Saidinha libera presos no DF")
+    assert r2["ok"] and len(chamadas) == n
+    noticia._PAGINAS.clear()
+
+
+def test_tela_dividida_com_camada_atras_compoe_sobre_a_pessoa_reenquadrada(tmp_path):
+    """Rodada real de 12/10/2026: titulo atras da pessoa + tela dividida no
+    mesmo trecho -> o fundo era o quadro CHEIO e a pessoa saia duplicada. Com
+    fundo "nenhum" e composicao, o fundo tem de ser a pessoa JA reenquadrada."""
+    import grafo
+    w = tmp_path / "m.webm"; w.write_bytes(b"w")
+    q = {"video": {"duracao": 20.0, "fps": 30, "largura": 1080, "altura": 1920}, "auto": {}, "fundo": {"modo": "nenhum"},
+         "cortes": [], "elementos": [],
+         "divisoes": [{"id": "dv1", "t0": 4.0, "t1": 7.0, "altura": 0.4, "cor": "112233", "oy": 0.05}],
+         "motion": [{"id": "mo1", "tipo": "titulo", "arquivo": "m.webm", "t0": 4.0, "t1": 7.0, "divisao": "dv1",
+                     "props": {"x": 0.5, "y": 0.2}},
+                    {"id": "mo2", "tipo": "titulo", "arquivo": "m.webm", "t0": 10.0, "t1": 12.0, "profundidade": "atras",
+                     "props": {"x": 0.5, "y": 0.25}}]}
+    alfa = tmp_path / "alfa.png"; alfa.write_bytes(b"p")
+    _, vf, compondo = grafo.montar(q, None, None, None, 1080, 1920, alfa, None, {}, None,
+                                   pngs_elementos={}, caminhos_motion={"mo1": w, "mo2": w})
+    assert compondo
+    partes = vf.split(";")
+    i_div = next(i for i, x in enumerate(partes) if "[dvp_b1]crop=" in x)          # reenquadramento
+    i_split = next(i for i, x in enumerate(partes) if x.startswith("[pessoa_div]split=2[pessoa0][bg0]"))
+    assert i_div < i_split, "o fundo tem de nascer da pessoa ja reenquadrada"
+    assert "color=c=0x112233" in vf and "color=c=black" not in vf.split("[bg0]")[0]
+    assert "[dva_b1]crop=" in vf                                                      # o alfa acompanha

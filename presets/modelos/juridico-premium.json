@@ -1,78 +1,99 @@
 {
- "nome": "Jurídico Premium",
- "descricao": "Legenda limpa com destaque dourado, @ discreto, poucos ícones jurídicos, títulos sóbrios palavra por palavra, zoom lento, cortes só nos silêncios longos.",
- "legenda": {
-  "estilo": "08-juridico-premium",
-  "ajustes": {
-   "cor_destaque": "D4AF37"
-  }
- },
- "marca": {
-  "estilo": "texto",
-  "cor": "FFFFFF",
-  "opacidade": 0.65,
-  "tamanho": 28,
-  "fonte": "Montserrat ExtraBold"
- },
- "tema": {
-  "cor": "FFFFFF",
-  "cor_destaque": "D4AF37",
-  "fonte": "Montserrat ExtraBold"
- },
- "fundo": {
-  "modo": "nenhum"
- },
- "auto": {
-  "zoom_dinamico": true,
-  "zoom_intensidade": 1.04,
-  "remover_silencios": true,
-  "silencio_minimo": 0.8
- },
- "animacao": {
-  "icone": {
-   "entrada": {
-    "tipo": "aparecer",
-    "dur": 0.4,
-    "ease": "suave"
-   },
-   "saida": {
-    "tipo": "aparecer",
-    "dur": 0.3,
-    "ease": "suave"
-   }
+  "nome": "Jurídico Premium",
+  "descricao": "Sobriedade: títulos em máscara só nas frases-chave, balança e martelo 2,5D caindo devagar, lower third com nome e OAB, destaque dourado fino, wipe nos cortes, zoom lento.",
+  "legenda": {
+    "estilo": "08-juridico-premium",
+    "ajustes": {
+      "cor_destaque": "D4AF37"
+    }
   },
-  "imagem": {
-   "entrada": {
-    "tipo": "deslizar_cima",
-    "dur": 0.45,
-    "ease": "suave"
-   },
-   "saida": {
-    "tipo": "aparecer",
-    "dur": 0.3,
-    "ease": "suave"
-   }
+  "marca": {
+    "estilo": "texto",
+    "cor": "FFFFFF",
+    "opacidade": 0.65,
+    "tamanho": 28,
+    "fonte": "Montserrat ExtraBold"
+  },
+  "tema": {
+    "cor": "FFFFFF",
+    "cor_destaque": "D4AF37",
+    "fonte": "Montserrat ExtraBold"
+  },
+  "fundo": {
+    "modo": "nenhum"
+  },
+  "auto": {
+    "zoom_dinamico": true,
+    "zoom_intensidade": 1.04,
+    "remover_silencios": true,
+    "silencio_minimo": 0.8
+  },
+  "animacao": {
+    "icone": {
+      "entrada": {
+        "tipo": "aparecer",
+        "dur": 0.4,
+        "ease": "suave"
+      },
+      "saida": {
+        "tipo": "aparecer",
+        "dur": 0.3,
+        "ease": "suave"
+      }
+    },
+    "imagem": {
+      "entrada": {
+        "tipo": "deslizar_cima",
+        "dur": 0.45,
+        "ease": "suave"
+      },
+      "saida": {
+        "tipo": "aparecer",
+        "dur": 0.3,
+        "ease": "suave"
+      }
+    }
+  },
+  "motion_padrao": {
+    "titulo": {
+      "fonte": "Montserrat ExtraBold",
+      "estilo": "mascara",
+      "entrada": "digitar"
+    },
+    "juridico": {
+      "entrada": "queda"
+    },
+    "lower_third": {
+      "corCaixa": "15120C"
+    },
+    "destaque": {
+      "forma": "sublinhado",
+      "espessura": 0.8,
+      "tremor": 0.4
+    },
+    "transicao": {
+      "direcao": "direita",
+      "efeito": "wipe"
+    }
+  },
+  "cadencia": {
+    "elementos_a_cada_s": 9,
+    "max_simultaneos": 1
+  },
+  "regras": "Sobriedade: no máximo 1 'juridico' (balança, martelo, código) em queda a cada 8-10 s, nunca dois ao mesmo tempo; títulos 'mascara' (linha a linha) só nas frases-chave; 'lower_third' com nome e cargo/OAB no começo quando a pessoa se apresentar; destaque 'sublinhado' dourado fino na palavra decisiva de cada bloco; transição 'wipe' só em mudança de assunto; zoom lento no vídeo inteiro, sem zoom em trecho; cortes só nos silêncios longos (≥ 0,8 s). Nunca ícones simples. Nada em cima do rosto: o que nao cabe acima da cabeca vai para a tela dividida (a ferramenta faz sozinha); 'atras' so para uma palavra gigante.",
+  "miniatura": {
+    "fundo": "#0f0e0c",
+    "palavras": [
+      "o",
+      "seu",
+      "direito"
+    ],
+    "titulo": "DIREITO"
+  },
+  "recolorir": false,
+  "tela_dividida": {
+    "cor": "15120C",
+    "altura": 0.4,
+    "usa_cenario": true
   }
- },
- "motion_padrao": {
-  "titulo": {
-   "fonte": "Montserrat ExtraBold",
-   "entrada": "digitar"
-  }
- },
- "cadencia": {
-  "elementos_a_cada_s": 9,
-  "max_simultaneos": 1
- },
- "regras": "Sobriedade: no máximo 1 ícone jurídico a cada 8-10 s (balança, martelo, tribunal), nunca dois ao mesmo tempo; títulos palavra por palavra (entrada digitar) só nas frases-chave; zoom lento no vídeo inteiro, sem zoom em trecho; cortes só nos silêncios longos (≥ 0,8 s); nada de manchetes gritantes nem faixa.",
- "miniatura": {
-  "fundo": "#0f0e0c",
-  "palavras": [
-   "o",
-   "seu",
-   "direito"
-  ],
-  "titulo": "DIREITO"
- },
- "recolorir": true
 }

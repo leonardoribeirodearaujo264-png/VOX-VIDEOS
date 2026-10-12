@@ -1,5 +1,5 @@
 {
-  "_": "Casos do layout inteligente, lidos por motor/arranjo.py (pytest) e frontend/src/arranjo.js (vitest). Caixas em fracao da tela: [x, y, w, h] do canto superior esquerdo. `quer` e o tamanho do elemento (w, h). `espera` e o centro (x, y), a escala e o modo.",
+  "_": "Casos do layout inteligente, lidos por motor/arranjo.py (pytest) e frontend/src/arranjo.js (vitest). Caixas em fracao da tela: [x, y, w, h] do canto superior esquerdo. `quer` e o tamanho do elemento (w, h). `espera` e o centro (x, y), a escala e o modo (livre | reduzido >= 80% | tela_dividida com `altura` da faixa de cima | cobrir | forcado). GERADO por scratchpad/patch_layout_1.py a partir do Python em 2026-10-11.",
   "casos": [
     {
       "nome": "rosto no meio: titulo vai para cima da cabeca",
@@ -26,14 +26,14 @@
       ],
       "espera": {
         "x": 0.5,
-        "y": 0.19,
+        "y": 0.195,
         "escala": 1.0,
         "modo": "livre",
         "regiao": "acima"
       }
     },
     {
-      "nome": "cabeca alta: nao cabe em cima, vai para o lado",
+      "nome": "cabeca alta: icone pequeno nao cabe em cima, vai para o lado",
       "tela": [
         1080,
         1920
@@ -56,13 +56,15 @@
         0.22
       ],
       "espera": {
+        "x": 0.175,
+        "y": 0.21,
         "escala": 1.0,
         "modo": "livre",
         "regiao": "lado"
       }
     },
     {
-      "nome": "icone pequeno com rosto e legenda: terco de cima livre",
+      "nome": "icone pequeno com rosto e legenda: ao lado do rosto",
       "tela": [
         1080,
         1920
@@ -92,12 +94,15 @@
         0.1
       ],
       "espera": {
+        "x": 0.175,
+        "y": 0.398,
         "escala": 1.0,
-        "modo": "livre"
+        "modo": "livre",
+        "regiao": "lado"
       }
     },
     {
-      "nome": "ja ha um elemento em cima da cabeca: o segundo nao sobrepoe (encolhe para caber)",
+      "nome": "ja ha um elemento em cima da cabeca: o segundo vai para o lado, reduzido a 80%",
       "tela": [
         1080,
         1920
@@ -127,7 +132,11 @@
         0.1
       ],
       "espera": {
-        "modo": "reduzido"
+        "x": 0.165,
+        "y": 0.391,
+        "escala": 0.8,
+        "modo": "reduzido",
+        "regiao": "lado"
       }
     },
     {
@@ -154,12 +163,15 @@
         0.16
       ],
       "espera": {
+        "x": 0.5,
+        "y": 0.173,
+        "escala": 0.9,
         "modo": "reduzido",
         "regiao": "acima"
       }
     },
     {
-      "nome": "sem espaco nenhum: avisa",
+      "nome": "sem espaco nenhum: nao cabe inteiro na frente, tela dividida",
       "tela": [
         1080,
         1920
@@ -182,11 +194,16 @@
         0.4
       ],
       "espera": {
-        "modo": "sem_espaco"
+        "x": 0.5,
+        "y": 0.25,
+        "escala": 1.0,
+        "modo": "tela_dividida",
+        "regiao": "faixa_de_cima",
+        "altura": 0.5
       }
     },
     {
-      "nome": "sem rosto detectado: supoe o meio e usa o terco de cima",
+      "nome": "sem rosto detectado: supoe o meio e poe acima da cabeca suposta",
       "tela": [
         1080,
         1920
@@ -204,12 +221,15 @@
         0.12
       ],
       "espera": {
+        "x": 0.5,
+        "y": 0.205,
+        "escala": 1.0,
         "modo": "livre",
         "regiao": "acima"
       }
     },
     {
-      "nome": "16:9: areas seguras menores, lado do rosto",
+      "nome": "16:9: cartao largo nao cabe acima da cabeca, tela dividida",
       "tela": [
         1920,
         1080
@@ -232,7 +252,104 @@
         0.3
       ],
       "espera": {
-        "modo": "livre"
+        "x": 0.5,
+        "y": 0.2,
+        "escala": 1.0,
+        "modo": "tela_dividida",
+        "regiao": "faixa_de_cima",
+        "altura": 0.4
+      }
+    },
+    {
+      "nome": "cartao largo com rosto grande: tela dividida com faixa pela altura do cartao",
+      "tela": [
+        1080,
+        1920
+      ],
+      "rosto": [
+        0.08,
+        0.08,
+        0.84,
+        0.55
+      ],
+      "legenda": [
+        0.06,
+        0.66,
+        0.88,
+        0.14
+      ],
+      "ocupadas": [],
+      "quer": [
+        0.9,
+        0.26
+      ],
+      "espera": {
+        "x": 0.5,
+        "y": 0.18,
+        "escala": 1.0,
+        "modo": "tela_dividida",
+        "regiao": "faixa_de_cima",
+        "altura": 0.36
+      }
+    },
+    {
+      "nome": "cobrir pedido: tela cheia, pessoa some",
+      "tela": [
+        1080,
+        1920
+      ],
+      "rosto": [
+        0.3,
+        0.28,
+        0.4,
+        0.26
+      ],
+      "legenda": null,
+      "ocupadas": [],
+      "quer": [
+        0.9,
+        0.26
+      ],
+      "cobrir": true,
+      "espera": {
+        "x": 0.5,
+        "y": 0.5,
+        "escala": 1.0,
+        "modo": "cobrir",
+        "regiao": "tela_cheia",
+        "altura": 1.0
+      }
+    },
+    {
+      "nome": "elemento grande nunca vai para o lado nem encolhe abaixo de 80%",
+      "tela": [
+        1080,
+        1920
+      ],
+      "rosto": [
+        0.3,
+        0.1,
+        0.4,
+        0.3
+      ],
+      "legenda": [
+        0.06,
+        0.66,
+        0.88,
+        0.14
+      ],
+      "ocupadas": [],
+      "quer": [
+        0.6,
+        0.2
+      ],
+      "espera": {
+        "x": 0.5,
+        "y": 0.175,
+        "escala": 1.0,
+        "modo": "tela_dividida",
+        "regiao": "faixa_de_cima",
+        "altura": 0.35
       }
     }
   ]

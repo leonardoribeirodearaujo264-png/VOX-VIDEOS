@@ -6,9 +6,12 @@ export const SEGURA_TOPO = { "9:16": 0.10, "16:9": 0.06, "1:1": 0.06 };
 export const SEGURA_BASE = { "9:16": 0.20, "16:9": 0.10, "1:1": 0.10 };
 export const MARGEM_LATERAL = 0.04;
 export const FOLGA = 0.015;
-export const ESCALA_MINIMA = 0.55;
-export const PASSOS_ESCALA = [1.0, 0.9, 0.8, 0.7, 0.6, ESCALA_MINIMA];
+export const ESCALA_MINIMA = 0.80;      // abaixo disto e tela dividida
+export const PASSOS_ESCALA = [1.0, 0.9, ESCALA_MINIMA];
+export const PEQUENO_W = 0.36, PEQUENO_H = 0.22;
 export const ROSTO_SUPOSTO = [0.30, 0.28, 0.40, 0.30];
+
+import { alturaPara, centroElemento } from "./divisao.js";
 
 const r4 = (v) => Math.round(v * 10000) / 10000;
 
@@ -38,39 +41,43 @@ export function livre(caixa, ocupadas, limites) {
 }
 
 function candidatos(rosto, w, h, limites, legenda) {
-  const [x0, y0, x1, y1] = limites;
+  // acima da cabeca; ao lado so para elementos pequenos (ver o Python)
+  const [x0, , x1] = limites;
   const [rx, ry, rw, rh] = rosto;
   const cxRosto = rx + rw / 2;
   const fora = [];
   const yAcima = ry - FOLGA - h / 2;
   for (const cx of [cxRosto, 0.5, cxRosto - 0.1, cxRosto + 0.1]) fora.push(["acima", cx, yAcima]);
-  for (const cy of [ry + rh * 0.35, ry + rh * 0.6, ry + rh * 0.1]) {
-    const esq = rx - FOLGA - w / 2;
-    const dir = rx + rw + FOLGA + w / 2;
-    if ((rx - x0) >= (x1 - rx - rw)) fora.push(["lado", esq, cy], ["lado", dir, cy]);
-    else fora.push(["lado", dir, cy], ["lado", esq, cy]);
+  if (w <= PEQUENO_W && h <= PEQUENO_H) {
+    for (const cy of [ry + rh * 0.35, ry + rh * 0.6, ry + rh * 0.1]) {
+      const esq = rx - FOLGA - w / 2, dir = rx + rw + FOLGA + w / 2;
+      if ((rx - x0) >= (x1 - rx - rw)) fora.push(["lado", esq, cy], ["lado", dir, cy]);
+      else fora.push(["lado", dir, cy], ["lado", esq, cy]);
+    }
   }
-  const topo = y0 + h / 2;
-  for (const cy of [topo, topo + 0.05, topo + 0.10]) {
-    for (const cx of [0.5, x0 + w / 2, x1 - w / 2]) fora.push(["terco_cima", cx, cy]);
-  }
-  const tetoLegenda = legenda ? legenda[1] : y1;
-  for (const cy of [0.40, 0.46, 0.52, 0.58]) {
-    if (cy + h / 2 > tetoLegenda - FOLGA) continue;
-    for (const cx of [x0 + w / 2, x1 - w / 2]) fora.push(["meio_lateral", cx, cy]);
-  }
+  void legenda;
   return fora;
+}
+
+/** Tela dividida (motor/divisao.py): a saida quando nada cabe na frente. */
+export function telaDividida(querW, querH, rostoReal, cobrir = false) {
+  const altura = cobrir ? 1 : alturaPara(querH);
+  const [cx, cy] = cobrir ? [0.5, 0.5] : centroElemento(altura);
+  return { x: cx, y: cy, escala: 1, modo: cobrir ? "cobrir" : "tela_dividida",
+    regiao: cobrir ? "tela_cheia" : "faixa_de_cima", altura, rosto_suposto: !rostoReal };
 }
 
 /** Decide centro (x, y), escala e modo. Ver o docstring do Python. */
 export function encaixar(querW, querH, { tela, rosto = null, legenda = null, ocupadas = [],
-  preferido = null, forcar = false } = {}) {
+  preferido = null, forcar = false, semRosto = false, cobrir = false } = {}) {
   const [larg, alt] = tela;
   const fmt = formatoDe(larg, alt);
   const limites = [MARGEM_LATERAL, SEGURA_TOPO[fmt], 1 - MARGEM_LATERAL, 1 - SEGURA_BASE[fmt]];
   const rostoReal = rosto != null;
   const r = rosto ? [...rosto] : [...ROSTO_SUPOSTO];
-  const ocup = [...ocupadas.map((o) => [...o]), r, ...(legenda ? [[...legenda]] : [])];
+  // semRosto: camada ATRAS da pessoa -- o rosto nao conta como ocupado
+  const ocup = [...ocupadas.map((o) => [...o]), ...(semRosto ? [] : [r]), ...(legenda ? [[...legenda]] : [])];
+  if (cobrir) return telaDividida(querW, querH, rostoReal, true);
   if (forcar && preferido) {
     return { x: preferido[0], y: preferido[1], escala: 1, modo: "forcado", regiao: "preferido",
       rosto_suposto: !rostoReal };
@@ -94,9 +101,7 @@ export function encaixar(querW, querH, { tela, rosto = null, legenda = null, ocu
       }
     }
   }
-  const h = querH * ESCALA_MINIMA;
-  return { x: 0.5, y: r4(limites[1] + h / 2), escala: ESCALA_MINIMA, modo: "sem_espaco",
-    regiao: "terco_cima", rosto_suposto: !rostoReal };
+  return telaDividida(querW, querH, rostoReal);
 }
 
 export function caixaLegenda(preset, tela, linhas = 2) {

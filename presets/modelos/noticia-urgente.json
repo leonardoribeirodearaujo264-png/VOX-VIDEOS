@@ -1,86 +1,118 @@
 {
- "nome": "Notícia Urgente",
- "descricao": "Manchetes reais com fonte, faixa URGENTE no começo, legenda grande com destaque vermelho, zoom rápido nas palavras fortes, ritmo acelerado.",
- "legenda": {
-  "estilo": "01-reels-impacto",
-  "ajustes": {
-   "cor_destaque": "FF2B2B",
-   "y_pct": 74
-  }
- },
- "marca": {
-  "estilo": "barra",
-  "cor": "FFFFFF",
-  "cor_fundo": "B3121F",
-  "fonte": "Montserrat ExtraBold",
-  "opacidade": 0.9
- },
- "tema": {
-  "cor": "FFFFFF",
-  "cor_destaque": "FF2B2B",
-  "fonte": "Montserrat ExtraBold"
- },
- "fundo": {
-  "modo": "nenhum"
- },
- "auto": {
-  "zoom_dinamico": true,
-  "zoom_intensidade": 1.06,
-  "remover_silencios": true,
-  "silencio_minimo": 0.5
- },
- "animacao": {
-  "icone": {
-   "entrada": {
-    "tipo": "crescer",
-    "dur": 0.35,
-    "ease": "rebote"
-   },
-   "saida": {
-    "tipo": "encolher",
-    "dur": 0.3,
-    "ease": "suave"
-   }
+  "nome": "Notícia Urgente",
+  "descricao": "Manchetes reais em cartão de vidro URGENTE, título URGENTE nos 2,5 s iniciais, Anton em caixa alta com a palavra forte em vermelho, flash nos cortes, zoom nas palavras fortes.",
+  "legenda": {
+    "estilo": "01-reels-impacto",
+    "ajustes": {
+      "cor_destaque": "FF2B2B",
+      "y_pct": 74
+    }
   },
-  "imagem": {
-   "entrada": {
-    "tipo": "deslizar_cima",
-    "dur": 0.45,
-    "ease": "suave"
-   },
-   "saida": {
-    "tipo": "deslizar_cima",
-    "dur": 0.35,
-    "ease": "suave"
-   }
+  "marca": {
+    "estilo": "barra",
+    "cor": "FFFFFF",
+    "cor_fundo": "B3121F",
+    "fonte": "Montserrat ExtraBold",
+    "opacidade": 0.9
+  },
+  "tema": {
+    "cor": "FFFFFF",
+    "cor_destaque": "FF2B2B",
+    "fonte": "Montserrat ExtraBold"
+  },
+  "fundo": {
+    "modo": "nenhum"
+  },
+  "auto": {
+    "zoom_dinamico": true,
+    "zoom_intensidade": 1.06,
+    "remover_silencios": true,
+    "silencio_minimo": 0.5
+  },
+  "animacao": {
+    "icone": {
+      "entrada": {
+        "tipo": "crescer",
+        "dur": 0.35,
+        "ease": "rebote"
+      },
+      "saida": {
+        "tipo": "encolher",
+        "dur": 0.3,
+        "ease": "suave"
+      }
+    },
+    "imagem": {
+      "entrada": {
+        "tipo": "deslizar_cima",
+        "dur": 0.45,
+        "ease": "suave"
+      },
+      "saida": {
+        "tipo": "deslizar_cima",
+        "dur": 0.35,
+        "ease": "suave"
+      }
+    }
+  },
+  "motion_padrao": {
+    "titulo": {
+      "fonte": "Anton",
+      "estilo": "destaque",
+      "marcador": "sublinhado",
+      "maiusculas": true,
+      "entrada": "pop"
+    },
+    "card_noticia": {
+      "variante": "urgente",
+      "corCaixa": "14141A"
+    },
+    "destaque": {
+      "forma": "sublinhado",
+      "espessura": 1.2,
+      "tremor": 0.8
+    },
+    "contador": {
+      "caixa": true,
+      "corCaixa": "14141A"
+    },
+    "transicao": {
+      "efeito": "flash"
+    }
+  },
+  "abertura": {
+    "tipo": "motion",
+    "t0": 0.0,
+    "t1": 2.5,
+    "y": 0.22,
+    "motion": {
+      "tipo": "titulo",
+      "texto": "*URGENTE*",
+      "caixa": false,
+      "cor_destaque": "FF2B2B",
+      "escala": 1.3,
+      "entrada": "pop",
+      "profundidade": "atras"
+    }
+  },
+  "cadencia": {
+    "elementos_a_cada_s": 3,
+    "max_simultaneos": 2
+  },
+  "regras": "Manchetes REAIS com fonte conferida (cartao_manchete, que vira card_noticia 'urgente') nas falas sobre o fato; título URGENTE nos primeiros 2,5 s (já entra com o modelo); títulos curtos em Anton caixa alta com a palavra forte entre *asteriscos*; destaque 'sublinhado' vermelho numa palavra da legenda em cada frase-chave; transição 'flash' nos cortes fortes; zoom em trecho (1.12) nas palavras fortes; ritmo acelerado: algo novo a cada 3-4 s; 'juridico' (martelo/balança) só quando a fala citar lei, juiz ou tribunal. Nunca ícones simples. Nada em cima do rosto: o que nao cabe acima da cabeca vai para a tela dividida (a ferramenta faz sozinha); 'atras' so para uma palavra gigante.",
+  "miniatura": {
+    "fundo": "#141216",
+    "palavras": [
+      "SAIDINHA",
+      "LIBERA",
+      "PRESOS"
+    ],
+    "titulo": "URGENTE"
+  },
+  "recolorir": false,
+  "tela_dividida": {
+    "cor": "14141A",
+    "altura": 0.4,
+    "usa_cenario": false
   }
- },
- "motion_padrao": {
-  "titulo": {
-   "fonte": "Anton",
-   "entrada": "pop"
-  }
- },
- "abertura": {
-  "tipo": "faixa",
-  "texto": "URGENTE",
-  "t0": 0.0,
-  "t1": 2.5,
-  "y": 0.13
- },
- "cadencia": {
-  "elementos_a_cada_s": 3,
-  "max_simultaneos": 2
- },
- "regras": "Manchetes REAIS com fonte conferida (cartao_manchete) nas falas sobre o fato; faixa URGENTE nos primeiros 2,5 s (já entra com o modelo); zoom em trecho (1.12) nas palavras fortes; ritmo acelerado: algo novo a cada 3-4 s; destaque vermelho; títulos curtos em Anton.",
- "miniatura": {
-  "fundo": "#141216",
-  "palavras": [
-   "SAIDINHA",
-   "LIBERA",
-   "PRESOS"
-  ],
-  "titulo": "URGENTE"
- },
- "recolorir": true
 }

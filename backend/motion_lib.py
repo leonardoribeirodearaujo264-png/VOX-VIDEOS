@@ -49,13 +49,14 @@ def _hex(v, padrao: str | None = None) -> str | None:
     return padrao
 
 
-def _texto(args: dict, chave: str, maximo: int, *, obrigatorio=False, tipo="", padrao="") -> str:
+def _texto(args: dict, chave: str, maximo: int, *, obrigatorio=False, tipo="", padrao="",
+           manter_espacos=False) -> str:
     v = args.get(chave)
     if v is None:
         v = padrao
     if not isinstance(v, (str, int, float)):
         raise ValueError("%s: `%s` precisa ser texto" % (tipo, chave))
-    s = str(v).strip()
+    s = str(v).strip("\r\n\t") if manter_espacos else str(v).strip()
     if obrigatorio and not s:
         raise ValueError("%s precisa de `%s`" % (tipo, chave))
     if len(s) > maximo:
@@ -143,8 +144,10 @@ def _base(tipo: str, args: dict, p: dict) -> dict:
         "largura": larg, "altura": alt, "segundos": segundos, "fps": fps,
         "x": _numero(args, "x", 0, 1, 0.5, tipo=tipo),
         "y": _numero(args, "y", 0, 1, TIPOS[tipo]["y_padrao"], tipo=tipo),
-        "cor": _hex(args.get("cor"), _hex(tema.get("cor"), "FFFFFF")),
-        "corDestaque": _hex(args.get("cor_destaque"), _hex(tema.get("cor_destaque"), "FFD400")),
+        # pedido > motion_padrao[tipo] > tema > padrao (um cartao creme com
+        # texto escuro num modelo de legenda branca precisa disto)
+        "cor": _hex(args.get("cor"), _hex(pad.get("cor"), _hex(tema.get("cor"), "FFFFFF"))),
+        "corDestaque": _hex(args.get("cor_destaque"), _hex(pad.get("corDestaque"), _hex(tema.get("cor_destaque"), "FFD400"))),
         "fonte": fonte,
         "escala": _numero(args, "escala", 0.3, 2.5, float(pad.get("escala") or 1.0), tipo=tipo),
         "rot": 0.0,
@@ -174,6 +177,10 @@ def _titulo(args: dict, p: dict) -> dict:
     texto = _texto(args, "texto", 80, obrigatorio=True, tipo="titulo")
     if texto.count("*") % 2:
         raise ValueError("titulo: marque a palavra-chave com um asterisco de cada lado, ex.: *preso*")
+    # um marcador por PALAVRA: `*peça à justiça*` vira `*peça* *à* *justiça*`.
+    # A composicao quebra as linhas antes de ler os asteriscos, e um marcador
+    # que atravessava a quebra saia como texto (rodada real de 12/10/2026).
+    texto = re.sub(r"\*([^*]+)\*", lambda m: " ".join("*%s*" % w for w in m.group(1).split()), texto)
     props.update(
         texto=texto,
         subtexto=_texto(args, "subtexto", 60, tipo="titulo"),
@@ -241,8 +248,10 @@ def _contador(args: dict, p: dict) -> dict:
         decimais = 0 if float(ate).is_integer() and float(de).is_integer() else 1
     props.update(
         de=de, ate=ate, decimais=int(decimais),
-        prefixo=_texto(args, "prefixo", 12, tipo="contador"),
-        sufixo=_texto(args, "sufixo", 24, tipo="contador"),
+        # os espacos das pontas FICAM: "3 mil" + " presos" (strip tirava o
+        # espaco e saia "1.941presos", visto nas folhas de 11/10/2026)
+        prefixo=_texto(args, "prefixo", 12, tipo="contador", manter_espacos=True),
+        sufixo=_texto(args, "sufixo", 24, tipo="contador", manter_espacos=True),
         legenda=_texto(args, "legenda", 60, tipo="contador"),
         duracaoContagem=_numero(args, "duracao_contagem", 0.3, 10,
                                 min(float(pad.get("duracaoContagem") or 1.6), props["segundos"] * 0.7), tipo="contador"),
@@ -303,8 +312,19 @@ def _juridico(args: dict, p: dict) -> dict:
 def _transicao(args: dict, p: dict) -> dict:
     pad = _pad("transicao", p)
     props = _base("transicao", args, p)
+    # O sub-tipo chama-se `efeito`: `tipo` ja e o tipo do motion ("transicao")
+    # na ferramenta adicionar_motion -- com o mesmo nome o modelo nunca
+    # conseguia pedir um flash (visto na rodada real de 11/10/2026). `tipo`
+    # com um valor do enum continua aceito (projetos/testes antigos).
+    efeitos = ("wipe", "flash", "zoom_blur", "slide")
+    a2 = dict(args)
+    if a2.get("efeito") is None and a2.get("tipo") in efeitos:
+        a2["efeito"] = a2["tipo"]
+    pad2 = dict(pad)
+    if pad2.get("efeito") is None and pad2.get("tipo") in efeitos:
+        pad2["efeito"] = pad2["tipo"]
     props.update(
-        tipo=_opcao(args, pad, "tipo", ("wipe", "flash", "zoom_blur", "slide"), "wipe", tipo="transicao"),
+        tipo=_opcao(a2, pad2, "efeito", efeitos, "wipe", tipo="transicao"),
         direcao=_opcao(args, pad, "direcao", ("direita", "esquerda", "baixo", "cima"), "direita", tipo="transicao"),
         x=0.5, y=0.5, escala=1.0,
     )
@@ -441,10 +461,11 @@ TIPOS: dict[str, dict] = {
                       "(clarao branco), zoom_blur (vinheta que fecha e abre) ou slide (painel). Cobre o quadro inteiro."),
         "tam": (1.0, 1.0), "y_padrao": 0.5,
         "args": _args({
-            "tipo": {"type": "string", "enum": ["wipe", "flash", "zoom_blur", "slide"]},
+            "efeito": {"type": "string", "enum": ["wipe", "flash", "zoom_blur", "slide"],
+                       "description": "qual transicao (padrao: a do modelo, senao wipe)"},
             "direcao": {"type": "string", "enum": ["direita", "esquerda", "baixo", "cima"]},
             "cor_fundo": {"type": "string", "description": "hex RRGGBB (slide e zoom_blur)"},
-        }, ["tipo"]),
+        }, []),
         "props": _transicao,
     },
 }

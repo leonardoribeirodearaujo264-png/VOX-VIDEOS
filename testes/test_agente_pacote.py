@@ -119,7 +119,7 @@ def test_elemento_3d_entra_no_filtergraph():
     assert "drawtext" in vf and "text='15/03'" in vf
     # o texto so durante o parado: [t0+entrada, t1-saida] = [5.5, 7.2]
     assert "enable='between(t,5.500,7.200)'" in vf
-    assert "[com3d0]" in vf
+    assert "[comf]" in vf and "e3d0" in vf          # compor_camadas (Etapa 4): a frente termina em [comf]
     # sem texto: sem drawtext
     q["elementos3d"][0]["texto"] = ""
     _, vf2, _ = grafo.montar(q, None, None, None, 1080, 1920, None, None, {}, None, pngs_elementos={})

@@ -233,7 +233,14 @@ def montar(q: dict, ass: Path | None, marca: Path | None,
     # vai antes da pessoa e a outra depois.
     cenas = [c for c in todas_cenas if c.get("modo", "atras") != "cobrir"]
     cenas_cobrir = [c for c in todas_cenas if c.get("modo") == "cobrir"]
-    compondo = matte is not None and (fundo["modo"] != "nenhum" or bool(cenas))
+    # Etapa 4: compoe-se com a pessoa recortada quando ha fundo trocado, cena
+    # atras OU qualquer camada com profundidade atras/fundo (profundidade.py).
+    # Sem alfa (quadro de conferencia sem recorte, modelo ausente) nada some:
+    # as camadas de tras entram na frente, na ordem fundo -> atras -> frente.
+    import cenarios as _cen
+    import profundidade as _prof
+    sep = _prof.separar(q)
+    compondo = matte is not None and _prof.precisa_recorte(q)
 
     entradas: list[list[str]] = []
     idx = 1  # 0 e sempre o video de origem
@@ -274,13 +281,41 @@ def montar(q: dict, ass: Path | None, marca: Path | None,
     pb = MT.filtro_pb(q, blocos)
     if pb:
         base.append(pb)
-    partes.append("[0:v]" + ",".join(base) + "[pessoa0]")
+    import dividir as _div
+    divisoes = q.get("divisoes") or []
+    cen_caminho = None
+    if any(d.get("cenario") for d in divisoes):
+        import cenarios as _cen2
+        cen_caminho = _cen2.caminho
+    partes.append("[0:v]" + ",".join(base) + "[pessoa_src]")
+    # ---------- tela dividida (motor/divisao.py): a pessoa vai para a faixa
+    # de baixo nos trechos com divisao; a faixa de cima (cor do modelo ou
+    # cenario) entra aqui quando o fundo e o proprio video; com fundo trocado
+    # ela vai sobre o fundo e o alfa e cortado igual (ver abaixo)
+    proprio_video = (not compondo) or fundo["modo"] == "nenhum"
+    e_, p_ = _div.filtros_pessoa("pessoa_src", "pessoa_div", divisoes, blocos, larg, alt, fps, dur_fonte, "dvp",
+                                 cor_faixa="cor" if proprio_video else None, fundir=False, cenarios_caminho=cen_caminho)
+    idx = _div.renumerar(p_, e_, idx); entradas += e_; partes += p_
+    if compondo and fundo["modo"] == "nenhum":
+        # Camada ATRAS da pessoa sem fundo trocado: a base e o PROPRIO video
+        # (a mesma cadeia, JA reenquadrado pela tela dividida), nao preto --
+        # a pessoa recortada entra por cima de si mesma e so o que esta entre
+        # os dois aparece. Visto em 11/10 (fundo preto) e 12/10/2026 (com a
+        # tela dividida o fundo era o quadro cheio e a pessoa saia duplicada).
+        partes.append("[pessoa_div]split=2[pessoa0][bg0]")
+    else:
+        partes.append("[pessoa_div]null[pessoa0]")
 
     if not compondo:
         corrente = "pessoa0"
     else:
         # ---------- alfa do recorte ----------
-        entradas.append(["-i", str(matte)])
+        # PNG = alfa de UM quadro (autoconferencia do agente): em loop, como
+        # os icones, para o select por quadro ter o que deixar passar
+        if str(matte).lower().endswith(".png"):
+            entradas.append(["-loop", "1", "-framerate", str(fps), "-i", str(matte)])
+        else:
+            entradas.append(["-i", str(matte)])
         i_matte = idx; idx += 1
         a = ["[%d:v]" % i_matte]
         if sel:
@@ -294,12 +329,19 @@ def montar(q: dict, ass: Path | None, marca: Path | None,
         # pessoa. Os dois passam a andar juntos em qualquer formato.
         sw = int(v.get("largura") or larg)
         sh = int(v.get("altura") or alt)
-        a.append("scale=%d:%d,%s%s,format=gray,split=2[alfa_p][alfa_s]"
+        a.append("scale=%d:%d,%s%s,format=gray[alfa_src]"
                  % (sw, sh, enq, ("," + zoom) if zoom else ""))
         partes.append("".join(a))
+        # o alfa acompanha o reenquadramento da pessoa (faixa de cima sem pessoa)
+        e_, p_ = _div.filtros_pessoa("alfa_src", "alfa_div", divisoes, blocos, larg, alt, fps, dur_fonte, "dva",
+                                     cor_faixa="black", fundir=False)
+        idx = _div.renumerar(p_, e_, idx); entradas += e_; partes += p_
+        partes.append("[alfa_div]format=gray,split=2[alfa_p][alfa_s]")
 
         # ---------- fundo ----------
-        if fundo["modo"] == "cor":
+        if fundo["modo"] == "nenhum":
+            pass                                  # [bg0] ja e o proprio video (split acima)
+        elif fundo["modo"] == "cor":
             rgb = C.hex_para_rgb(fundo["cor"])
             partes.append("color=c=0x%02X%02X%02X:s=%dx%d:r=%s[bg0]"
                           % (rgb[0], rgb[1], rgb[2], larg, alt, fps))
@@ -313,6 +355,11 @@ def montar(q: dict, ass: Path | None, marca: Path | None,
             d.append(_enquadrar(larg, alt, 1.12))
             d.append(",gblur=sigma=%.1f[bg0]" % sigma)
             partes.append("".join(d))
+        elif fundo["modo"] == "cenario" and caminho_fundo is not None:
+            # cenario da biblioteca ou da propria pessoa (cenarios.py)
+            entradas.append(_cen.entrada_ffmpeg(caminho_fundo, fundo.get("tipo") or "imagem", fps))
+            i_bg = idx; idx += 1
+            partes += _cen.filtros_cenario(i_bg, fundo, larg, alt, fps, "bg0")
         elif caminho_fundo is not None:
             if fundo["modo"] == "video":
                 entradas.append(["-stream_loop", "-1", "-i", str(caminho_fundo)])
@@ -330,6 +377,12 @@ def montar(q: dict, ass: Path | None, marca: Path | None,
             partes.append("color=c=black:s=%dx%d:r=%s[bg0]" % (larg, alt, fps))
 
         atual_bg = "bg0"
+
+        # ---------- camadas de FUNDO (atras da pessoa e das cenas) ----------
+        e_, p_, idx = _prof.compor_camadas(q, sep["fundo"], atual_bg, "bg_fundo", idx, blocos, larg, alt, fps,
+                                          pngs_elementos, caminhos_motion, "pf_")
+        entradas += e_; partes += p_
+        atual_bg = "bg_fundo"
 
         # ---------- cenas do trecho ----------
         for n, c in enumerate(cenas):
@@ -365,18 +418,25 @@ def montar(q: dict, ass: Path | None, marca: Path | None,
                 % (atual_bg, n, ini, fim, n))
             atual_bg = "bgc%d" % n
 
-        # ---------- sombra: o proprio alfa, borrado e deslocado ----------
-        if float(fundo["sombra"]) > 0:
-            sig = max(2.0, 26.0 * larg / 1080.0 / 2.2)
-            dx, dy = int(-0.012 * larg), int(0.016 * alt)
-            partes.append("[alfa_s]gblur=sigma=%.1f,lutyuv=y='val*%.3f'[sombra_a]"
-                          % (sig, min(1.0, float(fundo["sombra"]) * 0.8)))
-            partes.append("color=c=black:s=%dx%d:r=%s[preto]" % (larg, alt, fps))
-            partes.append("[preto][sombra_a]alphamerge[sombra]")
-            partes.append("[%s][sombra]overlay=%d:%d[bgs]" % (atual_bg, dx, dy))
-            atual_bg = "bgs"
-        else:
-            partes.append("[alfa_s]nullsink")
+        # ---------- faixa de cima da tela dividida, sobre o fundo ----------
+        e_, p_ = _div.filtros_faixa(atual_bg, "bg_faixa", divisoes, blocos, larg, alt, fps, dur_fonte, "dvf",
+                                    cenarios_caminho=cen_caminho)
+        idx = _div.renumerar(p_, e_, idx); entradas += e_; partes += p_
+        atual_bg = "bg_faixa"
+
+        # ---------- camadas ATRAS da pessoa (titulo atras da cabeca) ----------
+        e_, p_, idx = _prof.compor_camadas(q, sep["atras"], atual_bg, "bg_atras", idx, blocos, larg, alt, fps,
+                                          pngs_elementos, caminhos_motion, "pa_")
+        entradas += e_; partes += p_
+        atual_bg = "bg_atras"
+
+        # ---------- sombra de contato: o proprio alfa, borrado e deslocado ----
+        # (composicao.parametros_sombra: a MESMA conta do Palco)
+        # sem fundo trocado nao ha sombra de contato (seria uma mancha sobre o
+        # proprio video da pessoa)
+        partes += _cen.filtros_sombra(fundo if fundo["modo"] != "nenhum" else {**fundo, "sombra": 0},
+                                      larg, alt, fps, "alfa_s", atual_bg, "bgs")
+        atual_bg = "bgs"
 
         # ---------- pessoa: color match + alfa ----------
         p = ["[pessoa0]"]
@@ -425,143 +485,16 @@ def montar(q: dict, ass: Path | None, marca: Path | None,
             % (corrente, n, ini, fim, n))
         corrente = "combr%d" % n
 
-    # ---------- elementos graficos, acima do video e abaixo da legenda ----
-    # A legenda e o texto principal: um icone por cima dela atrapalha a
-    # leitura. Por isso os elementos entram aqui, antes da cadeia de texto.
-    for n, el in enumerate(q.get("elementos") or []):
-        quem = _quem(el, n, "elemento")
-        png = (pngs_elementos or {}).get(el.get("id"))
-        if png is None:
-            # Antes: `continue`. O elemento sumia do video sem uma palavra --
-            # era metade do "escolhi o elemento e ele nao entra".
-            raise RuntimeError(
-                "o elemento \"%s\" nao tem desenho para compor. Ele precisa "
-                "de um `icone` do catalogo (/api/elementos); remova-o e "
-                "escolha de novo na aba Elementos." % quem)
-        t0, t1 = float(el.get("t0", 0)), float(el.get("t1", 0))
-        if t1 <= t0:
-            raise RuntimeError(
-                "o elemento \"%s\" entra em %.2fs e sai em %.2fs: nao ha "
-                "tempo nenhum para ele aparecer. Ajuste \"Entra em\" e "
-                "\"Sai em\" na aba Elementos." % (quem, t0, t1))
-        janela = _janela_na_saida(t0, t1, blocos, dur_fonte)
-        if janela is None:
-            raise RuntimeError(
-                "o elemento \"%s\" esta inteiro dentro de um trecho que o "
-                "corte remove, entao nao sobra nenhum quadro para mostra-lo. "
-                "Mova-o para um trecho que fica, ou desligue a remocao de "
-                "silencios." % quem)
-        t0, t1 = janela
-        # -loop 1 e obrigatorio: um PNG sem loop entrega UM quadro em t=0, e
-        # depois do deslocamento no tempo nao sobra nada para o overlay
-        # mostrar -- o elemento simplesmente nao aparecia no video.
-        entradas.append(["-loop", "1", "-framerate", str(fps), "-i", str(png)])
-        i_el = idx; idx += 1
-        # Entrada e saida (motor/animacao.py, gemeo do preview): o mesmo
-        # estado por quadro que o navegador mostra -- deslize, crescer,
-        # revelar, desfoque, flutuacao -- vira expressao de overlay/scale/
-        # crop/geq. Antes so havia fade, e "pop"/"subir" eram ignorados.
-        tipo_cam = "imagem" if el.get("arquivo") else "icone"
-        anim = animacao.normalizar(el, tipo_cam)
-        cx_el, cy_el = float(el.get("x", 0.5)), float(el.get("y", 0.3))
-        ex = animacao.expressoes(anim, t0, t1, larg, alt, cx_el, cy_el)
-        op = max(0.0, min(1.0, float(el.get("opacidade", 1.0))))
-        cel = ["[%d:v]format=rgba" % i_el]
-        if el.get("arquivo"):
-            # imagem de midia/: cabe em `escala` da largura da tela
-            cel.append("scale=%d:-1" % max(16, int(round(
-                max(0.05, min(1.0, float(el.get("escala", 0.8)))) * larg))))
-        rot = float(el.get("rot") or 0)
-        if abs(rot) > 0.01:
-            # fillcolor none mantem o fundo transparente; ow/oh crescem
-            # para o canto girado nao ser cortado
-            cel.append("rotate=a=%.5f:c=none:ow='rotw(%.5f)':oh='roth(%.5f)'"
-                       % (rot * 3.14159265 / 180.0, rot * 3.14159265 / 180.0, rot * 3.14159265 / 180.0))
-        # alfa por quadro ANTES do scale por quadro (ver animacao.expressoes)
-        partes.append(",".join(cel) + "[elp%d]" % n)
-        partes += cadeia_alfa("elp%d" % n, "%.3f*(%s)" % (op, ex["alpha_geq"]), "ela%d" % n, "el%d" % n)
-        cel = ["[ela%d]" % n + ",".join(ex["pre"] + ["setpts=PTS-STARTPTS+%.3f/TB" % t0])]
-        partes.append(cel[0] + "[el%d]" % n)
-        # shortest=1: a entrada do elemento e infinita por causa do -loop 1,
-        # e sem isto o render nao terminava -- quem define o fim e o video.
-        partes.append("[%s][el%d]overlay=x='%s':y='%s':shortest=1:"
-                      "enable='between(t,%.3f,%.3f)'[comel%d]"
-                      % (corrente, n, ex["x"], ex["y"], t0, t1, n))
-        corrente = "comel%d" % n
-
-    # ---------- elementos 3D: tres .webm com alfa + texto na face ----------
-    # Entrada, parado (em loop) e saida, em sequencia, no tempo da SAIDA. O
-    # texto (a data, por exemplo) e desenhado por drawtext SO durante o
-    # parado, quando a face esta de frente e a geometria e conhecida (ver
-    # agente/tres_d.py e o .json de cada elemento).
-    for n, el in enumerate(q.get("elementos3d") or []):
-        from agente import tres_d
-        quem = el.get("id") or ("3d%d" % n)
-        try:
-            d3 = tres_d.ler(str(el.get("elemento") or ""))
-        except ValueError as e:
-            raise RuntimeError("o elemento 3D \"%s\": %s" % (quem, e))
-        t0, t1 = float(el.get("t0", 0)), float(el.get("t1", 0))
-        if t1 <= t0:
-            raise RuntimeError("o elemento 3D \"%s\" entra em %.2fs e sai em %.2fs: "
-                               "nao ha tempo para ele aparecer." % (quem, t0, t1))
-        janela = _janela_na_saida(t0, t1, blocos, dur_fonte)
-        if janela is None:
-            raise RuntimeError("o elemento 3D \"%s\" esta inteiro dentro de um trecho "
-                               "que o corte remove. Mova-o para um trecho que fica." % quem)
-        tres = tres_d.entradas_ffmpeg(d3, tres_d.voltas_do_parado(d3, janela))
-        entradas += tres
-        i_e, i_p, i_s = idx, idx + 1, idx + 2
-        idx += 3
-        partes += tres_d.filtros(el, d3, janela, larg, alt, i_e, i_p, i_s, corrente,
-                                 "com3d%d" % n, n, escapar_caminho(tres_d.FONTE_TEXTO))
-        corrente = "com3d%d" % n
-
-    # ---------- motion graphics (Remotion): WebM com alfa, quadro inteiro ----
-    # Cada item e um clipe transparente do tamanho da tela, renderizado pelo
-    # Remotion (backend/remotion.py). Entra como o 3D: `-c:v libvpx-vp9` na
-    # entrada (o decodificador nativo descarta o alfa), overlay em 0:0 no
-    # tempo da SAIDA. Item sem arquivo (render falhou ou Remotion ausente)
-    # e PULADO aqui de proposito: quem avisa e a exportacao (app.py), que
-    # lista os efeitos que ficaram de fora -- o video sai mesmo assim.
-    for n, mo in enumerate(q.get("motion") or []):
-        cam = (caminhos_motion or {}).get(mo.get("id"))
-        if cam is None:
-            continue
-        t0, t1 = float(mo.get("t0", 0)), float(mo.get("t1", 0))
-        if t1 <= t0:
-            raise RuntimeError("o motion \"%s\" entra em %.2fs e sai em %.2fs: nao ha tempo "
-                               "para ele aparecer." % (mo.get("id") or n, t0, t1))
-        janela = _janela_na_saida(t0, t1, blocos, dur_fonte)
-        if janela is None:
-            raise RuntimeError("o motion \"%s\" esta inteiro dentro de um trecho que o corte "
-                               "remove. Mova-o para um trecho que fica." % (mo.get("id") or n))
-        s0, s1 = janela
-        entradas.append(["-c:v", "libvpx-vp9", "-i", str(cam)])
-        i_mo = idx; idx += 1
-        # O WebM e do tamanho da tela com o conteudo centrado em props.x/y.
-        # Mover o motion depois do render = deslocar o quadro inteiro pela
-        # diferenca (sem re-render, sem contar outro render na licenca).
-        props = mo.get("props") or {}
-        dx = (float(mo.get("x", props.get("x", 0.5))) - float(props.get("x", 0.5))) * larg
-        dy = (float(mo.get("y", props.get("y", 0.3))) - float(props.get("y", 0.3))) * alt
-        anim = animacao.normalizar(mo, "motion")
-        cad = ["[%d:v]format=rgba" % i_mo, "scale=%d:%d" % (larg, alt)]
-        if anim["entrada"]["tipo"] != "nenhuma" or anim["saida"]["tipo"] != "nenhuma":
-            ex = animacao.expressoes(anim, s0, s1, larg, alt, 0.5, 0.5)
-            cad.append("geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*(%s)'" % ex["alpha_geq"])
-            cad += ex["pre"]
-            # ex["x"] e "centro - w/2 + deslize"; com w = largura da tela isso
-            # da 0 + deslize. Soma-se o deslocamento da posicao livre.
-            xo = "(%s)+%.3f" % (ex["x"], dx)
-            yo = "(%s)+%.3f" % (ex["y"], dy)
-        else:
-            xo, yo = "%.3f" % dx, "%.3f" % dy
-        cad.append("setpts=PTS-STARTPTS+%.3f/TB" % s0)
-        partes.append(",".join(cad) + "[mo%d]" % n)
-        partes.append("[%s][mo%d]overlay=x='%s':y='%s':enable='between(t,%.3f,%.3f)'[commo%d]"
-                      % (corrente, n, xo, yo, s0, s1, n))
-        corrente = "commo%d" % n
+    # ---------- camadas da FRENTE: icones, imagens, 3D e motion ----------
+    # Acima do video e abaixo da legenda (a legenda e o texto principal: um
+    # icone por cima dela atrapalha a leitura). O desenho de cada tipo esta
+    # em profundidade.py (a mesma cadeia que sempre foi usada aqui); sem
+    # recorte, as camadas de tras tambem entram aqui, para nao sumirem.
+    frente = sep["frente"] if compondo else (sep["fundo"] + sep["atras"] + sep["frente"])
+    e_, p_, idx = _prof.compor_camadas(q, frente, corrente, "comf", idx, blocos, larg, alt, fps,
+                                      pngs_elementos, caminhos_motion, "")
+    entradas += e_; partes += p_
+    corrente = "comf"
 
     # ---------- legenda e marca, sempre por cima ----------
     # fontsdir: as fontes do editor vivem em _fontes/ e NAO estao instaladas
@@ -621,6 +554,12 @@ def montar(q: dict, ass: Path | None, marca: Path | None,
             dxm = ex0["x"].replace("%.3f-w/2+" % (0.5 * larg), "")
             dym = ex0["y"].replace("%.3f-h/2+" % (0.5 * alt), "")
             enable_m = "+".join("between(t,%.3f,%.3f)" % jm for jm in janelas_m)
+            # tela dividida: o @ some nesses trechos (a posicao dele e do
+            # quadro cheio e cairia sobre o rosto reenquadrado; as referencias
+            # nao tem @ -- motor/divisao.py). O Palco faz o mesmo.
+            fora_m = [(dj["s0"], dj["s1"]) for dj in _div._janelas(divisoes, blocos, dur_fonte)]
+            if fora_m:
+                enable_m = "(%s)*%s" % (enable_m, "*".join("not(between(t,%.3f,%.3f))" % j for j in fora_m))
             partes.append("[%s][marca_a]overlay=x='%d+%s':y='%d+%s':shortest=1:enable='%s',%s[v]"
                           % (corrente, cx_m, dxm, cy_m, dym, enable_m, SETPARAMS))
     elif cadeia:

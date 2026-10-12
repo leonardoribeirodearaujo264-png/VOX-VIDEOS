@@ -13,10 +13,16 @@ Zonas ocupadas num intervalo de tempo:
     (ultimos 20%) em 9:16; menores em 16:9 e 1:1;
   * outras camadas ja na tela no mesmo intervalo.
 
-Ordem de preferencia (a do pedido): acima da cabeca, ao lado do rosto, terco
-de cima, terco do meio nas laterais. Se nada couber no tamanho pedido, o
-elemento encolhe ate ESCALA_MINIMA; abaixo disso, `sem_espaco` -- quem
-chamou decide entre destaque breve e cobertura (B-roll).
+Ordem de preferencia (decisao da cliente, 2026-10-11, depois de ver as
+referencias): ACIMA DA CABECA, inteiro, sem tocar a caixa do rosto (que ja
+vem com 4% de margem) -> TELA DIVIDIDA (a pessoa vai para a faixa de baixo,
+o elemento para a de cima; motor/divisao.py) -> COBRIR tudo, so quando a
+ferramenta pedir. Elementos PEQUENOS (ate PEQUENO_W x PEQUENO_H, como um
+icone 2,5D ou uma pilula) tambem podem ficar ao lado do rosto, como na
+referencia 1. Reduzir abaixo de 80% do tamanho pedido nao e solucao, e erro
+de layout: a reducao para em ESCALA_MINIMA e dai vai para a tela dividida.
+Nada vai para o terco de cima por cima da testa, e "atras da pessoa" nunca e
+uma saida do layout.
 """
 
 from __future__ import annotations
@@ -25,8 +31,9 @@ SEGURA_TOPO = {"9:16": 0.10, "16:9": 0.06, "1:1": 0.06}
 SEGURA_BASE = {"9:16": 0.20, "16:9": 0.10, "1:1": 0.10}
 MARGEM_LATERAL = 0.04
 FOLGA = 0.015              # respiro entre caixas
-ESCALA_MINIMA = 0.55
-PASSOS_ESCALA = (1.0, 0.9, 0.8, 0.7, 0.6, ESCALA_MINIMA)
+ESCALA_MINIMA = 0.80       # abaixo disto e tela dividida, nao elemento menor
+PASSOS_ESCALA = (1.0, 0.9, ESCALA_MINIMA)
+PEQUENO_W, PEQUENO_H = 0.36, 0.22          # ate isto pode ficar ao lado do rosto
 ROSTO_SUPOSTO = [0.30, 0.28, 0.40, 0.30]   # quando nao ha trilha: pessoa no meio
 
 
@@ -69,44 +76,50 @@ def _candidatos(rosto, w, h, limites, legenda):
     y_acima = ry - FOLGA - h / 2
     for cx in (cx_rosto, 0.5, cx_rosto - 0.1, cx_rosto + 0.1):
         fora.append(("acima", cx, y_acima))
-    # 2. ao lado do rosto, na altura dos olhos / do meio do rosto
-    for cy in (ry + rh * 0.35, ry + rh * 0.6, ry + rh * 0.1):
-        esq = rx - FOLGA - w / 2
-        dir_ = rx + rw + FOLGA + w / 2
-        # o lado com mais espaco primeiro
-        if (rx - x0) >= (x1 - rx - rw):
-            fora += [("lado", esq, cy), ("lado", dir_, cy)]
-        else:
-            fora += [("lado", dir_, cy), ("lado", esq, cy)]
-    # 3. terco de cima: varre de cima para baixo, centro e lados
-    topo = y0 + h / 2
-    for cy in (topo, topo + 0.05, topo + 0.10):
-        for cx in (0.5, x0 + w / 2, x1 - w / 2):
-            fora.append(("terco_cima", cx, cy))
-    # 4. terco do meio, nas laterais (acima da legenda)
-    teto_legenda = legenda[1] if legenda else y1
-    for cy in (0.40, 0.46, 0.52, 0.58):
-        if cy + h / 2 > teto_legenda - FOLGA:
-            continue
-        for cx in (x0 + w / 2, x1 - w / 2):
-            fora.append(("meio_lateral", cx, cy))
+    # 2. ao lado do rosto, so para elementos pequenos (icone, pilula, selo),
+    #    na altura dos olhos / do meio do rosto -- referencia 1
+    if w <= PEQUENO_W and h <= PEQUENO_H:
+        for cy in (ry + rh * 0.35, ry + rh * 0.6, ry + rh * 0.1):
+            esq = rx - FOLGA - w / 2
+            dir_ = rx + rw + FOLGA + w / 2
+            # o lado com mais espaco primeiro
+            if (rx - x0) >= (x1 - rx - rw):
+                fora += [("lado", esq, cy), ("lado", dir_, cy)]
+            else:
+                fora += [("lado", dir_, cy), ("lado", esq, cy)]
     return fora
 
 
+def tela_dividida(quer_w: float, quer_h: float, rosto_real: bool, cobrir: bool = False) -> dict:
+    """A saida quando nada cabe na frente: a composicao muda de estado.
+    `cobrir` = a faixa de cima ocupa a tela toda (a pessoa some)."""
+    import divisao
+    altura = 1.0 if cobrir else divisao.altura_para(quer_h)
+    cx, cy = divisao.centro_elemento(altura) if not cobrir else (0.5, 0.5)
+    return {"x": cx, "y": cy, "escala": 1.0, "modo": "cobrir" if cobrir else "tela_dividida",
+            "regiao": "tela_cheia" if cobrir else "faixa_de_cima", "altura": altura,
+            "rosto_suposto": not rosto_real}
+
+
 def encaixar(quer_w: float, quer_h: float, *, tela, rosto=None, legenda=None,
-             ocupadas=None, preferido=None, forcar=False) -> dict:
+             ocupadas=None, preferido=None, forcar=False, sem_rosto=False, cobrir=False) -> dict:
     """Decide centro (x, y), escala e modo para um elemento de `quer_w` x `quer_h`.
 
     `preferido` = (x, y) pedido pelo usuario/agente: e tentado primeiro e,
     se nao cruzar nada, vale. `forcar=True` devolve o preferido sem conferir
-    (a pessoa mandou).
+    (a pessoa mandou). `sem_rosto=True` (camada ATRAS da pessoa, Etapa 4):
+    o rosto nao conta como ocupado -- a pessoa fica por cima -- mas os
+    candidatos continuam saindo em volta dele, e legenda/areas seguras/
+    outras camadas seguem valendo.
     """
     larg, alt = tela
     fmt = formato_de(larg, alt)
     limites = (MARGEM_LATERAL, SEGURA_TOPO[fmt], 1.0 - MARGEM_LATERAL, 1.0 - SEGURA_BASE[fmt])
     rosto_real = rosto is not None
     rosto = list(rosto) if rosto else list(ROSTO_SUPOSTO)
-    ocup = [list(o) for o in (ocupadas or [])] + [rosto] + ([list(legenda)] if legenda else [])
+    ocup = [list(o) for o in (ocupadas or [])] + ([] if sem_rosto else [rosto]) + ([list(legenda)] if legenda else [])
+    if cobrir:
+        return tela_dividida(quer_w, quer_h, rosto_real, cobrir=True)
     if forcar and preferido:
         return {"x": preferido[0], "y": preferido[1], "escala": 1.0, "modo": "forcado",
                 "regiao": "preferido", "rosto_suposto": not rosto_real}
@@ -130,10 +143,9 @@ def encaixar(quer_w: float, quer_h: float, *, tela, rosto=None, legenda=None,
                 return {"x": round(cx, 4), "y": round(cy, 4), "escala": esc,
                         "modo": "livre" if esc == 1.0 else "reduzido", "regiao": regiao,
                         "rosto_suposto": not rosto_real}
-    # nada coube: devolve o lugar menos ruim (terco de cima) e avisa
-    w, h = quer_w * ESCALA_MINIMA, quer_h * ESCALA_MINIMA
-    return {"x": 0.5, "y": round(limites[1] + h / 2, 4), "escala": ESCALA_MINIMA,
-            "modo": "sem_espaco", "regiao": "terco_cima", "rosto_suposto": not rosto_real}
+    # nada coube inteiro na frente: tela dividida (nunca encolher para a
+    # testa, nunca atras da pessoa)
+    return tela_dividida(quer_w, quer_h, rosto_real)
 
 
 def caixa_legenda(preset: dict | None, tela, linhas: int = 2) -> list | None:

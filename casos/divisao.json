@@ -1,0 +1,123 @@
+{
+  "_": "Casos da tela dividida, lidos por motor/divisao.py (pytest) e frontend/src/divisao.js (vitest). Gerados pelo Python (divisao.casos()).",
+  "casos": [
+    {
+      "nome": "rosto no meio, faixa 0.40",
+      "altura": 0.4,
+      "rosto": [
+        0.3,
+        0.2,
+        0.4,
+        0.3
+      ],
+      "espera": {
+        "enquadramento": {
+          "altura": 0.4,
+          "hb": 0.6,
+          "oy": 0.05
+        },
+        "rosto_na_tela": [
+          0.3,
+          0.55,
+          0.4,
+          0.3
+        ],
+        "y_pct_legenda": 47.5,
+        "centro_elemento": [
+          0.5,
+          0.2
+        ]
+      }
+    },
+    {
+      "nome": "rosto alto e grande, faixa 0.45",
+      "altura": 0.45,
+      "rosto": [
+        0.25,
+        0.05,
+        0.5,
+        0.4
+      ],
+      "espera": {
+        "enquadramento": {
+          "altura": 0.45,
+          "hb": 0.55,
+          "oy": 0.0
+        },
+        "rosto_na_tela": [
+          0.25,
+          0.5,
+          0.5,
+          0.4
+        ],
+        "y_pct_legenda": 47.0,
+        "centro_elemento": [
+          0.5,
+          0.225
+        ]
+      }
+    },
+    {
+      "nome": "sem trilha, faixa 0.35",
+      "altura": 0.35,
+      "rosto": null,
+      "espera": {
+        "enquadramento": {
+          "altura": 0.35,
+          "hb": 0.65,
+          "oy": 0.075
+        },
+        "rosto_na_tela": null,
+        "y_pct_legenda": 42.5,
+        "centro_elemento": [
+          0.5,
+          0.175
+        ]
+      }
+    },
+    {
+      "nome": "cobrir tudo",
+      "altura": 1.0,
+      "rosto": [
+        0.3,
+        0.2,
+        0.4,
+        0.3
+      ],
+      "espera": {
+        "enquadramento": {
+          "altura": 1.0,
+          "hb": 0.0,
+          "oy": 0.0
+        },
+        "rosto_na_tela": null,
+        "y_pct_legenda": 78.0,
+        "centro_elemento": [
+          0.5,
+          0.5
+        ]
+      }
+    },
+    {
+      "nome": "altura_para 0.12",
+      "h_elemento": 0.12,
+      "espera": {
+        "altura": 0.35
+      }
+    },
+    {
+      "nome": "altura_para 0.26",
+      "h_elemento": 0.26,
+      "espera": {
+        "altura": 0.36
+      }
+    },
+    {
+      "nome": "altura_para 0.50",
+      "h_elemento": 0.5,
+      "espera": {
+        "altura": 0.5
+      }
+    }
+  ]
+}

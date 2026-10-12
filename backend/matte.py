@@ -467,6 +467,46 @@ def gerar(src: Path, destino: Path, env: dict, duracao: float, fps: float,
     return destino
 
 
+_SESSAO = None
+
+
+def alfa_de_quadro(src: Path, env: dict, t: float, destino: Path, contencao: float = 0.55,
+                   borda: float = 2.0, erosao: float = 0.0, largura_tela: int = 1080) -> Path:
+    """Alfa da pessoa em UM instante, como PNG cinza LADO x LADO.
+
+    E o recorte da autoconferencia do agente (app.quadro_composto): o video
+    inteiro leva minutos, um quadro leva ~1 s (0,78 s de inferencia medido),
+    e o agente precisa VER a pessoa na frente do titulo que mandou para
+    tras. Mesma rede, mesmo remapeamento e mesma borda do `gerar`.
+    """
+    global _SESSAO
+    import cv2
+    src, destino = Path(src), Path(destino)
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    r = subprocess.run(
+        [caminhos.ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-ss", "%.3f" % max(0.0, t),
+         "-i", str(src), "-frames:v", "1", "-vf", "scale=%d:%d" % (LADO, LADO), "-f", "rawvideo",
+         "-pix_fmt", "rgb24", "-"],
+        capture_output=True, env=env, creationflags=caminhos.SEM_JANELA)
+    tam = LADO * LADO * 3
+    if r.returncode != 0 or len(r.stdout) < tam:
+        raise RuntimeError("nao consegui ler o quadro em %.2fs para o recorte: %s"
+                           % (t, (r.stderr or b"").decode("utf-8", "replace")[-300:]))
+    if _SESSAO is None:
+        _SESSAO = _sessao()
+    nome_ent = _SESSAO.get_inputs()[0].name
+    q = np.frombuffer(r.stdout[:tam], np.uint8).reshape(LADO, LADO, 3)
+    x = (q.astype(np.float32) / 255.0 - MEDIA) / DESVIO
+    x = np.transpose(x, (2, 0, 1))[None]
+    pha = _SESSAO.run(None, {nome_ent: x})[0][0, 0].astype(np.float32)
+    mn, mx = float(pha.min()), float(pha.max())
+    pha = (pha - mn) / (mx - mn + 1e-8)
+    m = refinar_borda(remapear(pha, contencao), borda, erosao, largura_tela)
+    if not cv2.imwrite(str(destino), m):
+        raise RuntimeError("nao consegui gravar o alfa do quadro em %s" % destino)
+    return destino
+
+
 def medias_de_cor(src: Path, env: dict, instantes: list[float]) -> list[float]:
     """Media RGB do video em alguns instantes, para o color match.
 

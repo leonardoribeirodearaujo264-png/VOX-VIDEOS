@@ -29,6 +29,7 @@ from typing import Any, Callable
 from claude_agent_sdk import create_sdk_mcp_server, tool
 
 import ferramentas
+import remotion
 import chat as chat_rapido
 from agente import baixar as _baixar, tres_d
 
@@ -156,8 +157,11 @@ def montar(ctx: dict, pasta: Path, emitir: Callable[[dict], None], ffmpeg: str):
                 "t0": round(t0, 3), "t1": round(min(t1, dur or t1), 3),
                 "escala": round(w_f * arr["escala"], 4), "x": arr["x"], "y": arr["y"],
                 "entrada": anim_pad.get("entrada") or {"tipo": "deslizar_cima", "dur": 0.45, "ease": "suave"},
-                "saida": anim_pad.get("saida") or {"tipo": "deslizar_cima", "dur": 0.35, "ease": "suave"}, "opacidade": 1.0}
+                "saida": anim_pad.get("saida") or {"tipo": "deslizar_cima", "dur": 0.35, "ease": "suave"}, "opacidade": 1.0,
+                **({"divisao": arr["divisao"]} if arr.get("divisao") else {})}
         patch = {"elementos": list(p.get("elementos") or []) + [nova]}
+        if arr.get("patch_divisoes") is not None:
+            patch["divisoes"] = arr["patch_divisoes"]
         ctx["aplicar"](patch)
         return {"patch": patch, "resumo": "%s %s de %.1fs a %.1fs em (%.2f, %.2f)%s" % (
             rotulo, arquivo, t0, t1, arr["x"], arr["y"], (" -- " + arr["nota"]) if arr["nota"] else "")}
@@ -201,6 +205,10 @@ def montar(ctx: dict, pasta: Path, emitir: Callable[[dict], None], ffmpeg: str):
               "pos_y": {"type": "number", "description": "preferencia de centro vertical (fracao). "
                         "O layout inteligente confere rosto/legenda e move se precisar."},
               "forcar_posicao": {"type": "boolean"},
+              "variante": {"type": "string", "enum": ["manchete", "print", "urgente", "lateral", "tela_cheia"],
+                           "description": "estilo do cartao premium (padrao: o do modelo aplicado ou manchete)"},
+              "imagem": {"type": "string", "description": "variante print: arquivo de midia/ (baixar_imagem) com o print da noticia"},
+              "profundidade": {"type": "string", "enum": ["frente", "atras", "fundo"]},
               "fonte": {"type": "string", "description": "(antigo) o mesmo que veiculo"}},
            "required": ["titulo", "url", "t0", "t1"]})
     async def cartao_manchete(args):
@@ -216,20 +224,47 @@ def montar(ctx: dict, pasta: Path, emitir: Callable[[dict], None], ffmpeg: str):
             emitir({"tipo": "aviso", "texto": "manchete recusada: %s" % e})
             return _texto("ERRO: %s" % e, erro=True)
         emitir({"tipo": "etapa", "rotulo": "montando o cartao da manchete"})
+        areas = ["elementos"]
         try:
-            tema = (ctx["projeto"]() or {}).get("tema") or {}
-            nome = await asyncio.to_thread(noticia.desenhar_cartao, pasta, args["titulo"], veiculo, data,
-                                           str(args.get("url") or ""), tema)
-            r = await asyncio.to_thread(
-                _inserir_cena_imagem, nome, float(args["t0"]), float(args["t1"]), 0.92,
-                0.5, float(args.get("pos_y", 0.18)), "manchete", bool(args.get("forcar_posicao")))
+            if remotion.disponivel():
+                # Etapa 4: o cartao e o CardNoticia premium do Remotion (vidro,
+                # titulo >= 48 px, variante do modelo); o PNG so entra sem Remotion
+                r = await asyncio.to_thread(_cartao_premium, args, veiculo, data, conf)
+                areas = ["motion"]
+            else:
+                tema = (ctx["projeto"]() or {}).get("tema") or {}
+                nome = await asyncio.to_thread(noticia.desenhar_cartao, pasta, args["titulo"], veiculo, data,
+                                               str(args.get("url") or ""), tema)
+                r = await asyncio.to_thread(
+                    _inserir_cena_imagem, nome, float(args["t0"]), float(args["t1"]), 0.92,
+                    0.5, float(args.get("pos_y", 0.18)), "manchete", bool(args.get("forcar_posicao")))
             r["resumo"] += " (fonte conferida: %s, %d%% do titulo na pagina)" % (conf["dominio"], int(conf["fracao"] * 100))
         except (ferramentas.ErroFerramenta, ValueError) as e:
             return _texto("ERRO: %s" % e, erro=True)
         emitir({"tipo": "acao", "ferramenta": "cartao_manchete", "args": args, "resumo": r["resumo"],
-                "rotulo": "manchete na tela", "patch": r["patch"], "areas": ["elementos"],
+                "rotulo": "manchete na tela", "patch": r["patch"], "areas": areas,
                 "projeto": ctx["projeto"]()})
         return _texto(r["resumo"])
+
+    @_anotado
+    def _cartao_premium(args: dict, veiculo: str, data: str, conf: dict) -> dict:
+        import noticia
+        p = ctx["projeto"]()
+        dur = float((p.get("video") or {}).get("duracao") or 0)
+        pedido = {"tipo": "card_noticia", "t0": float(args["t0"]), "t1": float(args["t1"]),
+                  "titulo": str(args["titulo"]).strip(), "veiculo": veiculo, "data": data,
+                  "dominio": conf.get("dominio") or "", "forcar_posicao": bool(args.get("forcar_posicao"))}
+        if isinstance(args.get("pos_y"), (int, float)):
+            pedido["x"], pedido["y"] = 0.5, float(args["pos_y"])
+        for k in ("variante", "imagem", "profundidade"):
+            if args.get(k):
+                pedido[k] = args[k]
+        resumo, patch = ferramentas._adicionar_motion(pedido, p, dur, ctx)
+        noticia.registrar(pasta, {"tipo": "manchete", "titulo": pedido["titulo"], "veiculo": veiculo,
+                                  "data": data, "url": str(args.get("url") or ""),
+                                  "dominio": conf.get("dominio") or ""})
+        return {"patch": patch, "resumo": "cartao da noticia (%s): %s" % (
+            (patch.get("motion") or [{}])[-1].get("props", {}).get("variante", "manchete"), resumo)}
 
     @tool("listar_elementos_3d", "Os elementos 3D disponiveis (com face para texto).",
           {"type": "object", "properties": {}})
@@ -267,12 +302,16 @@ def montar(ctx: dict, pasta: Path, emitir: Callable[[dict], None], ffmpeg: str):
         arr = ferramentas.posicionar(ctx, p, el["t0"], el["t1"], el["escala"], el["escala"] * larg_t / alt_t,
                                      preferido=pref, forcar=bool(args.get("forcar_posicao")))
         el.update(x=arr["x"], y=arr["y"], escala=round(el["escala"] * arr["escala"], 4))
+        if arr.get("divisao"):
+            el["divisao"] = arr["divisao"]
         el["_nota"] = arr["nota"]
         el["id"] = "e3d" + uuid.uuid4().hex[:6]
         d = tres_d.ler(el["elemento"])
         poster = tres_d.poster(d, el["texto"], pasta / "midia" / ("3d_%s.png" % el["id"]), ffmpeg)
         el["poster"] = poster.name
         patch = {"elementos3d": list(p.get("elementos3d") or []) + [el]}
+        if arr.get("patch_divisoes") is not None:
+            patch["divisoes"] = arr["patch_divisoes"]
         ctx["aplicar"](patch)
         nota = el.pop("_nota", "")
         return {"patch": patch, "resumo": "%s de %.1fs a %.1fs%s em (%.2f, %.2f)%s" % (

@@ -383,6 +383,42 @@ def gerar(p: dict, words: list[dict], inicio: float) -> str:
     return "\n".join(L) + "\n"
 
 
+def _segundos(t: str) -> float:
+    h, m, s = t.split(":")
+    return int(h) * 3600 + int(m) * 60 + float(s)
+
+
+def aplicar_divisoes(ass: str, divisoes: list, p: dict) -> str:
+    """Tela dividida (motor/divisao.py): nos trechos dados, cada Dialogue
+    ganha `\\pos` na divisa (y_pct proprio) -- a legenda sai de cima do
+    elemento e do rosto. O `\\move` do estilo `subir` e reescrito para a
+    mesma ancora. Alinhamento 2 (base-centro): a ancora e o pe do bloco."""
+    import re
+    if not divisoes:
+        return ass
+    dx = int(W * float(p.get("desloc_x_pct", 0)) / 100.0)
+    cx = W // 2 + dx
+    fora = []
+    for linha in ass.split("\n"):
+        if linha.startswith("Dialogue:"):
+            campos = linha.split(",", 9)
+            if len(campos) == 10:
+                ini = _segundos(campos[1])
+                d = next((x for x in divisoes if float(x["t0"]) <= ini < float(x["t1"])), None)
+                if d is not None:
+                    y = int(round(H * float(d["y_pct"]) / 100.0))
+                    texto = campos[9]
+                    if "\\move(" in texto:
+                        texto = re.sub(r"\\move\(-?\d+,-?\d+,-?\d+,-?\d+,",
+                                       "\\move(%d,%d,%d,%d," % (cx, y + 8, cx, y), texto, count=1)
+                    else:
+                        texto = "{\\pos(%d,%d)}" % (cx, y) + texto
+                    campos[9] = texto
+                    linha = ",".join(campos)
+        fora.append(linha)
+    return "\n".join(fora)
+
+
 def carregar(preset: Path, sobrepor: list[str]) -> dict:
     p = json.loads(preset.read_text(encoding="utf-8"))
     # campos que nem todo preset declara, mas que a interface pode ajustar
@@ -425,6 +461,9 @@ def main() -> None:
                     help="altura do quadro (1920 vertical, 1080 YouTube)")
     ap.add_argument("--sobrepor", action="append", default=[],
                     help="chave=valor para ajustar o preset nesta geracao")
+    ap.add_argument("--divisoes", default="",
+                    help="JSON [{t0,t1,y_pct}] no tempo da SAIDA: trechos de tela dividida em que a "
+                         "legenda vai para a divisa (y_pct proprio) em vez do y_pct do preset")
     ap.add_argument("--salvar-padrao", action="store_true",
                     help="grava este estilo (com os ajustes) como padrao dos "
                          "proximos videos")
@@ -443,7 +482,10 @@ def main() -> None:
     d = json.loads(a.transcript.read_text(encoding="utf-8"))
     words = [w for w in d["words"]
              if w.get("type") == "word" and (w.get("text") or "").strip()]
-    a.out.write_text(gerar(p, words, a.inicio), encoding="utf-8")
+    texto_ass = gerar(p, words, a.inicio)
+    if a.divisoes:
+        texto_ass = aplicar_divisoes(texto_ass, json.loads(a.divisoes), p)
+    a.out.write_text(texto_ass, encoding="utf-8")
     n = sum(1 for l in a.out.read_text(encoding="utf-8").splitlines()
             if l.startswith("Dialogue"))
     print("%s | %s %dpx | y %.0f%% | %d palavras/tela | %d dialogos -> %s"

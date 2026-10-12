@@ -1,79 +1,99 @@
 {
- "nome": "Reels Dinâmico",
- "descricao": "Gancho forte nos 3 primeiros segundos, legenda de 2 a 3 palavras com pop, muitos zooms, ícones frequentes, cortes agressivos.",
- "legenda": {
-  "estilo": "04-pop",
-  "ajustes": {
-   "max_palavras": 3,
-   "cor_destaque": "FFE600"
-  }
- },
- "marca": {
-  "estilo": "pilula",
-  "cor": "FFFFFF",
-  "cor_fundo": "000000",
-  "fonte": "Montserrat ExtraBold",
-  "opacidade": 0.85
- },
- "tema": {
-  "cor": "FFFFFF",
-  "cor_destaque": "FFE600",
-  "fonte": "Montserrat ExtraBold"
- },
- "fundo": {
-  "modo": "nenhum"
- },
- "auto": {
-  "zoom_dinamico": true,
-  "zoom_intensidade": 1.08,
-  "remover_silencios": true,
-  "silencio_minimo": 0.3
- },
- "animacao": {
-  "icone": {
-   "entrada": {
-    "tipo": "crescer",
-    "dur": 0.3,
-    "ease": "rebote"
-   },
-   "saida": {
-    "tipo": "encolher",
-    "dur": 0.25,
-    "ease": "suave"
-   }
+  "nome": "Reels Dinâmico",
+  "descricao": "Gancho em Bebas Neue palavra por palavra nos 3 primeiros segundos, legenda pop de 2-3 palavras, zooms, elementos jurídicos 2,5D pulando no tempo da palavra, zoom-blur nos cortes.",
+  "legenda": {
+    "estilo": "04-pop",
+    "ajustes": {
+      "max_palavras": 3,
+      "cor_destaque": "FFE600"
+    }
   },
-  "imagem": {
-   "entrada": {
-    "tipo": "crescer",
-    "dur": 0.35,
-    "ease": "rebote"
-   },
-   "saida": {
-    "tipo": "aparecer",
-    "dur": 0.25,
-    "ease": "suave"
-   }
+  "marca": {
+    "estilo": "pilula",
+    "cor": "FFFFFF",
+    "cor_fundo": "000000",
+    "fonte": "Montserrat ExtraBold",
+    "opacidade": 0.85
+  },
+  "tema": {
+    "cor": "FFFFFF",
+    "cor_destaque": "FFE600",
+    "fonte": "Montserrat ExtraBold"
+  },
+  "fundo": {
+    "modo": "nenhum"
+  },
+  "auto": {
+    "zoom_dinamico": true,
+    "zoom_intensidade": 1.08,
+    "remover_silencios": true,
+    "silencio_minimo": 0.3
+  },
+  "animacao": {
+    "icone": {
+      "entrada": {
+        "tipo": "crescer",
+        "dur": 0.3,
+        "ease": "rebote"
+      },
+      "saida": {
+        "tipo": "encolher",
+        "dur": 0.25,
+        "ease": "suave"
+      }
+    },
+    "imagem": {
+      "entrada": {
+        "tipo": "crescer",
+        "dur": 0.35,
+        "ease": "rebote"
+      },
+      "saida": {
+        "tipo": "aparecer",
+        "dur": 0.25,
+        "ease": "suave"
+      }
+    }
+  },
+  "motion_padrao": {
+    "titulo": {
+      "fonte": "Bebas Neue",
+      "estilo": "palavra",
+      "maiusculas": true
+    },
+    "juridico": {
+      "entrada": "pop"
+    },
+    "destaque": {
+      "forma": "circulo",
+      "tremor": 1.5,
+      "espessura": 1.2
+    },
+    "contador": {
+      "caixa": false
+    },
+    "transicao": {
+      "efeito": "zoom_blur"
+    }
+  },
+  "cadencia": {
+    "elementos_a_cada_s": 3,
+    "max_simultaneos": 2
+  },
+  "regras": "Gancho nos 3 primeiros segundos: título 'palavra' (Bebas Neue, palavra por palavra) com a frase forte; legenda de 2-3 palavras com pop; zoom em trecho (1.15) em cada frase de ênfase; um 'juridico' (balança, martelo, documento, código, calendário com a data) a cada 3-4 s no tempo da palavra, entrada pop; destaque 'circulo' em números e valores; transição 'zoom_blur' nos cortes; cortes agressivos (silêncios ≥ 0,3 s). Nunca ícones simples. Nada em cima do rosto: o que nao cabe acima da cabeca vai para a tela dividida (a ferramenta faz sozinha); 'atras' so para uma palavra gigante.",
+  "miniatura": {
+    "fundo": "#101014",
+    "palavras": [
+      "olha",
+      "isso",
+      "aqui"
+    ],
+    "titulo": "OLHA ISSO"
+  },
+  "recolorir": false,
+  "tela_dividida": {
+    "cor": "0A0A0A",
+    "altura": 0.38,
+    "usa_cenario": false
   }
- },
- "motion_padrao": {
-  "titulo": {
-   "fonte": "Bebas Neue",
-   "entrada": "pop"
-  }
- },
- "cadencia": {
-  "elementos_a_cada_s": 3,
-  "max_simultaneos": 2
- },
- "regras": "Gancho nos 3 primeiros segundos: título grande (Bebas Neue) ou texto forte; legenda de 2-3 palavras com pop; zoom em trecho (1.15) em cada frase de ênfase; um ícone a cada 3-4 s no tempo da palavra; cortes agressivos (silêncios ≥ 0,3 s).",
- "miniatura": {
-  "fundo": "#101014",
-  "palavras": [
-   "olha",
-   "isso",
-   "aqui"
-  ],
-  "titulo": "OLHA ISSO"
- },
- "recolorir": true
 }

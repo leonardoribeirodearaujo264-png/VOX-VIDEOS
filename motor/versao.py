@@ -8,7 +8,7 @@ tres lugares e como terminam os instaladores que dizem 1.0.2 e instalam
 
 from __future__ import annotations
 
-VERSAO = "1.1.0"
+VERSAO = "1.2.0"
 
 # Usado para comparar com a ultima release publicada. Segue
 # MAIOR.MENOR.CORRECAO, sem sufixo: o comparador e numerico.

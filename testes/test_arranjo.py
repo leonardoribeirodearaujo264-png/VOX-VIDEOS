@@ -29,14 +29,15 @@ def _ids(cs):
 @pytest.mark.parametrize("c", CASOS, ids=_ids(CASOS))
 def test_caso_compartilhado(c):
     r = arranjo.encaixar(c["quer"][0], c["quer"][1], tela=c["tela"], rosto=c["rosto"],
-                         legenda=c["legenda"], ocupadas=c["ocupadas"])
+                         legenda=c["legenda"], ocupadas=c["ocupadas"], cobrir=bool(c.get("cobrir")))
     for k, v in c["espera"].items():
         if isinstance(v, (int, float)):
             assert abs(r[k] - v) < 0.02, (k, r)
         else:
             assert r[k] == v, (k, r)
-    # qualquer resultado que nao seja sem_espaco esta livre de rosto e legenda
-    if r["modo"] != "sem_espaco":
+    # na frente (livre/reduzido) nada toca o rosto nem a legenda; na tela
+    # dividida a pessoa vai para a faixa de baixo (motor/divisao.py)
+    if r["modo"] in ("livre", "reduzido"):
         w, h = c["quer"][0] * r["escala"], c["quer"][1] * r["escala"]
         caixa = [r["x"] - w / 2, r["y"] - h / 2, w, h]
         rost = c["rosto"] or arranjo.ROSTO_SUPOSTO
@@ -136,3 +137,36 @@ def test_detector_real_carrega_o_modelo_entregue():
     assert (rosto.MODELO.parent / "LICENSE").read_text(encoding="utf-8").startswith("MIT License")
     d = rosto.detector(320, 568)
     assert d is not None
+
+
+def test_sem_rosto_camada_atras_da_pessoa_pode_cruzar_o_rosto_mas_nao_a_legenda():
+    rosto_ = [0.30, 0.28, 0.40, 0.26]
+    legenda = [0.06, 0.68, 0.88, 0.12]
+    r = arranjo.encaixar(0.2, 0.1, tela=(1080, 1920), rosto=rosto_, legenda=legenda,
+                         preferido=(0.5, 0.40), sem_rosto=True)
+    assert (r["x"], r["y"], r["regiao"], r["modo"]) == (0.5, 0.40, "preferido", "livre")
+    r = arranjo.encaixar(0.2, 0.1, tela=(1080, 1920), rosto=rosto_, legenda=legenda,
+                         preferido=(0.5, 0.72), sem_rosto=True)
+    assert r["regiao"] != "preferido"
+    # sem a opcao, o mesmo pedido em cima do rosto e movido
+    r = arranjo.encaixar(0.2, 0.1, tela=(1080, 1920), rosto=rosto_, legenda=legenda, preferido=(0.5, 0.40))
+    assert r["regiao"] != "preferido"
+
+
+def test_tela_dividida_e_cobrir_sao_as_saidas_quando_nada_cabe_na_frente():
+    """Decisao da cliente (2026-10-11): nada em cima do rosto. Elemento que nao
+    cabe inteiro acima da cabeca vai para a TELA DIVIDIDA (nunca reduzido
+    abaixo de 80%, nunca no terco de cima, nunca atras); `cobrir` so a pedido."""
+    rosto_ = [0.08, 0.08, 0.84, 0.55]          # enquadramento fechado
+    r = arranjo.encaixar(0.9, 0.26, tela=(1080, 1920), rosto=rosto_, legenda=[0.06, 0.66, 0.88, 0.14])
+    assert r["modo"] == "tela_dividida" and r["altura"] == 0.36 and (r["x"], r["y"]) == (0.5, 0.18)
+    assert r["escala"] == 1.0
+    assert "sem_espaco" not in {c["espera"]["modo"] for c in CASOS}
+    assert min(arranjo.PASSOS_ESCALA) >= 0.8
+    r = arranjo.encaixar(0.9, 0.26, tela=(1080, 1920), rosto=rosto_, cobrir=True)
+    assert r["modo"] == "cobrir" and r["altura"] == 1.0
+    # pequeno ainda pode ir para o lado; grande, nao
+    r = arranjo.encaixar(0.2, 0.1, tela=(1080, 1920), rosto=[0.3, 0.05, 0.4, 0.3])
+    assert r["regiao"] == "lado"
+    r = arranjo.encaixar(0.6, 0.2, tela=(1080, 1920), rosto=[0.3, 0.05, 0.4, 0.3])
+    assert r["modo"] == "tela_dividida"

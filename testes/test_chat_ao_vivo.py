@@ -554,3 +554,34 @@ def test_acao_leva_a_tarefa_que_a_ferramenta_disparou(falso, ctx):
     assert len(acoes) == 1
     assert acoes[0]["tarefa"] == "t-123"
     assert "tarefa_iniciada" not in ctx["ctx"], "a marca tem de ser consumida"
+
+
+# ======================================= etapa 4: a conexao cai DEPOIS das acoes
+class _HttpxQueCai(_FalsoHttpx):
+    """Primeira volta normal (o modelo pede uma ferramenta); a segunda volta
+    estoura como uma queda de rede no meio do stream."""
+    class HTTPError(Exception):
+        pass
+
+    def stream(self, _metodo, _url, *, json=None, **_kw):
+        if len(self.corpos) >= 1:
+            self.corpos.append(json)
+            raise self.HTTPError("rede caiu")
+        return super().stream(_metodo, _url, json=json, **_kw)
+
+
+def test_queda_depois_das_ferramentas_lista_o_que_ja_foi_aplicado(monkeypatch, ctx):
+    """Problema real (comando 1 do chat Rapido): a conexao caiu depois de as
+    ferramentas rodarem e a pessoa, sem saber o que valeu, repetiria o pedido
+    e aplicaria duas vezes. O evento de erro traz `feitas` (rotulos das acoes
+    ja aplicadas) e o projeto final para a tela se alinhar."""
+    h = _HttpxQueCai([_quadros(*_pede("definir_formato", {"formato": "1:1"}))])
+    monkeypatch.setitem(sys.modules, "httpx", h)
+    monkeypatch.setattr(chat.cofre, "chave", lambda: "sk-teste")
+    eventos = _rodar(ctx)
+    assert "acao" in _tipos(eventos)
+    erro = next(e for e in eventos if e["tipo"] == "erro")
+    assert erro["texto"].startswith("A conexão com a IA caiu")
+    assert erro["feitas"] == ["mudando o formato"]
+    assert erro["acoes"] == 1
+    assert erro["projeto"]["formato"] == "1:1"

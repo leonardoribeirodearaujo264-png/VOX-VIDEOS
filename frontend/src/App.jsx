@@ -21,6 +21,8 @@ import PainelMarca from "./componentes/PainelMarca.jsx";
 import PainelElementos from "./componentes/PainelElementos.jsx";
 import PainelAudio from "./componentes/PainelAudio.jsx";
 import EdicaoIA from "./componentes/EdicaoIA.jsx";
+import PrimeiraAbertura from "./componentes/PrimeiraAbertura.jsx";
+import BloqueioRemotion from "./componentes/BloqueioRemotion.jsx";
 import PainelConfig from "./componentes/PainelConfig.jsx";
 import PainelChat from "./componentes/PainelChat.jsx";
 import EditarComIA from "./componentes/EditarComIA.jsx";
@@ -38,7 +40,7 @@ const ABAS = [
   { id: "estilos", nome: "Estilos", icone: Ic.Camada },
   { id: "legendas", nome: "Legendas", icone: Ic.Texto },
   { id: "fundo", nome: "Fundo", icone: Ic.Olho },
-  { id: "elementos", nome: "Elementos", icone: Ic.Sparkles ?? Ic.Camada },
+  { id: "elementos", nome: "Ícones simples", icone: Ic.Sparkles ?? Ic.Camada },
   { id: "efeitos", nome: "Efeitos", icone: Ic.Faisca },
   { id: "audio", nome: "Áudio", icone: Ic.Onda },
 ];
@@ -133,6 +135,10 @@ export default function App() {
   // estado da chave de API. Nunca guarda a chave: so "tem chave" e o
   // disfarce que o backend manda.
   const [configIA, setConfigIA] = useState(null);
+  // Remotion obrigatorio (Etapa 4): o estado vem em configIA.remotion; na
+  // primeira abertura sem ele instalado, a tela de termos aparece UMA vez
+  const [primeiraAbertura, setPrimeiraAbertura] = useState(false);
+  const remotion = configIA?.remotion || null;
   // altura da timeline: preferencia de quem edita, nao do projeto -- fica no
   // navegador e vale para todos os videos desta maquina
   const [alturaTimeline, setAlturaTimeline] = useState(() => {
@@ -173,7 +179,11 @@ export default function App() {
     // abrir toda vez viraria estorvo para quem decidiu nao usar IA.
     api.config().then((c) => {
       setConfigIA(c);
-      if (!c.tem_chave && !localStorage.getItem("vox:configVista")) {
+      const r = c.remotion;
+      if (r && r.pronto === false && !r.aceito && !localStorage.getItem("vox:remotionVisto")) {
+        try { localStorage.setItem("vox:remotionVisto", "1"); } catch { /* modo privado */ }
+        setPrimeiraAbertura(true);
+      } else if (!c.tem_chave && !localStorage.getItem("vox:configVista")) {
         try { localStorage.setItem("vox:configVista", "1"); } catch { /* modo privado */ }
         setModal("config");
       }
@@ -883,19 +893,19 @@ export default function App() {
       const img = !!el.arquivo;
       return { ...el, tipo: "elemento", tipoAnim: img ? "imagem" : "icone", rotulo: img ? "imagem" : el.icone,
         w: img ? (el.escala ?? 0.8) : (el.tamanho ?? 180) / tela[0], podeRedimensionar: true, podeGirar: true,
-        temOpacidade: true, temAnimacao: true };
+        temOpacidade: true, temAnimacao: true, temProfundidade: true };
     }
     if (selecao.startsWith("3d:")) {
       const el = (projeto.elementos3d || []).find((e) => e.id === selecao.slice(3));
       return el ? { ...el, tipo: "3d", tipoAnim: "3d", rotulo: "3D " + (el.texto || el.elemento), w: el.escala ?? 0.42,
-        podeRedimensionar: true, podeGirar: true, temOpacidade: false, temAnimacao: true } : null;
+        podeRedimensionar: true, podeGirar: true, temOpacidade: false, temAnimacao: true, temProfundidade: true } : null;
     }
     if (selecao.startsWith("motion:")) {
       const m = (projeto.motion || []).find((e) => e.id === selecao.slice(7));
       const tam = m ? (TAM_MOTION[m.tipo] || [0.6, 0.15]) : [0.6, 0.15];
       return m ? { ...m, tipo: "motion", tipoAnim: "motion", rotulo: m.tipo, x: m.x ?? m.props?.x ?? 0.5,
         y: m.y ?? m.props?.y ?? 0.3, w: tam[0] * (m.escala ?? m.props?.escala ?? 1), rot: m.rot ?? m.props?.rot ?? 0,
-        podeRedimensionar: true, podeGirar: true, temOpacidade: false, temAnimacao: true } : null;
+        podeRedimensionar: true, podeGirar: true, temOpacidade: false, temAnimacao: true, temProfundidade: true } : null;
     }
     if (selecao === "legenda") {
       const pr = preset;
@@ -941,15 +951,15 @@ export default function App() {
     if (!camadaSel || camadaSel.tipo === "marca" || camadaSel.tipo === "legenda") return;
     const copia = (c) => ({ ...c, x: Math.min(0.95, (c.x ?? 0.5) + 0.05), y: Math.min(0.95, (c.y ?? 0.3) + 0.05) });
     if (camadaSel.tipo === "elemento") {
-      const { tipo, tipoAnim, rotulo, w, podeRedimensionar, podeGirar, temOpacidade, temAnimacao, ...el } = camadaSel;
-      void tipo; void tipoAnim; void rotulo; void w; void podeRedimensionar; void podeGirar; void temOpacidade; void temAnimacao;
+      const { tipo, tipoAnim, rotulo, w, podeRedimensionar, podeGirar, temOpacidade, temAnimacao, temProfundidade, ...el } = camadaSel;
+      void tipo; void tipoAnim; void rotulo; void w; void podeRedimensionar; void podeGirar; void temOpacidade; void temAnimacao; void temProfundidade;
       let n = 1; while ((projeto.elementos || []).some((e) => e.id === "e" + n)) n++;
       const novo = copia({ ...el, id: "e" + n });
       mudar({ elementos: [...(projeto.elementos || []), novo] });
       setSelecao("elemento:" + novo.id);
     } else if (camadaSel.tipo === "3d") {
-      const { tipo, tipoAnim, rotulo, w, podeRedimensionar, podeGirar, temOpacidade, temAnimacao, ...el } = camadaSel;
-      void tipo; void tipoAnim; void rotulo; void w; void podeRedimensionar; void podeGirar; void temOpacidade; void temAnimacao;
+      const { tipo, tipoAnim, rotulo, w, podeRedimensionar, podeGirar, temOpacidade, temAnimacao, temProfundidade, ...el } = camadaSel;
+      void tipo; void tipoAnim; void rotulo; void w; void podeRedimensionar; void podeGirar; void temOpacidade; void temAnimacao; void temProfundidade;
       const novo = copia({ ...el, id: "e3d" + Math.random().toString(36).slice(2, 8) });
       mudar({ elementos3d: [...(projeto.elementos3d || []), novo] });
       setSelecao("3d:" + novo.id);
@@ -1086,6 +1096,9 @@ export default function App() {
                         }} />
                       </>
                     )}
+                    {aba === "modelos" && remotion?.pronto === false && (
+                      <BloqueioRemotion estado={remotion} aoInstalar={() => setPrimeiraAbertura(true)} className="mb-2" />
+                    )}
                     {aba === "modelos" && (
                       <GaleriaModelos modelos={modelos} estilos={estilos} atual={projeto.modelo}
                         ocupado={ocupado}
@@ -1166,7 +1179,8 @@ export default function App() {
                         <EdicaoIA auto={projeto.auto} aoMudar={(p) => mudar({ auto: p })}
                           silencios={silencios} analisando={ocupado === "silencios"}
                           aoAnalisar={medirSilencios} aoAuto={editarAuto}
-                          rodandoAuto={ocupado === "auto"} somenteImagem />
+                          rodandoAuto={ocupado === "auto"} somenteImagem
+                          remotion={remotion} aoInstalarRemotion={() => setPrimeiraAbertura(true)} />
                         <PainelMarca tempoAtual={tempoAtual} marca={projeto.marca}
                           aoMudar={(p) => mudar({ marca: p })}
                           aoEnviarLogo={(f) => enviarMidia(f, "logo")}
@@ -1227,6 +1241,16 @@ export default function App() {
             : "border-emerald-500/40 bg-emerald-950/90 text-emerald-200"}`}>
           {recado.txt}
         </div>
+      )}
+
+      {primeiraAbertura && (
+        <PrimeiraAbertura estado={remotion}
+          aoFechar={() => setPrimeiraAbertura(false)}
+          aoInstalado={(novo) => {
+            setConfigIA((c) => ({ ...(c || {}), remotion: novo }));
+            setPrimeiraAbertura(false);
+            avisar("Motion graphics instalado. Edição automática e modelos liberados.");
+          }} />
       )}
 
       {modal === "config" && (

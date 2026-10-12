@@ -79,8 +79,9 @@ NODE_SHA256 = "313fa40c0d7b18575821de8cb17483031fe07d95de5994f6f435f3b345f85c66"
 NODE_ZIP_MB = 35
 DOWNLOAD_ESTIMADO_MB = 220        # zip do Node + pacotes npm + Chrome Headless Shell
 TIMEOUT_RENDER_S = 240
-TIPOS = {"titulo": "Titulo", "lower_third": "LowerThird", "contador": "Contador", "card": "Card",
-         "checklist": "Checklist"}
+# tipo -> composicao: o catalogo e o motion_lib (Etapa 4); `card` fica so
+# para projetos antigos ja gravados
+TIPOS = {t: d["composicao"] for t, d in __import__("motion_lib").TIPOS.items()} | {"card": "Card"}
 ARQUIVOS_NOSSOS = ("package.json", "package-lock.json", "bundle.mjs", "render.cjs",
                    "remotion.config.ts", "tsconfig.json")
 PASTAS_NOSSAS = ("src", "public")

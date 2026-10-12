@@ -130,7 +130,16 @@ def test_motion_tambem_passa_pelo_layout(tmp_path, monkeypatch):
                                      {"tipo": "titulo", "texto": "SAIDINHA", "t0": 0.5, "t1": 3.5, "y": 0.45}, d)
     m = ctx.p["motion"][0]
     caixa = [m["x"] - 0.45, m["y"] - 0.09, 0.9, 0.18]
-    assert not arranjo.cobre_rosto(caixa, rosto_no_intervalo(ctx.trilha, 0.5, 3.5)), (m, resumo)
+    rosto = rosto_no_intervalo(ctx.trilha, 0.5, 3.5)
+    if m.get("divisao"):
+        # titulo largo nao cabe acima da cabeca: TELA DIVIDIDA -- a pessoa vai
+        # para a faixa de baixo; o rosto a evitar e o reenquadrado (2026-10-12)
+        import divisao
+        dv = next(x for x in ctx.p["divisoes"] if x["id"] == m["divisao"])
+        enq = divisao.enquadramento(dv["altura"], rosto); enq["oy"] = dv["oy"]
+        rosto = divisao.rosto_na_tela(rosto, dv["altura"], enq)
+        assert "TELA DIVIDIDA" in resumo and m["y"] < dv["altura"]
+    assert not arranjo.cobre_rosto(caixa, rosto), (m, resumo)
     assert m["props"]["y"] == m["y"]
     # lower third fica embaixo mesmo
     ferramentas.executar("adicionar_motion", {"tipo": "lower_third", "nome": "Ana", "t0": 5, "t1": 9}, d)

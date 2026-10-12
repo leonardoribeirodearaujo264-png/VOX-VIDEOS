@@ -13,12 +13,12 @@ describe("casos compartilhados com o Python", () => {
   for (const c of CASOS) {
     it(c.nome, () => {
       const r = encaixar(c.quer[0], c.quer[1], { tela: c.tela, rosto: c.rosto,
-        legenda: c.legenda, ocupadas: c.ocupadas });
+        legenda: c.legenda, ocupadas: c.ocupadas, cobrir: !!c.cobrir });
       for (const [k, v] of Object.entries(c.espera)) {
         if (typeof v === "number") expect(Math.abs(r[k] - v), k).toBeLessThan(0.02);
         else expect(r[k], k).toBe(v);
       }
-      if (r.modo !== "sem_espaco") {
+      if (r.modo === "livre" || r.modo === "reduzido") {
         const w = c.quer[0] * r.escala, h = c.quer[1] * r.escala;
         const caixa = [r.x - w / 2, r.y - h / 2, w, h];
         expect(cobreRosto(caixa, c.rosto || ROSTO_SUPOSTO)).toBe(false);
@@ -43,6 +43,15 @@ describe("preferido, legenda e trilha", () => {
     expect(r.modo).toBe("forcado");
   });
 
+  it("semRosto (camada atras da pessoa): o rosto nao conta como ocupado, a legenda sim", () => {
+    const rosto = [0.30, 0.28, 0.40, 0.26];
+    const legenda = [0.06, 0.68, 0.88, 0.12];
+    let r = encaixar(0.2, 0.1, { tela: [1080, 1920], rosto, legenda, preferido: [0.5, 0.40], semRosto: true });
+    expect([r.x, r.y, r.regiao, r.modo]).toEqual([0.5, 0.40, "preferido", "livre"]);
+    r = encaixar(0.2, 0.1, { tela: [1080, 1920], rosto, legenda, preferido: [0.5, 0.72], semRosto: true });
+    expect(r.regiao).not.toBe("preferido");
+  });
+
   it("caixa da legenda", () => {
     const c = caixaLegenda({ tamanho: 82, y_pct: 73, margem_lateral_pct: 6.3 }, [1080, 1920]);
     expect(c[0]).toBeCloseTo(0.063, 3);
@@ -55,5 +64,25 @@ describe("preferido, legenda e trilha", () => {
     expect(caixaEm(t, 0.1)[0]).toBeCloseTo(0.4, 4);
     expect(uniao(t, 0, 0.6, 0)).toEqual([0.3, 0.3, 0.6, 0.3]);
     expect(caixaEm(null, 1)).toBeNull();
+  });
+});
+
+describe("tela dividida (casos/divisao.json)", async () => {
+  const D = await import("./divisao.js");
+  const CD = JSON.parse(readFileSync(resolve(aqui, "../../casos/divisao.json"), "utf-8")).casos;
+  for (const c of CD) {
+    it(c.nome, () => {
+      if (c.h_elemento != null) { expect(D.alturaPara(c.h_elemento)).toBe(c.espera.altura); return; }
+      const e = D.enquadramento(c.altura, c.rosto);
+      expect(e).toEqual(c.espera.enquadramento);
+      expect(D.rostoNaTela(c.rosto, c.altura, e)).toEqual(c.espera.rosto_na_tela);
+      expect(D.yPctLegenda(c.altura, c.rosto, e)).toBe(c.espera.y_pct_legenda);
+      expect(D.centroElemento(c.altura)).toEqual(c.espera.centro_elemento);
+    });
+  }
+  it("nada cabe na frente: tela dividida, nunca sem_espaco", () => {
+    const r = encaixar(0.9, 0.26, { tela: [1080, 1920], rosto: [0.08, 0.08, 0.84, 0.55], legenda: [0.06, 0.66, 0.88, 0.14] });
+    expect([r.modo, r.altura, r.x, r.y]).toEqual(["tela_dividida", 0.36, 0.5, 0.18]);
+    expect(encaixar(0.9, 0.26, { tela: [1080, 1920], rosto: [0.3, 0.28, 0.4, 0.26], cobrir: true }).modo).toBe("cobrir");
   });
 });

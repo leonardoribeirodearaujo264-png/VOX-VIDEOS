@@ -856,3 +856,161 @@ folha mostra legenda, @, ícone e manchete.
    cabe: ele vai para o lado do rosto e avisa, sem forçar na faixa de cima.
 6. Instalador 1.1.0 da esteira: instale numa máquina limpa, abra um projeto,
    clique em "rosto" no preview (o modelo veio no pacote) e aplique um modelo.
+
+# Adendo 7 — 2026-10-12 — Etapa 4: Remotion obrigatório, biblioteca premium, nada em cima do rosto (tela dividida), cenário, release 1.2.0
+
+Decisões da cliente que esta etapa segue: Remotion obrigatório para a
+edição automática, as três versões e os modelos (resto do editor funciona
+sem ele); ícones chapados só manuais; **nada em cima do rosto** — acima da
+cabeça → tela dividida → cobrir, "atrás" só para uma palavra gigante;
+preview = render; medir antes de mudar; uma entrega só, com commit e versão
+nova pela esteira.
+
+## Causa
+
+- As folhas da Etapa 3 mostravam ícones chapados, cartão de notícia pequeno
+  e ilegível, @ colado na legenda e modelos todos parecidos.
+- As folhas da própria Etapa 4 (guardadas em
+  `_relatorios/modelos-2026-10-11-antes-layout/`) mostraram cartões, títulos
+  e checklists **sobre o rosto** (Jurídico Premium 4,0 s e 16,0 s;
+  Explicativo 4,0 s, 7,6 s, 11,6 s): a regra "sem espaço → reduz → terço de
+  cima → atrás" não é como se edita. As 4 referências nunca põem informação
+  sobre o rosto: movem a pessoa (tela dividida), cobrem tudo, ou põem só uma
+  palavra gigante atrás.
+- Medido no caminho (rodadas reais e folhas): a transição nunca entrava
+  (campo `tipo` colidia com o tipo do motion); a conferência de notícia caía
+  no certificado do antivírus e recusava a mesma página na 2ª baixada; a
+  edição automática trocava a legenda do modelo; `conferir_quadro` compunha
+  o quadro antes do render terminar e no COMEÇO da animação de cada camada;
+  camada atrás sem fundo trocado saía sobre **preto**; o acerto de cache da
+  fila (milissegundos) era sobrescrito pelo estado velho do contexto do chat
+  e o motion nunca ficava `ok`; o contador perdia o espaço do sufixo.
+
+## Alteração
+
+**Remotion obrigatório (Agente A).** `remotion.bloqueio()` + `estado().obrigatorio`;
+`editar_automaticamente`, `gerar_tres_versoes` e `aplicar_modelo` recusam com o
+motivo; rotas `/auto`, `/previas`, `/modelos/aplicar` → 409. Primeira abertura:
+`PrimeiraAbertura.jsx` (termos da Remotion AG, o que é baixado, "Instalar agora"
+só com aceite, "Instalar depois", progresso, cancelar, falha com motivo + tentar
+de novo); `BloqueioRemotion.jsx` na edição automática e na galeria. Instalação
+podada (`@remotion/bundler` e `cli` em devDependencies, `npm prune --omit=dev` +
+cache do webpack): **816 MB → 454 MB**, instalação limpa medida em **125 s**;
+os `.map` ficam (o renderer abre `bundle.js.map`). Ícones chapados saíram da
+edição automática e dos modelos (`ia_edicao` sem catálogo, `VERSAO_PROMPT = 3`);
+aba renomeada "Ícones simples". `TERMOS.md` atualizado.
+
+**Biblioteca premium (Agente B).** `_remotion/src/`: `Titulo` (destaque com
+`*palavra*` + pílula/sublinhado, máscara, palavra, serif com kicker),
+`CardNoticia` em vidro com título ≥ 48 px e variantes manchete/print/urgente/
+lateral/tela_cheia, `LowerThird`/`Contador`/`Checklist` em vidro, `Destaque`
+(pílula, sublinhado, círculo, seta, risco à mão), `Juridico` 2,5D (balança,
+martelo, documento, código, calendário), `Transicao` (wipe, flash, zoom_blur,
+slide). Catálogo `backend/motion_lib.py`; `adicionar_motion` gerado do catálogo;
+`cartao_manchete` vira `card_noticia`; cache de render por props
+(`Cache/motion`, LRU 600 MB; acerto não conta na licença).
+
+**Profundidade e cenário (Agente C).** `profundidade` nas camadas,
+`backend/profundidade.py` (`compor_camadas` desenha fundo → atrás → frente,
+mesma cadeia do grafo), recorte estável (`matte.py`: mediana móvel, interpolação
+entre quadros-chave, cache por sidecar; medido 277 s → 0,006 s na 2ª chamada,
+tremor −45 %/pico −72 %), `matte.alfa_de_quadro` para a conferência (~1 s),
+biblioteca `_cenarios/` (8 fotos CC0 do Commons + 2 procedurais, `LICENCAS.md`),
+`trocar_cenario`, modo Cenário na aba Fundo, `Palco.jsx` com camadas atrás e
+cenário.
+
+**Nada em cima do rosto (fechamento, 12/10).** Layout `arranjo` (gêmeo Py/JS,
+casos regenerados): acima da cabeça inteiro (pequeno também ao lado) → **tela
+dividida** → cobrir (só a pedido); reduzir pára em 80 %; `sem_espaco`, terço de
+cima e "atrás como saída" deixaram de existir. Tela dividida =
+`motor/divisao.py` ↔ `frontend/src/divisao.js` (+ `casos/divisao.json`),
+`project.divisoes`, render em `backend/dividir.py` (pessoa cortada para a faixa
+de baixo com o rosto centrado, faixa de cima com a cor do modelo ou cenário,
+alfa cortado igual quando há fundo trocado), legenda na divisa via
+`--divisoes` do `caption_styles`, @ oculto no trecho, preview no `<video>`
+(`clip-path` + `translateY`) e no `Palco`. Cada modelo declara
+`tela_dividida {cor, altura, usa_cenario}`. `profundidade: atras` só para um
+título de UMA palavra gigante (`pode_ir_atras`, escala ≥ 1,3); a abertura
+URGENTE do Notícia Urgente é esse caso. `conferir_quadro` **reprova** (erro com
+a imagem) informação que cruze a união do rosto no trecho da camada, com o
+rosto reenquadrado na divisão. Cartão `print` mais alto (0,42) e `lateral` pelo
+layout; elemento encolhe até 80 % para caber na faixa.
+
+**Correções medidas nas rodadas.** `transicao.efeito` (antes `tipo` colidia);
+`noticia`: cadeia de contextos SSL + cache por URL; automático preserva legenda
+e cores do modelo; `conferir_quadro` espera a fila e compõe o bloco desde o t0
+da camada mais antiga (antes mostrava o começo da animação); camada atrás sem
+fundo trocado sobre o próprio vídeo (antes preto); cache da fila sincronizado
+no contexto do chat (`app._sincronizar_motion_do_disco`, teste que falha no
+código antigo); contador mantém o espaço do sufixo; queda de conexão após as
+ferramentas lista o que já valeu. `empacotar.py`: `_referencias` em JAMAIS
+(teste). Docs: `ARQUITETURA.md` (seções Etapa 4 e "Nada em cima do rosto"),
+`THIRD_PARTY_LICENSES.md` (cenários), `TERMOS.md`. Versão **1.2.0**.
+
+## Validação
+
+Tudo medido no "Vídeo saidinha" (35,4 s, 1080×1920, rosto ocupando ~84 % da
+largura: o enquadramento mais fechado possível), em cópias
+(`_tmp/base_etapa4`, `_tmp/base_modelos`), com o Remotion instalado do zero
+pela tela de termos e a API real pelo Editar com IA. Nada do projeto real foi
+tocado.
+
+| Pedido | Esperado | Medido |
+|---|---|---|
+| Instalação limpa do Remotion | termos → aceite → instala; ≤ 450 MB | `testes/instalar_remotion_base.py`: 8 etapas, **125 s**, **454 MB**, `pronto: true`; sem aceite, `/auto`, `/previas` e `/modelos/aplicar` → 409 e `BloqueioRemotion` na tela (testes) |
+| "Edita no automático" com 3 modelos (Notícia Urgente, Reels Dinâmico, Estúdio Roxo) | cortes + elementos premium do modelo, nada sobre o rosto | 286 s / 234 s / 219 s, US$ 0,60 / 0,39 / 0,34; 9–13 motions cada, **todos em tela dividida** ("não cabia inteiro acima da cabeça"), 0 erros de ferramenta, `conferir_quadro` aprovado em todos os quadros; a legenda do modelo preservada pelo automático |
+| Notícia real legível | cartão ≥ 48 px, fonte conferida | Correio Braziliense (09/10/2026) conferido na página; `card_noticia` urgente em tela dividida 8,8–12,8 s (quadro `c01_depois_10.07.jpg`: título em 3 linhas, legível no celular); o `lateral` que cobria 21 % do rosto na 1ª rodada agora passa pelo layout |
+| "Título atrás da minha cabeça" | só palavra gigante legível; senão tela dividida com motivo | 1ª tentativa recusada: "a cabeça cobriria 44 % da palavra"; a palavra foi para a faixa de cima em tela dividida (legível, sem tocar o rosto); na repetição, o agente forçou "atrás" (`forcar_posicao`), viu no quadro que só sobravam o "S" e o "A" e desfez sozinho, explicando que o efeito exige gravar mais longe da câmera. Sem a pessoa duplicada que a 1ª rodada mostrou (fundo agora é a pessoa já reenquadrada) |
+| "Escritório atrás de mim" | cenário licenciado, recorte, sombra | `trocar_cenario escritorio-lounge` (CC0), 47 s, US$ 0,18; quadro `c06_depois_17.68.jpg` com cenário + tela dividida; o agente apontou o recorte falhando no blazer preto sobre fundo escuro (limite do modelo de recorte — pendência) |
+| Folhas lado a lado refeitas (9 modelos × 1,2 / 4,0 / 7,6 / 11,6 / 16,0 s) | nenhum cartão, título, manchete, contador ou checklist tocando o rosto | `_relatorios/modelos-2026-10-12/` (antes: `modelos-2026-10-11-antes-layout/`). Olhados à mão os 45 quadros: todo elemento na faixa de cima, pessoa embaixo com o rosto inteiro, legenda na divisa; no Notícia Urgente a 1,2 s (faixa de 50 % + rosto a 84 % da largura) a legenda assenta na linha do cabelo, acima da caixa do rosto |
+| Queda de conexão depois das ferramentas | lista o que valeu | teste `test_queda_depois_das_ferramentas_lista_o_que_ja_foi_aplicado` |
+| Cache da fila | motion vira `ok` mesmo com acerto em ms | `prova_corrida`: 3 motions com props em cache → disco e contexto `ok` (antes: `fila` para sempre); teste falha no código antigo |
+
+Bateria final: Python **757 passed** (bateria completa, 67 s), Vitest **247**, Playwright **17**, lint **0 erros**, build ok. Custo total da aceitação com API real: US$ 2,09 nos 6 comandos + US$ 0,75 na repetição do comando 5 (US$ 2,84).
+
+Rodadas reais anteriores (interrompidas por defeitos que elas mesmas
+revelaram, todos corrigidos): 1ª — transição e certificado; 2ª — fundo preto
+com camada atrás; 3ª — cache da fila e "atrás" ilegível; cada uma está em
+`_tmp/base_etapa4/relatorio-rodada*` até a limpeza.
+
+## Pendência
+
+- A troca de enquadramento da tela dividida é um **corte seco** em render e
+  preview (as referências cortam; um fundido da pessoa reenquadrada exigiria dois
+  vídeos no preview). A animação de 0,3 s é a do elemento. `dividir.fundir`
+  existe para quem quiser o fade da faixa.
+- Render do Remotion falhou uma vez sob carga (`juridico` do Reels Dinâmico na
+  folha: "FFmpeg quit ... while piping frame 46", com outra fila rodando ao
+  mesmo tempo); a fila marca `falhou` e a exportação avisa. Não reproduziu
+  isolado.
+- `card_noticia` variante `print` sem imagem mostra o placeholder (a sheet
+  usa a manchete sem print; o agente passa a imagem baixada).
+- Duas camadas de legenda e risco animado da legenda continuam para etapa
+  própria.
+- Recorte da pessoa (U2NETP, CPU) confunde roupa preta com fundo escuro:
+  no cenário "escritório lounge" o agente viu o blazer sumir em dois quadros.
+  É limite do modelo de recorte; a saída é outro modelo ou GPU (etapa própria).
+- Com faixa de cima de 50 % e rosto a 84 % da largura, a legenda na divisa
+  assenta na linha do cabelo (acima da caixa do rosto, nunca sobre ele).
+- Bases de teste (`_tmp/base_etapa4`, `_tmp/base_modelos`) apagadas no fim;
+  worktrees `D:\VOX-wt-a/b/c` removidos.
+
+## Checklist de 5 minutos
+
+1. Abra o VOX numa base nova (ou apague `Remotion/` da sua base): a tela de
+   termos do Remotion aparece; "Instalar depois" deixa a edição automática e
+   a aba Modelos com "Instalar agora" e o resto funcionando. "Instalar
+   agora" leva ~2 min e ~450 MB.
+2. Abra o Vídeo saidinha, aba Modelos, aplique **Notícia Urgente**: o título
+   URGENTE entra nos 2,5 s iniciais como motion (não PNG).
+3. No chat Rápido: "coloca um cartão com a manchete do G1 sobre a saidinha
+   de outubro" (ou pelo Editar com IA, que confere a fonte): o cartão entra
+   em **tela dividida** — você vai para a faixa de baixo, a legenda para a
+   divisa, o @ some nesse trecho; no preview e no MP4 exportado igual.
+4. Selecione o cartão e tente "Atrás da pessoa" no painel: recusa com
+   motivo. Peça "título URGENTE atrás da minha cabeça": aceita (uma palavra,
+   gigante).
+5. Aba Fundo → modo **Cenário**: escolha "estante-juridica"; o preview mostra
+   o cenário com sombra de contato; exporte 10 s e compare.
+6. Peça ao Editar com IA "confere o quadro aos 7 s": se algo cruzar o rosto,
+   a resposta é REPROVADO com a imagem; o agente corrige antes de dar pronto.

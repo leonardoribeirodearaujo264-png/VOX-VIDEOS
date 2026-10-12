@@ -49,6 +49,8 @@ import diario  # noqa: E402
 import licenca as lic  # noqa: E402
 import matte  # noqa: E402
 import motor  # noqa: E402
+import cenarios  # noqa: E402
+import profundidade  # noqa: E402
 import prompt as interpretador  # noqa: E402
 import tarefas  # noqa: E402
 import atualizacao  # noqa: E402
@@ -374,6 +376,8 @@ def dados_video(path: Path) -> dict:
 
 PROJETO_BASE = {
     "revisao": 0,
+    "divisoes": [],          # tela dividida (motor/divisao.py): [{id, t0, t1, altura, cor, oy, cenario?}]
+    "tela_dividida": {"cor": "0B0B0F", "altura": 0.4, "usa_cenario": False},   # como o modelo divide a tela
     "formato": "9:16",
     "etapas": {"proxy": False, "transcricao": False, "galeria": False,
                "render": False},
@@ -1160,6 +1164,7 @@ def analisar_silencios_tarefa(pid: str):
 def edicao_automatica(pid: str):
     """Faz tudo que da para fazer ANTES de renderizar, para o usuario revisar.
     Nenhum pixel e escrito aqui: so analise e configuracao do projeto."""
+    _exigir_remotion()
     exigir_livre(pid)
     d = proj_dir(pid)
     p = com_padroes(ler(pid))
@@ -1351,6 +1356,44 @@ def _marca_png(q: dict, d: Path, larg: int, alt: int, nome: str) -> Path | None:
 QUADRO_LARGURA = 540
 
 
+def _caminho_fundo(fundo: dict, d: Path) -> Path | None:
+    """Arquivo do fundo trocado: imagem/video de midia/ ou cenario (biblioteca
+    ou proprio). Cenario escolhido que sumiu e erro com o que fazer."""
+    if fundo["modo"] == "cenario":
+        cam = cenarios.resolver(fundo, d)
+        if cam is None:
+            raise RuntimeError("o cenário escolhido não está mais disponível. Escolha outro na aba Fundo.")
+        return cam
+    if fundo["modo"] in ("imagem", "video") and fundo.get("arquivo"):
+        cand = d / "midia" / fundo["arquivo"]
+        if cand.exists():
+            return cand
+    return None
+
+
+@app.get("/api/cenarios")
+def listar_cenarios():
+    """Biblioteca de cenarios licenciados (_cenarios/LICENCAS.md): so o que
+    tem licenca aceita E arquivo presente."""
+    return {"cenarios": [{**c, "miniatura": "/api/cenarios/%s/miniatura" % c["id"],
+                          "arquivo": "/api/cenarios/%s/arquivo" % c["id"]} for c in cenarios.listar()]}
+
+
+@app.get("/api/cenarios/{cid}/miniatura")
+def miniatura_cenario(cid: str):
+    if cenarios.caminho(cid) is None:
+        raise HTTPException(404, "cenário não está na biblioteca: %s" % cid)
+    return FileResponse(str(cenarios.miniatura(cid, 240)), media_type="image/jpeg")
+
+
+@app.get("/api/cenarios/{cid}/arquivo")
+def arquivo_cenario(cid: str):
+    cam = cenarios.caminho(cid)
+    if cam is None:
+        raise HTTPException(404, "cenário não está na biblioteca: %s" % cid)
+    return FileResponse(str(cam))
+
+
 def quadro_composto(pid: str, t: float, largura: int = QUADRO_LARGURA) -> Path:
     """UM quadro do video no instante t (tempo da FONTE), composto como o
     MP4 final: legenda, @, icones, imagens, 3D e motion prontos -- em
@@ -1382,22 +1425,51 @@ def quadro_composto(pid: str, t: float, largura: int = QUADRO_LARGURA) -> Path:
     # 11/10/2026: "JSON message exceeded maximum buffer size"); em JPEG q3
     # fica em ~80 kB e o modelo enxerga igual
     saida = pasta_q / ("q_%05.2f.jpg" % t)
-    a, b = max(0.0, t - 0.3), min(dur, t + 0.3)
+    # O bloco comeca no t0 da camada mais antiga que esta na tela em t (ate
+    # 8 s antes): com [t-0.3, t+0.3] cada camada entrava no quadro no COMECO
+    # da propria animacao (mascara pela metade, card ainda inclinado) e o
+    # agente julgava um estado que nao existe no video. Medido em 11/10/2026
+    # nas folhas lado a lado. Custa alguns segundos a mais de filtro.
+    inicio_camadas = [float(e.get("t0") or 0) for lista in ("elementos", "elementos3d", "motion")
+                      for e in (q.get(lista) or [])
+                      if float(e.get("t0") or 0) <= t <= float(e.get("t1") or 0)]
+    a = max(0.0, min([t - 0.3] + inicio_camadas), t - 8.0)
+    b = min(dur, t + 0.3)
     blocos = [[a, b]]
     tr = d / "captions" / "transcript.json"
     ass = motor.ass_do_projeto(q, tr, d / "captions" / "_quadro.ass", larg, alt, blocos=blocos) if tr.exists() else None
     marca_png = _marca_png(q, d, larg, alt, "_quadro_marca.png")
     q2 = json.loads(json.dumps(q))
-    q2["fundo"] = dict(composicao.FUNDO_PADRAO)
-    q2["cenas"] = []
     # so o que existe neste instante: o grafo recusa (com razao, no export)
     # um elemento sem nenhum quadro dentro dos blocos mantidos
     for lista in ("elementos", "elementos3d", "motion"):
         q2[lista] = [e for e in (q2.get(lista) or [])
                      if float(e.get("t0") or 0) < b and float(e.get("t1") or 0) > a]
+    q2["cenas"] = [c for c in (q2.get("cenas") or [])
+                   if c.get("arquivo") and (d / "midia" / c["arquivo"]).exists()
+                   and float(c.get("t0") or 0) < b and float(c.get("t1") or 0) > a]
+    cenas_ok = {c["id"]: d / "midia" / c["arquivo"] for c in q2["cenas"] if c.get("id")}
+    fundo = {**composicao.FUNDO_PADRAO, **(q2.get("fundo") or {})}
+    # Etapa 4: fundo/cenario e camadas atras da pessoa entram no quadro de
+    # conferencia com o alfa de UM quadro (~1 s), para o agente ver a pessoa
+    # na frente do titulo. Sem o modelo de recorte, compoe sem recorte e as
+    # camadas de tras aparecem na frente (nada some; o relatorio avisa).
+    caminho_matte = None
+    if profundidade.precisa_recorte(q2) and matte.disponivel():
+        try:
+            caminho_matte = matte.alfa_de_quadro(src, ENV, t, pasta_q / ("alfa_%05.2f.png" % t),
+                                                 float(fundo["contencao"]), float(fundo["borda"]),
+                                                 largura_tela=larg)
+        except RuntimeError as e:
+            logging.getLogger("vox").warning("quadro %.2f sem recorte: %s", t, e)
+            caminho_matte = None
+    caminho_fundo = _caminho_fundo(fundo, d) if caminho_matte is not None else None
+    if caminho_matte is None:
+        q2["fundo"] = dict(composicao.FUNDO_PADRAO)
+        q2["cenas"] = []; cenas_ok = {}
     pngs_el = pngs_dos_elementos(q2, d)
     caminhos_motion, _avisos = arquivos_motion(q2, d)
-    entradas, vf, _ = grafo.montar(q2, ass, marca_png, blocos, larg, alt, None, None, {}, None,
+    entradas, vf, _ = grafo.montar(q2, ass, marca_png, blocos, larg, alt, caminho_matte, caminho_fundo, cenas_ok, None,
                                    fontsdir=FONTES_DIR, pngs_elementos=pngs_el, caminhos_motion=caminhos_motion)
     args = ["-y", "-i", str(src)]
     for e in entradas:
@@ -1534,10 +1606,9 @@ def exportar(pid: str, opcoes: dict | None = None):
                     if c.get("arquivo") and (d / "midia" / c["arquivo"]).exists()}
         # B-roll cobre a tela: nao precisa recortar ninguem. So a cena que
         # fica ATRAS da pessoa exige o alfa -- e o recorte leva minutos.
-        cenas_atras = [c for c in (q.get("cenas") or [])
-                       if c.get("modo", "atras") != "cobrir"
-                       and c.get("id") in cenas_ok]
-        precisa_recorte = fundo["modo"] != "nenhum" or bool(cenas_atras)
+        # Etapa 4: tambem qualquer camada com profundidade atras/fundo
+        precisa_recorte = profundidade.precisa_recorte(
+            {**q, "cenas": [c for c in (q.get("cenas") or []) if c.get("id") in cenas_ok or not c.get("arquivo")]})
 
         caminho_matte = None
         ganho_cm = None
@@ -1553,6 +1624,8 @@ def exportar(pid: str, opcoes: dict | None = None):
                         float(q["video"].get("fps") or 30),
                         float(fundo["contencao"]), float(fundo["borda"]),
                         passo=int((q.get("fundo") or {}).get("passo_recorte", 3)),
+                        suavizar=int((q.get("fundo") or {}).get("suavizar", 3)),
+                        largura_tela=larg,
                         progresso=lambda f: t.progresso_na_etapa(
                             f, "recorte %d%%" % round(f * 100)))
 
@@ -1566,6 +1639,10 @@ def exportar(pid: str, opcoes: dict | None = None):
                     media_fundo = composicao.hex_para_rgb(fundo["cor"])
                 elif fundo["modo"] == "desfoque":
                     media_fundo = media_pessoa
+                elif fundo["modo"] == "cenario":
+                    cam = cenarios.resolver(fundo, d)
+                    media_fundo = (matte.medias_de_cor(cam, ENV, [0.0])
+                                   if cam is not None and cam.exists() else media_pessoa)
                 else:
                     cam = d / "midia" / (fundo.get("arquivo") or "")
                     media_fundo = (matte.medias_de_cor(cam, ENV, [0.0])
@@ -1573,11 +1650,7 @@ def exportar(pid: str, opcoes: dict | None = None):
                 ganho_cm = composicao.ganho_color_match(
                     media_pessoa, media_fundo, float(fundo["color_match"]))
 
-        caminho_fundo = None
-        if fundo["modo"] in ("imagem", "video") and fundo.get("arquivo"):
-            cand = d / "midia" / fundo["arquivo"]
-            if cand.exists():
-                caminho_fundo = cand
+        caminho_fundo = _caminho_fundo(fundo, d)
 
         # cada elemento vira um PNG recolorido, com cache compartilhado
         #
@@ -1833,6 +1906,25 @@ def aplicar_versao(pid: str, vid: str):
     return conferir_etapas(gravar(pid, versoes.aplicar(p, alvo)))
 
 
+@app.get("/api/motion/tipos")
+def motion_tipos():
+    """Catalogo da biblioteca de motion para a tela (tipos, descricao,
+    tamanho, y padrao, args) e se o Remotion esta pronto."""
+    import motion_lib
+    return {"tipos": motion_lib.para_api(), "disponivel": remotion.disponivel(),
+            "bloqueio": getattr(remotion, "bloqueio", lambda: None)()}
+
+
+def _exigir_remotion() -> None:
+    """Edicao automatica, tres versoes e modelos precisam do Remotion (decisao
+    da cliente, 2026-10-11): sem ele a rota recusa com o motivo e o caminho
+    (instalar na primeira abertura / Configuracao). `remotion.bloqueio` vem
+    do modulo; se ainda nao existir, nada e bloqueado."""
+    bloq = getattr(remotion, "bloqueio", lambda: None)()
+    if bloq:
+        raise HTTPException(409, bloq)
+
+
 @app.post("/api/projetos/{pid}/previas")
 def previas_versoes(pid: str):
     """Renderiza um trecho curto de CADA uma das tres edicoes.
@@ -1842,6 +1934,7 @@ def previas_versoes(pid: str):
     legenda queimada e o ritmo de cada versao. Cada um sai em segundos em vez
     dos minutos de um render inteiro.
     """
+    _exigir_remotion()
     exigir_livre(pid)
     d = proj_dir(pid)
     p = com_padroes(ler(pid))
@@ -2308,7 +2401,7 @@ def _motion_terminou(pid: str, mid: str, campos: dict) -> None:
         gravar(pid, p)
 
 
-_TRAVA_MOTION = threading.Lock()
+_TRAVA_MOTION = threading.RLock()      # reentrante: a rota de re-render segura a trava e chama o contexto do chat, que a pega de novo
 remotion.FILA.ao_terminar = _motion_terminou
 
 
@@ -2387,12 +2480,49 @@ def ia_editar(pid: str, corpo: dict | None = None):
 # que o editor JA usa para ler e gravar. Nenhuma logica nova -- as
 # ferramentas escrevem pelo mesmo caminho que os botoes.
 # ===========================================================================
+def _sincronizar_motion_do_disco(pid: str, p: dict) -> None:
+    """Para cada motion de `p` que esta pendente (fila/renderizando) mas no
+    disco ja terminou (ok/falhou) para a MESMA tarefa (mesmo arquivo_novo e
+    props_pendentes), copia os campos da fila (MOTION_DO_SERVIDOR) do disco."""
+    try:
+        disco = {m.get("id"): m for m in (ler(pid).get("motion") or []) if isinstance(m, dict)}
+    except Exception:
+        return
+    for m in p.get("motion") or []:
+        if not isinstance(m, dict):
+            continue
+        velho = disco.get(m.get("id"))
+        if not velho or m.get("estado") not in ("fila", "renderizando"):
+            continue
+        if velho.get("estado") not in ("ok", "falhou"):
+            continue
+        if m.get("arquivo_novo") != velho.get("arquivo_novo") and velho.get("estado") == "ok" and m.get("arquivo_novo"):
+            # re-render novo pedido depois do que terminou: o pedido novo vale
+            if velho.get("arquivo") != m.get("arquivo_novo"):
+                continue
+        for k in MOTION_DO_SERVIDOR:
+            if k in velho:
+                m[k] = velho[k]
+            else:
+                m.pop(k, None)
+        for k in ("x", "y", "escala", "rot"):
+            if isinstance(velho.get("props"), dict) and k in velho["props"] and m.get("estado") == "ok":
+                m[k] = velho["props"][k]
+
+
 def _ctx_chat(pid: str):
     d = proj_dir(pid)
     estado = {"projeto": com_padroes(ler(pid))}
 
     def projeto():
-        return estado["projeto"]
+        # a fila grava o fim do render no disco; se algo aqui ainda esta
+        # pendente, rele os campos da fila antes de entregar (o agente lia
+        # `fila` para sempre e achava que o render tinha travado -- 12/10/2026)
+        p = estado["projeto"]
+        if any(isinstance(m, dict) and m.get("estado") in ("fila", "renderizando") for m in (p.get("motion") or [])):
+            with _TRAVA_MOTION:
+                _sincronizar_motion_do_disco(pid, p)
+        return p
 
     def palavras():
         tr = d / "captions" / "transcript.json"
@@ -2410,7 +2540,17 @@ def _ctx_chat(pid: str):
                 p[k].update(v)
             else:
                 p[k] = v
-        estado["projeto"] = conferir_etapas(gravar(pid, p))
+        # A fila grava `ok` no disco por conta propria (ao_terminar, sob
+        # _TRAVA_MOTION); um acerto de cache leva milissegundos e a copia em
+        # memoria deste contexto ainda dizia `fila` -- a proxima insercao
+        # reescrevia o disco com o estado velho e o motion nunca ficava pronto
+        # (visto nas folhas de 11 e 12/10/2026). Os campos da fila vem SEMPRE
+        # do disco quando la o render ja terminou, e a leitura+gravacao fica
+        # sob a MESMA trava da fila, senao a fila escreve entre as duas.
+        with _TRAVA_MOTION:
+            if isinstance(p.get("motion"), list):
+                _sincronizar_motion_do_disco(pid, p)
+            estado["projeto"] = conferir_etapas(gravar(pid, p))
         return estado["projeto"]
 
     def gravar_palavra(i, texto):
@@ -2741,6 +2881,7 @@ def modelos_listar():
 def modelos_aplicar(pid: str, corpo: dict):
     """Aplica um modelo pelo nome/id -- a mesma ferramenta do chat. Devolve o
     projeto gravado (a tela adota inteiro, sem PATCH de volta)."""
+    _exigir_remotion()
     d, ctx = _ctx_chat(pid)
     try:
         resumo, patch = ferramentas.executar("aplicar_modelo", {"nome": str((corpo or {}).get("nome") or "")}, ctx)

@@ -827,3 +827,238 @@ dentro das faixas seguras.
 cópia do Saidinha (ícone + manchete de exemplo na cor do tema), compõe dois
 quadros e monta uma folha com o quadro da referência; saída em
 `_relatorios/modelos-<data>/`.
+
+## Remotion obrigatório, biblioteca premium, profundidade e cenário (2026-10-11, Etapa 4)
+
+A cliente olhou as folhas lado a lado da Etapa 3 e nomeou o problema:
+ícones chapados, cartão de notícia pequeno e ilegível, @ colado na legenda,
+modelos todos parecidos. A Etapa 4 responde com quatro frentes, feitas por
+três agentes em worktrees próprios (`etapa4-a/b/c`) e integradas aqui.
+
+### Remotion obrigatório (Agente A)
+
+A edição automática, as três versões e os modelos **exigem** o Remotion.
+`remotion.bloqueio()` devolve `None` quando pronto ou a frase que explica o
+que falta e o que fazer (não instalado / instalando / incompleto);
+`remotion.estado()` traz `obrigatorio: true` e `bloqueio`. `ferramentas.
+executar` recusa `editar_automaticamente`, `gerar_tres_versoes` e
+`aplicar_modelo` com `ErroFerramenta(bloqueio)`; as rotas `/auto`, `/previas`
+e `/modelos/aplicar` respondem **409** com a mesma frase
+(`app._exigir_remotion`). O resto do editor funciona sem ele. Na primeira
+abertura sem Remotion (`configIA.remotion.pronto === false` e sem aceite),
+`PrimeiraAbertura.jsx` mostra os termos (licença da Remotion AG, o que é
+baixado, tamanho), com **Instalar agora** (só com o aceite), **Instalar
+depois**, progresso por etapas, Cancelar e, em falha, motivo + **Tentar de
+novo**; `BloqueioRemotion.jsx` aparece em Edição automática e na galeria de
+modelos com "Instalar agora". Teste: `testes/conftest.py` libera o bloqueio
+por padrão (a bateria roda sem Remotion instalado); `test_remotion.py` e os
+testes do bloqueio o religam explicitamente.
+
+**Instalação menor, medida**: `@remotion/bundler` e `@remotion/cli` viraram
+`devDependencies`; `remotion.podar()` roda `npm prune --omit=dev` e apaga
+`node_modules/.cache` depois de compilar. Base limpa real (2026-10-11):
+**816 MB → 454 MB** (node 97 + node_modules 325, dos quais Chrome 281 + site
+28), instalação completa em **125 s** nesta máquina. Achado medido: apagar
+os `.map` quebra o render (o renderer abre `site/bundle.js.map`); ficam.
+Custo: a primeira recompilação após uma atualização do VOX reinstala o
+bundler do cache do npm (~2 min, em segundo plano na fila) em vez de ~5 s.
+
+**Ícones chapados fora do automático**: `ia_edicao` não recebe mais o
+catálogo de ícones nem devolve `elementos` (`VERSAO_PROMPT = 3`); os modelos
+não recolorem ícones; a aba virou "Ícones simples" (só inserção manual).
+
+### Biblioteca premium de motion, catálogo e cache (Agente B)
+
+Composições em `_remotion/src/` (todas transparentes, `duracaoEntrada`/
+`duracaoSaida` em segundos, cores e fonte das props, `rot` no `Root.tsx`):
+`Titulo` em 4 estilos (`destaque` com `*palavra*` em corDestaque e
+pílula/sublinhado que se desenha; `mascara` linha a linha; `palavra` com
+mola; `serif` editorial com kicker); `CardNoticia` em vidro com título
+**nunca abaixo de 48 px @1080** (auto-ajuste até 4 linhas, depois corta) e
+variantes `manchete`, `print` (imagem em data URL), `urgente`, `lateral`,
+`tela_cheia`, entrada 3D; `LowerThird`, `Contador` e `Checklist` com vidro;
+`Destaque` (traços à mão: pílula, sublinhado, círculo, seta, risco, por
+stroke-dashoffset com tremor); `Juridico` (balança, martelo, documento,
+código, calendário em 2,5D); `Transicao` (wipe, flash, zoom_blur, slide;
+0,4–0,7 s). Helpers em `comum.ts` (`vidro`, `sombra`, `molaReal`,
+`entrada3D`, `partesDestaque`, `ajustarCorpo` com quebra determinística por
+largura média de cada fonte).
+
+**Catálogo** (`backend/motion_lib.py`): `TIPOS[tipo] = {composicao,
+descricao, tam, y_padrao, args, props}`. `props(args, p)` aplica pedido >
+`p["motion_padrao"][tipo]` > `p["tema"]` > padrão (inclusive `cor` e
+`corDestaque`: um cartão creme com texto escuro num modelo de legenda branca
+precisa disto), valida e limita com `ValueError` em português. A ferramenta
+`adicionar_motion` é **gerada** do catálogo (`ferramentas.
+_schema_adicionar_motion`: enum dos tipos, união dos args, descrição por
+tipo) e `_adicionar_motion` é genérico: `motion_lib.validar` + layout
+(`posicionar`; `ignorar_rosto` quando a camada vai atrás da pessoa) +
+`remotion.novo_nome(tipo, props)` determinístico. `remotion.TIPOS` deriva do
+catálogo (+ `card` antigo só para projetos gravados). `GET /api/motion/tipos`
+entrega `para_api()`; `TAM_MOTION` do preview tem os mesmos tamanhos.
+`cartao_manchete` (agente) usa `card_noticia` na variante do modelo quando o
+Remotion está pronto e cai no PNG só sem ele; registra no manifesto do mesmo
+jeito. `testes/test_motion_lib.py` lê o `Root.tsx` e garante catálogo ↔
+composições.
+
+**Cache de render** (`remotion.chave_cache`): SHA-256 do JSON canônico das
+props + composição + assinatura do código; WebM em `<base>/Cache/motion/`
+(LRU, 600 MB). `renderizar` consulta antes de abrir o Node e devolve
+`cache: True` sem contar render na licença. Medido: 7–20 s por render real
+a 540×960; acerto de cache é cópia de arquivo.
+
+### Profundidade das camadas e troca de cenário (Agente C)
+
+Toda camada visual (ícone, imagem, 3D, motion) aceita `profundidade` ∈
+`frente` (padrão) | `atras` (a pessoa passa na frente) | `fundo` (atrás da
+pessoa e antes do cenário); legenda e @ ficam sempre na frente
+(`camadas.ajustar` recusa com motivo). `backend/profundidade.py`:
+`separar(q)`, `camadas_atras(q)`, `precisa_recorte(q)` (fundo trocado, cena
+`atras` ou qualquer camada atrás/fundo) e `compor_camadas(...)`, que desenha
+cada tipo com a MESMA cadeia que `grafo.montar` sempre usou (agora os três
+laços da frente também passam por ela; cada camada mantém o seu rótulo
+`[comel0]`, `[commo0]`, `[com3d0]` e a frente termina em `[comf]`). Ordem no
+grafo: fundo/cenário → camadas `fundo` → cenas → camadas `atras` → sombra de
+contato → pessoa recortada → B-roll → camadas `frente` → legenda → @. Sem
+alfa (modelo ausente), nada some: as camadas de trás entram na frente.
+
+**Recorte estável** (`matte.py`): mediana móvel centrada sobre os
+quadros-chave (`suavizar` 3), máscara interpolada entre chaves (passo 3 sem
+degrau), feather gaussiano pela mesma fórmula do preview, cache por sidecar
+`_alfa.json` (chave = impressão do arquivo + parâmetros + versão). Medido no
+Saidinha (35 s, 1080×1920, CPU): primeira geração **277 s** (0,78 s por
+inferência), segunda chamada **0,006 s**; tremor médio **−45 %**, pico
+**−72 %**. `matte.alfa_de_quadro` gera o alfa de **um** quadro (~1 s) para
+`app.quadro_composto`: a autoconferência do agente mostra a pessoa na frente
+do título que ele mandou para trás, com o fundo/cenário real; `grafo.montar`
+aceita o PNG do alfa em loop no lugar do `_alfa.mp4`.
+
+**Cenário** (`backend/cenarios.py`, `_cenarios/`): biblioteca de 10 fundos
+(8 fotos **CC0** do Wikimedia Commons com licença conferida pela API antes
+do download + 2 procedurais), `LICENCAS.md` com tabela; `listar()` só oferece
+o que tem licença aceita E arquivo. `aplicar(p, id_ou_arquivo, desfoque,
+sombra, color_match, escala, pos, encaixe)` grava `fundo.modo = "cenario"`;
+`filtros_cenario` e `filtros_sombra` (os parâmetros da sombra vêm de
+`composicao.parametros_sombra`, 1:1 com o Palco — o preview usava blur 26 px
+e o render sigma 11,8; agora os dois usam 11,8). Rotas `GET /api/cenarios`,
+`/api/cenarios/{id}/miniatura`, `/api/cenarios/{id}/arquivo`. Ferramenta de
+chat `trocar_cenario` (biblioteca ou arquivo próprio; `remover`). Modo
+**Cenário** na aba Fundo (grade de miniaturas, crédito/licença, enviar
+imagem/vídeo, desfoque). Preview: `Palco.jsx` desenha fundo/cenário →
+camadas `fundo` → cena → camadas `atras` → sombra → pessoa; `Preview.jsx`
+passa `camadasAtras` (`profundidade.js: prepararCamadasAtras`) e, para
+camadas atrás, mantém só a caixa de transformação (o desenho vem do canvas).
+`PainelPropriedades` ganhou o seletor Frente / Atrás da pessoa / Fundo.
+
+### Modelos refeitos e o agente
+
+Os 9 modelos (`presets/modelos/`) têm `motion_padrao` só com tipos do
+catálogo e identidade própria (fonte + estilo de título + variante do cartão
++ forma do destaque + transição, sem par repetido — `test_os_nove_modelos_
+tem_identidades_distintas`), regras que citam a biblioteca e terminam em
+"Nunca ícones simples", `recolorir: false`. A abertura do Notícia Urgente é
+um motion premium (`abertura: {tipo: "motion", motion: {...}}`): quem o
+enfileira é `ferramentas.executar("aplicar_modelo")`, com `origem:
+"abertura"` e travado; aplicar outro modelo o remove. Prompts (chat Rápido e
+agente): bloco PROFUNDIDADE e a descrição da biblioteca; `_adicionar_motion`
+passa `ignorar_rosto` ao layout quando a camada vai atrás.
+
+**Queda de conexão depois das ferramentas**: o evento `erro` do chat Rápido
+traz `feitas` (rótulos das ações já aplicadas), `acoes` e `projeto`; o painel
+diz "N ações já tinham sido aplicadas e continuam valendo: … Não repita o
+pedido; Ctrl+Z desfaz" e adota o projeto final.
+
+**Scripts de aceitação**: `testes/instalar_remotion_base.py` (instalação
+limpa numa base de teste, medida), `testes/comandos_reais.py --lista etapa4`
+(6 comandos da aceitação pelo Editar com IA, esperando a fila de render
+antes dos quadros) e `testes/modelos_lado_a_lado.py` (cada modelo com os
+elementos premium que declara, fila esperada, folha com a referência).
+
+### Nada em cima do rosto: acima da cabeça → tela dividida → cobrir (2026-10-12)
+
+As folhas da Etapa 4 mostraram cartões, títulos e checklists sobre o rosto
+(a regra antiga: "sem espaço → reduz → terço de cima", depois "→ atrás").
+As referências nunca fazem isso: quando entra informação, **movem a pessoa**
+(tela dividida, ref2/ref3), ou cobrem tudo (ref1), ou põem só uma palavra
+gigante atrás (ref4). A decisão da cliente virou regra do layout.
+
+**Ordem** (`motor/arranjo.py` ↔ `frontend/src/arranjo.js`, casos gerados
+pelo Python em `casos/arranjo.json`): (1) acima da cabeça, inteiro, sem
+tocar a caixa do rosto — a **união da trilha no trecho inteiro** da camada
+com 4 % de margem (`rosto.uniao`), não o primeiro quadro; elementos
+pequenos (≤ 0,36 × 0,22) também podem ir ao lado do rosto (ref1); (2)
+**tela dividida**; (3) **cobrir**, só com `cobrir: true`. `PASSOS_ESCALA`
+parou em 0,8: reduzir abaixo disso não é solução, é erro de layout. Não
+existe mais `sem_espaco`, `terco_cima` nem `meio_lateral`, e "atrás" nunca
+é saída do layout.
+
+**Tela dividida** é um estado da composição (`motor/divisao.py` ↔
+`frontend/src/divisao.js`, casos em `casos/divisao.json`), guardado em
+`project.divisoes: [{id, t0, t1, altura, cor, oy, y_pct_legenda, cenario?}]`
+no tempo da fonte. A faixa de cima tem `altura` = altura do elemento + 2 ×
+0,05, presa a [0,35, 0,50] (1,0 = cobrir); o elemento fica centrado nela
+(`centro_elemento`). A pessoa é **cortada** (escala 1, sem deformar) numa
+janela de altura `1 − altura` que começa em `oy`, escolhido para o rosto
+ficar inteiro e centrado (`enquadramento`), e desenhada a partir de
+`y = altura`. A legenda vai para a divisa (`y_pct_legenda`: logo abaixo da
+faixa e acima da testa reenquadrada). O @ some nesses trechos (a posição
+dele é do quadro cheio e cairia no rosto; as referências não têm @).
+`ferramentas.posicionar` cria ou alarga a divisão (`criar_ou_juntar`: duas
+nunca se sobrepõem — a pessoa só tem um enquadramento por vez), grava
+`oy`/`y_pct_legenda` com a trilha do trecho e devolve `divisao`/`patch_
+divisoes`; quem insere põe `divisao: id` na camada; `executar` poda divisões
+órfãs (camada apagada). Cada modelo declara `tela_dividida: {cor, altura,
+usa_cenario}` (vai para `project.tela_dividida` ao aplicar).
+
+**Render** (`backend/dividir.py`, chamado por `grafo.montar`): `[pessoa_src]
+split` → por divisão, `color` (ou cenário em `-loop 1`) na faixa de cima +
+`crop=W:hb:0:oy` da pessoa em `overlay=0:altura·H`, com `enable` na janela
+de saída; com fundo trocado o **alfa** recebe o mesmo corte (`filtros_pessoa`
+com `cor_faixa="black"`) e a faixa vai sobre o fundo (`filtros_faixa`). A
+legenda: `motor.ass_do_projeto` passa `--divisoes` (janelas de saída +
+`y_pct`) ao `caption_styles`, que põe `\pos` (ou reescreve o `\move` do
+`subir`) nos Dialogue desses trechos. A troca de enquadramento é um **corte
+seco** em render e preview (as referências cortam — "saltos de
+enquadramento" medidos; um fundido da pessoa reenquadrada exigiria dois
+vídeos no preview); a animação é a do elemento. `fundir=True` existe em
+`dividir` para quem quiser o fade da faixa.
+
+**Preview**: `Preview.jsx` lê `divisaoEm(projeto.divisoes, t)`, desenha a
+faixa (div com a cor) e aplica ao `<video>` `clip-path` + `translateY`
+(`divisao.estiloPessoa`) — somado ao transform do zoom; a legenda ao vivo e
+a caixa dela usam `y_pct_legenda`; o `@` não é desenhado. Com recorte ligado
+o `Palco.jsx` faz o mesmo no canvas (faixa no fundo, pessoa recortada
+desenhada por `drawImage` da janela).
+
+**Atrás da pessoa, só a palavra gigante** (`ferramentas.pode_ir_atras`):
+`profundidade: atras` é aceita apenas para um `titulo` de UMA palavra, sem
+subtexto/kicker, com escala ≥ 2,4 (≈ 230 px em 1920; a composição prende a
+largura em 90 % do quadro) **e legível**: pelo menos 60 % da caixa da palavra
+fora da união do rosto no trecho (`_fracao_visivel_atras`; medido em
+12/10: a 45 % sobrava "U…E" de URGENTE). Se não couber nem atrás (outra
+camada no trecho) ou a cabeça cobrir demais, a palavra vai para a faixa de
+cima como as outras. Qualquer outra camada pedindo atrás é recusada com
+motivo e segue a ordem do layout; `ajustar_camada` idem; o `fundo` deixou de
+existir como valor. O cartão `print` conta 0,42 de altura e o `lateral` passa
+pelo layout (antes era forçado e caía no rosto); na faixa de cima o elemento
+encolhe até 80 % para caber.
+
+**Aceitação visual**: `camadas.relatorio_quadro` confere cada camada contra
+a união do rosto no trecho dela (não só o quadro), levada para o quadro de
+saída na tela dividida (`rosto_na_tela`); `conferir_quadro` **reprova**
+(erro com o caminho da imagem) qualquer informação que cruze o rosto —
+título de uma palavra atrás e legenda são exceções. Sem aprovação o agente
+não dá o trecho como pronto (prompt).
+
+**Cache da fila** (`app._sincronizar_motion_do_disco`): um acerto de cache
+termina em milissegundos e a fila grava `ok` no disco, mas o contexto do
+chat guardava o projeto em memória com `fila`; a inserção seguinte
+reescrevia o disco e o motion nunca ficava pronto (visto nas folhas de
+11/10). Três peças: o `aplicar` do contexto puxa do disco os campos da fila
+(`MOTION_DO_SERVIDOR`) quando lá o render já terminou para a mesma tarefa;
+leitura + gravação ficam sob `_TRAVA_MOTION` (um `RLock`: a rota de re-render já a segura e chama o contexto; a mesma da fila — sem isso a
+fila escrevia entre as duas e o `ok` se perdia de novo, medido em 12/10 com
+`ajustar_camada` + inserção seguidas); e `projeto()` relê esses campos
+quando algo em memória ainda está pendente (o agente lia `fila` para sempre
+e achava que o render tinha travado). Teste: `test_acerto_de_cache_nao_e_
+perdido_por_um_contexto_de_chat_com_estado_velho` (falha no código antigo).

@@ -46,19 +46,21 @@ listas, resolva sobreposições e aplique com `remover_trecho` ou
 ## Onde as coisas entram na tela (layout inteligente)
 
 Toda inserção (ícone, imagem, manchete, 3D, motion) passa pelo layout
-inteligente: ele usa a trilha de rosto do vídeo, a caixa da legenda, as áreas
-seguras do Instagram/TikTok (10% de cima, 20% de baixo) e as outras camadas
-já na tela, e escolhe nesta ordem: acima da cabeça, ao lado do rosto, terço
-de cima, laterais do meio. Se não couber, reduz; se nem assim, avisa
-`sem_espaco`. Por isso:
+inteligente: ele usa a trilha de rosto do TRECHO INTEIRO da camada (união,
+com margem), a caixa da legenda, as áreas seguras do Instagram/TikTok (10%
+de cima, 20% de baixo) e as outras camadas já na tela, e escolhe nesta
+ordem: ACIMA DA CABEÇA, inteiro (elemento pequeno também pode ir ao lado do
+rosto) → TELA DIVIDIDA (move a pessoa, não o elemento; ver a seção "Nada em
+cima do rosto") → COBRIR (só a pedido). Ele nunca reduz abaixo de 80% nem
+põe nada no terço de cima sobre a testa. Por isso:
 - Não precisa passar `x`/`y`; se passar, é só preferência, e o retorno diz
   para onde foi movido se tapava rosto ou legenda. Repita isso à pessoa.
 - `forcar_posicao: true` SÓ quando a pessoa mandar explicitamente pôr num
   lugar mesmo tapando algo. NUNCA force uma camada para dentro da faixa de
   cima (10%) ou de baixo (20%): a interface do app cobre ali.
-- Quando "acima da cabeça" não couber, o lugar seguinte é AO LADO DO ROSTO
-  (`ajustar_camada` já faz isso sozinho e avisa); só depois disso reduza.
-  Prefira um destaque breve (1,5-3 s) ou outro trecho a forçar.
+- Quando a resposta disser "TELA DIVIDIDA de X a Y s", é isso que a pessoa
+  vai ver: faixa de cima com o elemento, ela embaixo. Não "corrija" movendo
+  o elemento para cima do rosto.
 - Elemento com `travado: true` foi posicionado à mão: não mova.
 - Nunca ponha duas camadas no mesmo lugar ao mesmo tempo; no máximo 2 camadas
   visuais além da legenda e do @.
@@ -76,6 +78,42 @@ o @"), `aplicar_modelo`, `salvar_modelo` e `apagar_modelo`. Ids: `marca` e o @, 
 legenda; o resto vem de `listar_camadas`. Camada travada (`travado: true`)
 foi posicionada a mao: nao mova sem a pessoa mandar (destrave ou
 `forcar_posicao`). Confirme o que fez citando os tempos e as posicoes.
+
+## Nada em cima do rosto: acima da cabeca -> tela dividida -> cobrir
+
+As referencias nunca poem informacao sobre o rosto, e a ferramenta tambem
+nao. Onde uma camada entra, nesta ordem:
+
+1. **Acima da cabeca, inteira**, quando cabe de verdade sem tocar a caixa do
+   rosto (a trilha do trecho inteiro, com margem). Elementos pequenos
+   (icone 2,5D, pilula, selo) tambem podem ficar ao lado do rosto.
+2. **Tela dividida**: quando nao cabe, a propria ferramenta move a PESSOA
+   para a faixa de baixo (quadro cortado, rosto inteiro e centrado) e poe o
+   elemento na faixa de cima (35-50% da altura, cor do modelo ou cenario); a
+   legenda vai para a divisa. A resposta da ferramenta diz "TELA DIVIDIDA de
+   X a Y s" e `ler_timeline` lista as `divisoes`. Varias camadas no mesmo
+   trecho dividem a mesma faixa; apagar a camada apaga a divisao.
+3. **Cobrir** (`cobrir: true`): o elemento ocupa a tela toda por 2-8 s e a
+   pessoa some -- so quando a pessoa pedir ("mostra o print na tela toda").
+
+Nunca encolha um elemento para caber na testa, nunca o ponha no terco de
+cima por cima do rosto, nunca force posicao sobre o rosto.
+
+`profundidade: atras` existe SO para a palavra gigante: um `titulo` de UMA
+palavra (sem subtexto/kicker), em que a cabeca cobrir um pedaco e efeito e
+continua legivel -- "atras de mim" para uma frase, cartao, lista, manchete,
+contador com sufixo, checklist, icone ou imagem e recusado com motivo e a
+camada segue a ordem acima. A legenda e o @ ficam sempre na frente.
+
+`conferir_quadro` REPROVA (erro com a imagem) qualquer camada com
+informacao que cruze a caixa do rosto no trecho dela; sem aprovacao, nao de
+o trecho como pronto: mova (acima da cabeca ou tela dividida), encurte ou
+troque o instante.
+
+`trocar_cenario` substitui o fundo real (o que esta atras da pessoa) por uma
+imagem ou video da biblioteca licenciada (`listar_cenarios`) ou por um
+arquivo da propria pessoa, com cor casada e sombra de contato. So quando a
+pessoa pedir ("poe um escritorio atras de mim"); e caro em tempo de render.
 
 ## Modelo aplicado
 
@@ -114,15 +152,26 @@ Se nao achar noticia confiavel, diga isso no chat e NAO insira nada. A fonte
 
 ## Motion graphics (Remotion)
 
-`adicionar_motion` cria animações de texto renderizadas pelo Remotion e as
-põe por cima do vídeo no trecho pedido: `titulo` (texto grande; entrada
-pop, subir ou digitar), `lower_third` (nome + cargo), `contador` (número que
-sobe: "3 mil presos" → `de 0, ate 3000, sufixo " presos"`) e `card` (caixa
-com título, texto e rodapé/fonte). Cada um dura de 1 a 30 s e leva ~15–25 s
-para renderizar; conta como 1 render na licença do Remotion da pessoa, então
-não crie e apague à toa: pense o texto antes. Se a ferramenta devolver que o
-Remotion não está disponível, use `adicionar_elemento` ou `cartao_manchete`
-no lugar e diga isso à pessoa.
+`adicionar_motion` e a biblioteca premium (Remotion), a UNICA fonte de
+elementos da edicao automatica e dos modelos -- icones chapados
+(`adicionar_elemento`) so quando a pessoa pedir "icone simples". Tipos:
+`titulo` (estilo destaque com `*palavra*` em cor + pilula/sublinhado que se
+desenha; mascara; palavra; serif editorial com kicker), `card_noticia`
+(cartao de vidro, titulo >= 48 px, variantes manchete / print (com imagem) /
+urgente / lateral / tela_cheia; `cartao_manchete` ja usa este quando o
+Remotion esta pronto), `lower_third` (nome + cargo), `contador` ("3 mil
+presos" -> `de 0, ate 3000, sufixo " presos"`), `checklist` (itens que
+acendem no `t`), `destaque` (traco a mao -- pilula, sublinhado, circulo,
+seta, risco -- sobre uma regiao: x,y centro + largura_frac/altura_frac; use
+para marcar uma palavra da legenda ou um numero), `juridico` (balanca,
+martelo, documento, codigo, calendario em 2,5D; e o que substitui o icone
+juridico) e `transicao` (wipe, flash, zoom_blur, slide; 0,4-0,7 s em cima de
+um corte). Cores e fonte vem do tema/modelo quando voce nao informa; nao
+invente cores fora da identidade. Cada motion leva ~10-25 s para renderizar
+em segundo plano; props iguais saem do cache. Se a ferramenta devolver que o
+Remotion nao esta disponivel, diga isso a pessoa (a edicao automatica e os
+modelos ficam bloqueados ate instalar) e, para pedidos manuais, use
+`adicionar_elemento` ou o cartao PNG.
 
 ## Elementos 3D
 

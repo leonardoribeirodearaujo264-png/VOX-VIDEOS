@@ -178,9 +178,10 @@ def _catalogo() -> list[dict]:
             "desc": "Poe um icone grafico na tela entre dois instantes. "
                     "x e y (centro, fracao da tela; y=0 e o topo) sao OPCIONAIS: "
                     "sem eles o layout inteligente escolhe o lugar livre (acima da "
-                    "cabeca, ao lado do rosto, terco de cima) usando a trilha de "
-                    "rosto; com eles, a posicao e respeitada se nao tapar rosto/"
-                    "legenda, senao e movida (o retorno diz para onde).",
+                    "cabeca ou, por ser pequeno, ao lado do rosto; se nao couber, "
+                    "TELA DIVIDIDA: a pessoa vai para a faixa de baixo) usando a "
+                    "trilha de rosto; com eles, a posicao e respeitada se nao tapar "
+                    "rosto/legenda, senao e movida (o retorno diz para onde).",
             "args": {"type": "object", "properties": {
                 "icone": {"type": "string", "enum": icones},
                 "t0": {"type": "number"}, "t1": {"type": "number"},
@@ -227,6 +228,25 @@ def _catalogo() -> list[dict]:
                          "enum": ["nenhum", "cor", "desfoque"]},
                 "cor": {"type": "string", "description": "hex RRGGBB"}},
                 "required": ["modo"]},
+        },
+        {
+            "nome": "trocar_cenario", "onde": "backend",
+            "desc": "Poe um CENARIO (imagem ou video em loop) atras da pessoa, com recorte, "
+                    "sombra de contato e ajuste de cor -- 'poe um escritorio atras de mim'. "
+                    "`cenario` = id da biblioteca licenciada (%s) ou nome de um arquivo ja em "
+                    "midia/ (baixar_imagem). remover=true volta ao fundo original. A exportacao "
+                    "passa a recortar a pessoa (leva minutos sem GPU)." % (", ".join(_ids_cenarios()) or "vazia"),
+            "args": {"type": "object", "properties": {
+                "cenario": {"type": "string", "description": "id da biblioteca OU arquivo em midia/"},
+                "desfoque": {"type": "number", "minimum": 0, "maximum": 40, "description": "px (padrao 4)"},
+                "sombra": {"type": "number", "minimum": 0, "maximum": 1, "description": "sombra de contato (padrao 0.4)"},
+                "color_match": {"type": "number", "minimum": 0, "maximum": 1, "description": "ajuste de cor/luz (padrao 0.45)"},
+                "escala": {"type": "number", "minimum": 0.5, "maximum": 3},
+                "pos_x": {"type": "number", "minimum": -0.5, "maximum": 0.5},
+                "pos_y": {"type": "number", "minimum": -0.5, "maximum": 0.5},
+                "encaixe": {"type": "string", "enum": ["cover", "contain", "livre"]},
+                "remover": {"type": "boolean"}},
+                "required": []},
         },
         {
             "nome": "aplicar_marca_dagua", "onde": "backend",
@@ -349,41 +369,7 @@ def _catalogo() -> list[dict]:
         },
 
         # --------------------------------------------- motion graphics ----
-        {
-            "nome": "adicionar_motion", "onde": "backend",
-            "desc": "Motion graphics animado (Remotion) por cima do video, entre t0 "
-                    "e t1. tipos: 'titulo' (texto grande com entrada pop/subir/"
-                    "digitar; args texto, subtexto, entrada), 'lower_third' "
-                    "(nome + cargo deslizando da lateral; args nome, cargo), "
-                    "'checklist' (itens que acendem um a um; args itens=[{texto,t}], titulo), "
-                    "'contador' (numero que sobe; args de, ate, prefixo, sufixo, "
-                    "legenda) e 'card' (caixa com titulo, texto e rodape/fonte). "
-                    "x,y = centro em fracao da tela. O render entra numa FILA em "
-                    "segundo plano (3 s de animacao levam ~20 s) e aparece na "
-                    "timeline quando termina; conta como 1 render na licenca do "
-                    "Remotion da pessoa. Nao espere por ele: siga editando.",
-            "args": {"type": "object", "properties": {
-                "tipo": {"type": "string", "enum": ["titulo", "lower_third", "contador", "card", "checklist"]},
-                "itens": {"type": "array", "description": "checklist: [{texto, t}] -- t em segundos "
-                          "desde o inicio do motion, quando o item acende",
-                          "items": {"type": "object", "properties": {
-                              "texto": {"type": "string"}, "t": {"type": "number"}}}},
-                "t0": {"type": "number"}, "t1": {"type": "number"},
-                "texto": {"type": "string"}, "subtexto": {"type": "string"},
-                "entrada": {"type": "string", "enum": ["pop", "subir", "digitar"]},
-                "nome": {"type": "string"}, "cargo": {"type": "string"},
-                "de": {"type": "number"}, "ate": {"type": "number"},
-                "prefixo": {"type": "string"}, "sufixo": {"type": "string"},
-                "legenda": {"type": "string"}, "titulo": {"type": "string"},
-                "rodape": {"type": "string"},
-                "x": {"type": "number", "minimum": 0, "maximum": 1},
-                "y": {"type": "number", "minimum": 0, "maximum": 1},
-                "forcar_posicao": {"type": "boolean"},
-                "cor": {"type": "string", "description": "hex RRGGBB"},
-                "cor_destaque": {"type": "string", "description": "hex RRGGBB"},
-                "escala": {"type": "number", "minimum": 0.3, "maximum": 2.5}},
-                "required": ["tipo", "t0", "t1"]},
-        },
+        _schema_adicionar_motion(),
         {
             "nome": "remover_motion", "onde": "backend",
             "desc": "Remove um motion graphics pelo id (ver ler_timeline).",
@@ -444,7 +430,10 @@ def _catalogo() -> list[dict]:
                 "trechos": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}},
                 "texto": {"type": "string"}, "arroba": {"type": "string"}, "sublinha": {"type": "string"},
                 "instagram": {"type": "boolean"}, "ativa": {"type": "boolean"},
-                "travado": {"type": "boolean"}, "forcar_posicao": {"type": "boolean"}},
+                "travado": {"type": "boolean"}, "forcar_posicao": {"type": "boolean"},
+                "profundidade": {"type": "string", "enum": ["frente", "atras"],
+                                 "description": "atras SO para um titulo (motion) de UMA palavra gigante; "
+                                                "qualquer outra camada e recusada"}},
                 "required": ["id"]},
         },
         {
@@ -567,6 +556,61 @@ def _catalogo() -> list[dict]:
 
 
 CATALOGO = None  # preenchido na primeira chamada (depende do disco)
+
+
+def _ids_cenarios() -> list[str]:
+    try:
+        import cenarios
+        return [c["id"] for c in cenarios.listar()]
+    except Exception:
+        return []
+
+
+def _esperar_motion_em(p: dict, t: float, ctx: dict, limite_s: float = 120.0) -> list[str]:
+    """Antes de compor o quadro de conferencia, espera os motion que cruzam o
+    instante `t` e ainda estao na fila (ate `limite_s`); a fila grava o
+    estado no projeto, e `ctx["projeto"]()` o rele. Devolve os que ficaram
+    pendentes (para o relatorio avisar, em vez de o agente achar que o motion
+    nao existe -- rodada real de 11/10/2026)."""
+    import time as _t
+    import remotion
+    fim = _t.time() + limite_s
+    while True:
+        p = ctx["projeto"]()
+        pend = [str(m.get("id")) for m in (p.get("motion") or [])
+                if float(m.get("t0") or 0) <= t <= float(m.get("t1") or 0)
+                and (m.get("estado") in ("fila", "renderizando") or m.get("props_pendentes"))
+                and (remotion.FILA.situacao(str(m.get("id"))) or {}).get("estado") in ("fila", "renderizando")]
+        if not pend or _t.time() > fim:
+            return pend
+        _t.sleep(1.0)
+
+
+def _schema_adicionar_motion() -> dict:
+    """Ferramenta `adicionar_motion` gerada do catalogo (motion_lib): um tipo
+    por composicao premium, com a uniao dos argumentos de todos os tipos. A
+    descricao lista cada tipo com o que ele faz, para o modelo escolher."""
+    import motion_lib
+    props = {"tipo": {"type": "string", "enum": list(motion_lib.TIPOS)},
+             "forcar_posicao": {"type": "boolean"},
+             "cobrir": {"type": "boolean", "description": "cobre a tela toda por este trecho (a pessoa some), "
+                                                           "como um cartao em tela cheia; so quando a pessoa pedir"},
+             "profundidade": {"type": "string", "enum": ["frente", "atras"],
+                              "description": "atras SO para titulo de UMA palavra gigante (a cabeca cobrir um pedaco "
+                                             "e efeito); qualquer outra camada e recusada e vai para a tela dividida"}}
+    for d in motion_lib.TIPOS.values():
+        for k, v in (d["args"].get("properties") or {}).items():
+            props.setdefault(k, v)
+    tipos = "; ".join("'%s': %s" % (t, d["descricao"]) for t, d in motion_lib.TIPOS.items())
+    return {
+        "nome": "adicionar_motion", "onde": "backend",
+        "desc": "Motion graphics premium (Remotion) por cima do video, entre t0 e t1. TIPOS -- " + tipos +
+                ". x,y = centro em fracao da tela (omita para o layout decidir). Cores e fonte vem do tema/"
+                "modelo quando nao informados. O render entra numa FILA em segundo plano (~10-25 s) e "
+                "aparece na timeline quando termina; props iguais saem do cache sem render novo. Nao "
+                "espere por ele: siga editando.",
+        "args": {"type": "object", "properties": props, "required": ["tipo", "t0", "t1"]},
+    }
 
 
 def catalogo() -> list[dict]:
@@ -845,14 +889,72 @@ def ocupadas_em(p: dict, t0: float, t1: float, ignorar: str | None = None,
             continue
         pr = m.get("props") or {}
         tipo = m.get("tipo")
-        w, h = {"titulo": (0.9, 0.18), "lower_third": (0.6, 0.12), "contador": (0.7, 0.2), "checklist": (0.8, 0.32),
-                "card": (float(pr.get("largura_frac", 0.86)), 0.22)}.get(tipo, (0.6, 0.15))
+        w, h = _tam_motion(tipo, pr)
         fora.append([float(m.get("x", pr.get("x", 0.5))) - w / 2, float(m.get("y", pr.get("y", 0.3))) - h / 2, w, h])
     return fora
 
 
+ESCALA_PALAVRA_GIGANTE = 2.4      # titulo a 96 px * 2.4 = 230 px em 1920 (a composicao prende em 90% da largura)
+VISIVEL_MINIMO_ATRAS = 0.6        # pelo menos 60% da palavra fora da cabeca, senao nao se le (medido: a 45% sobrava "U...E")
+
+
+def _fracao_visivel_atras(ctx: dict, p: dict, t0: float, t1: float, arr: dict, tam_mo, escala: float) -> float:
+    """Fracao da caixa da palavra (atras da pessoa) que fica FORA da uniao do
+    rosto no trecho. Sem trilha, supoe o rosto do arranjo."""
+    import arranjo
+    import rosto as _rosto
+    try:
+        trilha = ctx["rosto"]() if ctx.get("rosto") else None
+    except Exception:
+        trilha = None
+    rosto_u = (_rosto.uniao(trilha, t0, t1, margem=0.02) if trilha else None) or list(arranjo.ROSTO_SUPOSTO)
+    w = min(0.9, tam_mo[0] * escala)
+    h = tam_mo[1] * escala
+    caixa = [float(arr["x"]) - w / 2, float(arr["y"]) - h / 2, w, h]
+    area = max(1e-6, w * h)
+    return max(0.0, 1.0 - arranjo.area_cruzada(caixa, rosto_u) / area)
+
+
+def pode_ir_atras(tipo: str, props: dict) -> tuple[bool, str]:
+    """`profundidade: atras` so para a PALAVRA GIGANTE: titulo de uma palavra
+    (sem subtexto nem kicker). Tudo o mais (cartao, lista, manchete, contador
+    com sufixo, checklist, icone, imagem, 3D) precisa ser lido inteiro."""
+    if tipo != "titulo":
+        return False, "so um titulo de UMA palavra gigante pode ficar atras da pessoa; %s precisa ser lido inteiro" % tipo
+    texto = str(props.get("texto") or "").replace("*", "").strip()
+    if not texto or len(texto.split()) != 1:
+        return False, "atras da pessoa so cabe UMA palavra (veio '%s'); use so a palavra forte ou deixe na frente" % texto[:40]
+    if str(props.get("subtexto") or "").strip() or str(props.get("kicker") or "").strip():
+        return False, "atras da pessoa nao leva subtexto nem kicker"
+    return True, ""
+
+
+def _tam_motion(tipo: str, props: dict | None = None) -> tuple[float, float]:
+    """(w, h) em fracao do quadro de um motion, pelo catalogo; `largura_frac`
+    das props vence a largura padrao (card_noticia lateral, checklist)."""
+    import motion_lib
+    try:
+        w, h = motion_lib.tam(tipo)
+    except ValueError:
+        w, h = 0.6, 0.15
+    lf = (props or {}).get("largura_frac")
+    if isinstance(lf, (int, float)) and 0.05 <= float(lf) <= 1.0:
+        w = float(lf)
+    # variantes do cartao de noticia com outra altura (medido nas folhas de
+    # 12/10/2026: o `print` com imagem passava da faixa de cima)
+    var = (props or {}).get("variante")
+    if tipo == "card_noticia" and var == "print":
+        h = 0.42
+    elif tipo == "card_noticia" and var == "lateral":
+        h = 0.5
+    elif tipo == "card_noticia" and var == "tela_cheia":
+        w, h = 1.0, 1.0
+    return w, h
+
+
 def posicionar(ctx: dict, p: dict, t0: float, t1: float, w: float, h: float,
-               preferido=None, forcar: bool = False, ignorar: str | None = None) -> dict:
+               preferido=None, forcar: bool = False, ignorar: str | None = None,
+               ignorar_rosto: bool = False, cobrir: bool = False) -> dict:
     """Layout inteligente para uma camada nova de w x h (fracao), entre t0 e
     t1: rosto (trilha, se houver), legenda, areas seguras e as outras
     camadas. Devolve o dict de arranjo.encaixar + `nota` em portugues para
@@ -868,6 +970,10 @@ def posicionar(ctx: dict, p: dict, t0: float, t1: float, w: float, h: float,
     # margem de 4%: a uniao de 3-5 s de rosto que se mexe ja e generosa; com
     # 8% nao sobrava "acima da cabeca" em 9:16 e tudo ia para o lado
     caixa_rosto = _rosto.uniao(trilha, t0, t1, margem=0.04) if trilha else None
+    if ignorar_rosto:
+        # camada ATRAS da pessoa: pode cruzar o rosto (a pessoa fica por cima);
+        # legenda, areas seguras e outras camadas continuam valendo
+        caixa_rosto = None
     preset = None
     try:
         preset = ctx["preset_legenda"]() if ctx.get("preset_legenda") else None
@@ -876,17 +982,40 @@ def posicionar(ctx: dict, p: dict, t0: float, t1: float, w: float, h: float,
     legenda = arranjo.caixa_legenda(preset, (larg, alt)) if (p.get("legenda") or {}).get("ativa", True) else None
     r = arranjo.encaixar(w, h, tela=(larg, alt), rosto=caixa_rosto, legenda=legenda,
                          ocupadas=ocupadas_em(p, t0, t1, ignorar, larg, alt),
-                         preferido=preferido, forcar=forcar)
+                         preferido=preferido, forcar=forcar, sem_rosto=ignorar_rosto, cobrir=cobrir)
     notas = []
-    if r.get("rosto_suposto"):
+    if ignorar_rosto:
+        notas.append("camada atras da pessoa: pode cruzar o rosto, a pessoa fica por cima")
+    if r.get("rosto_suposto") and not ignorar_rosto:
         notas.append("sem trilha de rosto: supus a pessoa no meio")
+    if preferido and r["regiao"] != "preferido" and r["modo"] in ("livre", "reduzido"):
+        notas.append("a posicao pedida tapava o rosto/legenda; movi para %s" % r["regiao"])
     if r["modo"] == "reduzido":
         notas.append("reduzido a %d%% para nao tapar o rosto nem a legenda" % int(r["escala"] * 100))
-    elif r["modo"] == "sem_espaco":
-        notas.append("NAO ha espaco livre nesse trecho: ficou no terco de cima, reduzido; "
-                     "considere um destaque breve (1,5-3 s) ou outro trecho")
-    elif r["regiao"] != "preferido" and preferido:
-        notas.append("a posicao pedida tapava o rosto/legenda; movi para %s" % r["regiao"])
+    elif r["modo"] in ("tela_dividida", "cobrir"):
+        # A composicao muda de estado (motor/divisao.py): a pessoa vai para a
+        # faixa de baixo e o elemento para a de cima. A divisao e gravada no
+        # projeto AQUI, e o chamador poe `divisao: id` na camada.
+        import divisao as _dv
+        td = {**{"cor": _dv.COR_PADRAO, "altura": 0.4, "usa_cenario": False}, **(p.get("tela_dividida") or {})}
+        cen = None
+        if td.get("usa_cenario") and (p.get("fundo") or {}).get("modo") == "cenario":
+            cen = (p.get("fundo") or {}).get("cenario_id")
+        divs, d = _dv.criar_ou_juntar(p.get("divisoes"), t0, t1, r["altura"], cor=td.get("cor"), cenario=cen)
+        enq = _dv.enquadramento(d["altura"], caixa_rosto if trilha else None)
+        d["oy"] = enq["oy"]
+        d["y_pct_legenda"] = _dv.y_pct_legenda(d["altura"], caixa_rosto if trilha else None, enq)
+        if r["modo"] == "tela_dividida":
+            r["x"], r["y"] = _dv.centro_elemento(d["altura"])
+        p["divisoes"] = divs
+        ctx["aplicar"]({"divisoes": divs})
+        r["divisao"] = d["id"]
+        r["patch_divisoes"] = divs
+        notas.append("nao cabia inteiro acima da cabeca: TELA DIVIDIDA de %.1f a %.1f s (faixa de cima %d%%, "
+                     "a pessoa vai para a faixa de baixo e a legenda para a divisa)"
+                     % (float(d["t0"]), float(d["t1"]), int(round(d["altura"] * 100)))
+                     if r["modo"] == "tela_dividida" else
+                     "COBRE a tela de %.1f a %.1f s (a pessoa some)" % (float(d["t0"]), float(d["t1"])))
     r["nota"] = "; ".join(notas)
     return r
 
@@ -900,90 +1029,103 @@ def _adicionar_motion(args: dict, p: dict, dur: float, ctx: dict) -> tuple[str, 
     portugues e NADA e gravado -- o modelo escolhe outro caminho.
     """
     import cofre
+    import motion_lib
     import remotion
     tipo = str(args.get("tipo") or "")
-    if tipo not in remotion.TIPOS:
-        raise ErroFerramenta("tipo de motion '%s' nao existe; use %s" % (tipo, ", ".join(remotion.TIPOS)))
+    if tipo not in motion_lib.TIPOS:
+        raise ErroFerramenta("tipo de motion '%s' nao existe; use %s" % (tipo, ", ".join(motion_lib.TIPOS)))
     t0 = _faixa(args.get("t0"), 0, dur or 1e6)
     t1 = _faixa(args.get("t1"), 0, dur or 1e6)
-    if t0 is None or t1 is None or t1 - t0 < 1.0:
-        raise ErroFerramenta("tempos invalidos: t0=%r t1=%r. O motion precisa durar pelo menos "
-                             "1 s e caber nos %.1fs do video." % (t0, t1, dur))
+    minimo = 0.4 if tipo == "transicao" else 1.0
+    if t0 is None or t1 is None or t1 - t0 < minimo:
+        raise ErroFerramenta("tempos invalidos: t0=%r t1=%r. O %s precisa durar pelo menos %.1f s e caber "
+                             "nos %.1fs do video." % (t0, t1, tipo, minimo, dur))
     if t1 - t0 > 30:
         raise ErroFerramenta("motion de %.0f s e longo demais (maximo 30 s): divida em dois." % (t1 - t0))
-    larg, alt = {"16:9": (1920, 1080), "1:1": (1080, 1080)}.get(p.get("formato") or "9:16", (1080, 1920))
-    fps = int(float((p.get("video") or {}).get("fps") or 30)) or 30
-    fps = min(60, max(24, fps))
-    y_padrao = {"lower_third": 0.86, "card": 0.5}.get(tipo, 0.3)
-    tam_mo = {"titulo": (0.9, 0.18), "lower_third": (0.6, 0.12), "contador": (0.7, 0.2),
-              "card": (0.86, 0.22), "checklist": (0.8, 0.32)}[tipo]
+    pedido = dict(args, t0=t0, t1=t1)
+    img = str(pedido.get("imagem") or "")
+    if img and not img.startswith("data:") and not Path(img).is_absolute():
+        pedido["imagem"] = str(ctx["pasta"] / "midia" / img)       # arquivo do projeto -> motion_lib converte
+    try:
+        props = motion_lib.validar(tipo, pedido, p)                  # tema + motion_padrao + limites
+    except ValueError as e:
+        raise ErroFerramenta(str(e))
+    tam_mo = _tam_motion(tipo, props)
+    y_padrao = motion_lib.TIPOS[tipo]["y_padrao"]
     pref = (args.get("x"), args.get("y"))
     pref = (float(pref[0]), float(pref[1])) if all(isinstance(v, (int, float)) for v in pref) else None
-    if tipo == "lower_third" and pref is None:
-        pref = (0.5, y_padrao)          # lower third vive embaixo por definicao
-    arr = posicionar(ctx, p, t0, t1, tam_mo[0], tam_mo[1], preferido=pref,
-                     forcar=bool(args.get("forcar_posicao")) or tipo == "lower_third")
-    props = {"largura": larg, "altura": alt, "segundos": round(t1 - t0, 3), "fps": fps,
-             "x": arr["x"], "y": arr["y"],
-             # padroes do tema/modelo aplicado: cores e fonte da identidade
-             "cor": _hex(args.get("cor"), _hex((p.get("tema") or {}).get("cor"), "FFFFFF")),
-             "corDestaque": _hex(args.get("cor_destaque"), _hex((p.get("tema") or {}).get("cor_destaque"), "FFD400")),
-             "fonte": str(args.get("fonte") or ((p.get("motion_padrao") or {}).get(tipo) or {}).get("fonte")
-                          or (p.get("tema") or {}).get("fonte") or "Montserrat ExtraBold"),
-             "escala": _faixa(args.get("escala"), 0.3, 2.5, float, 1.0),
-             "rot": 0.0}
-    for k_, v_ in (((p.get("motion_padrao") or {}).get(tipo) or {}).items()):
-        if k_ not in ("fonte", "entrada") and isinstance(v_, (str, int, float, bool)) and k_ not in props:
-            props[k_] = v_
-    if tipo == "titulo":
-        texto = str(args.get("texto") or "").strip()
-        if not texto:
-            raise ErroFerramenta("titulo precisa de `texto`")
-        props.update(texto=texto[:60], subtexto=str(args.get("subtexto") or "")[:60],
-                     entrada=args.get("entrada") if args.get("entrada") in ("pop", "subir", "digitar")
-                     else (((p.get("motion_padrao") or {}).get("titulo") or {}).get("entrada") or "pop"))
-    elif tipo == "lower_third":
-        nome_ = str(args.get("nome") or args.get("texto") or "").strip()
-        if not nome_:
-            raise ErroFerramenta("lower_third precisa de `nome`")
-        props.update(nome=nome_[:40], cargo=str(args.get("cargo") or args.get("subtexto") or "")[:50])
-    elif tipo == "checklist":
-        itens = []
-        for it in (args.get("itens") or []):
-            if isinstance(it, dict) and str(it.get("texto") or "").strip():
-                try:
-                    t_ = max(0.0, float(it.get("t") or 0))
-                except (TypeError, ValueError):
-                    t_ = 0.0
-                itens.append({"texto": str(it["texto"]).strip()[:40], "t": round(min(t_, t1 - t0), 2)})
-        if not itens:
-            raise ErroFerramenta("checklist precisa de `itens`: [{texto, t}], t em segundos desde o inicio")
-        props.update(itens=itens[:8], titulo=str(args.get("titulo") or "")[:30])
-    elif tipo == "contador":
-        try:
-            de, ate = float(args.get("de", 0)), float(args.get("ate"))
-        except (TypeError, ValueError):
-            raise ErroFerramenta("contador precisa de `ate` (e opcionalmente `de`) numericos")
-        props.update(de=de, ate=ate, prefixo=str(args.get("prefixo") or "")[:12],
-                     sufixo=str(args.get("sufixo") or "")[:24], legenda=str(args.get("legenda") or "")[:60],
-                     decimais=0 if float(ate).is_integer() and float(de).is_integer() else 1)
-    elif tipo == "card":
-        texto = str(args.get("texto") or "").strip()
-        if not texto:
-            raise ErroFerramenta("card precisa de `texto`")
-        props.update(texto=texto[:220], titulo=str(args.get("titulo") or "")[:40],
-                     rodape=str(args.get("rodape") or args.get("subtexto") or "")[:60])
+    # so o lower third (vive embaixo por definicao), a transicao e o cartao em
+    # tela cheia pulam o layout; o cartao `lateral` passa por ele como os
+    # outros (nas folhas de 12/10/2026 ele caia em cima do rosto)
+    fixo = tipo in ("lower_third", "transicao") or props.get("variante") == "tela_cheia"
+    if pref is None and (fixo or props.get("variante") == "lateral"):
+        pref = (props["x"], props["y"]) if tipo != "lower_third" else (0.5, y_padrao)
+    # "atras da pessoa" so para a palavra gigante (decisao da cliente,
+    # 2026-10-11): texto de UMA palavra, maior que a cabeca -- a cabeca
+    # cobrir um pedaco e efeito e continua legivel. Qualquer outra camada
+    # pedindo atras e recusada com motivo e segue o layout normal (acima da
+    # cabeca -> tela dividida).
+    atras = args.get("profundidade") in ("atras", "fundo")
+    recusa_atras = ""
+    if atras:
+        ok_atras, motivo = pode_ir_atras(tipo, props)
+        if ok_atras:
+            props["escala"] = max(float(props.get("escala") or 1.0), ESCALA_PALAVRA_GIGANTE)
+        else:
+            atras = False
+            args = {k: v for k, v in args.items() if k != "profundidade"}
+            recusa_atras = "profundidade atras recusada: %s; " % motivo
+    arr = ({"x": 0.5, "y": 0.5, "escala": 1.0, "nota": ""} if tipo == "transicao" else
+           posicionar(ctx, p, t0, t1, tam_mo[0], tam_mo[1] * float(props.get("escala") or 1.0), preferido=pref,
+                      forcar=bool(args.get("forcar_posicao")) or fixo, ignorar_rosto=atras,
+                      cobrir=bool(args.get("cobrir")) or props.get("variante") == "tela_cheia"))
+    if atras and arr.get("modo") in ("tela_dividida", "cobrir"):
+        # nao sobrou lugar nem atras (outra camada no trecho): a palavra vai
+        # para a faixa de cima como as outras -- la nao ha pessoa para ficar atras
+        atras = False
+        args = {k: v for k, v in args.items() if k != "profundidade"}
+    if atras:
+        # a palavra gigante so fica atras se continuar LEGIVEL: a cabeca pode
+        # cobrir um pedaco, nao a palavra inteira (enquadramento fechado)
+        visivel = _fracao_visivel_atras(ctx, p, t0, t1, arr, tam_mo, float(props.get("escala") or 1.0))
+        if visivel < VISIVEL_MINIMO_ATRAS:
+            atras = False
+            args = {k: v for k, v in args.items() if k != "profundidade"}
+            recusa_atras = ("profundidade atras recusada: a cabeca cobriria %d%% da palavra neste enquadramento; "
+                            % int(round(100 * (1 - visivel)))) + recusa_atras
+            arr = posicionar(ctx, p, t0, t1, tam_mo[0], tam_mo[1] * float(props.get("escala") or 1.0), preferido=pref,
+                             forcar=bool(args.get("forcar_posicao")) or fixo,
+                             cobrir=bool(args.get("cobrir")) or props.get("variante") == "tela_cheia")
+    if recusa_atras:
+        arr["nota"] = recusa_atras + (arr.get("nota") or "")
+    if arr.get("modo") == "tela_dividida" and arr.get("altura"):
+        # o elemento tem de caber na faixa de cima (altura maxima 50%): o
+        # cartao `print` com imagem passava dela nas folhas de 12/10/2026.
+        # Encolhe ate 80% (abaixo disso e erro de layout, nao solucao).
+        import divisao as _dv2
+        cabe = float(arr["altura"]) - 2 * _dv2.FOLGA_ELEMENTO
+        alt_el = tam_mo[1] * float(props.get("escala") or 1.0)
+        if alt_el > cabe:
+            esc = max(0.8, round(float(props.get("escala") or 1.0) * cabe / alt_el, 3))
+            props["escala"] = esc
+            arr["nota"] = (arr.get("nota") or "") + "; escala %.2f (era %.2f) para caber na faixa de cima" % (
+                esc, float(props.get("escala") or 1.0) if esc == float(props.get("escala") or 1.0) else alt_el / tam_mo[1])
+    props["x"], props["y"] = arr["x"], arr["y"]
     if not remotion.disponivel():
         raise ErroFerramenta("%s Use adicionar_elemento ou cartao_manchete no lugar."
                              % remotion.estado()["motivo"])
     pasta = ctx["pasta"]
-    nome_arq = remotion.novo_nome(tipo)
+    nome_arq = remotion.novo_nome(tipo, props)                       # deterministico: mesmas props, mesmo nome
     usados = [int(m.group(1)) for e in (p.get("motion") or [])
               if (m := re.match(r"mo(\d+)$", str(e.get("id") or "")))]
     novo = {"id": "mo%d" % ((max(usados) + 1) if usados else 1), "tipo": tipo,
             "t0": round(t0, 2), "t1": round(t1, 2), "arquivo": nome_arq, "estado": "fila",
-            "props": props, "x": arr["x"], "y": arr["y"], "erro": None}
+            "props": props, "x": arr["x"], "y": arr["y"], "erro": None,
+            **({"profundidade": "atras"} if atras else {}),
+            **({"divisao": arr["divisao"]} if arr.get("divisao") else {})}
     patch = {"motion": (p.get("motion") or []) + [novo]}
+    if arr.get("patch_divisoes") is not None:
+        patch["divisoes"] = arr["patch_divisoes"]
     ctx["aplicar"](patch)
     # a fila grava `ok`/`falhou` no project.json quando terminar (app.py)
     pid = str(p.get("id") or pasta.name)
@@ -999,7 +1141,7 @@ MUTAM = frozenset((
     "aplicar_estilo_legenda", "editar_texto_legenda", "destacar_palavra",
     "adicionar_elemento", "remover_elemento", "definir_formato",
     "adicionar_motion", "remover_motion",
-    "trocar_fundo", "aplicar_marca_dagua", "configurar_audio",
+    "trocar_fundo", "trocar_cenario", "aplicar_marca_dagua", "configurar_audio",
     "configurar_zoom", "zoom_em_trecho", "trecho_preto_e_branco", "cortar_silencios",
     "remover_trecho", "editar_automaticamente", "escolher_versao",
     "ajustar_camada", "apagar_camada", "duplicar_camada", "limpar_camadas",
@@ -1048,6 +1190,13 @@ def executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
         return _executar(nome, args, ctx)
     _anotar(ctx, ctx["projeto"](), inicio=True)
     r = _executar(nome, args, ctx)
+    # divisao sem camada (camada apagada/limpa): some junto
+    import divisao as _dv
+    novas = _dv.podar(ctx["projeto"]())
+    if novas is not None:
+        ctx["aplicar"]({"divisoes": novas})
+        resumo, patch = r
+        r = (resumo, {**patch, "divisoes": novas})
     _anotar(ctx, ctx["projeto"]())
     return r
 
@@ -1115,6 +1264,7 @@ def _executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
             "transcrito": bool(ctx["palavras"]()),
             "modelo": p.get("modelo"),
             "regras_modelo": p.get("regras_modelo") or "",
+            "divisoes": p.get("divisoes") or [],
             "cadencia": p.get("cadencia") or {},
         }, ensure_ascii=False), {})
 
@@ -1224,8 +1374,11 @@ def _executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
                 "x": arr["x"], "y": arr["y"],
                 "cor": _hex(args.get("cor"), tema.get("cor_destaque") or "FFE600"),
                 "tamanho": int(round(tam * arr["escala"])),
-                **({k: anim_pad[k] for k in ("entrada", "saida") if anim_pad.get(k)})}
+                **({k: anim_pad[k] for k in ("entrada", "saida") if anim_pad.get(k)}),
+                **({"divisao": arr["divisao"]} if arr.get("divisao") else {})}
         patch = {"elementos": (p.get("elementos") or []) + [novo]}
+        if arr.get("patch_divisoes") is not None:
+            patch["divisoes"] = arr["patch_divisoes"]
         ctx["aplicar"](patch)
         return ("icone %s de %.1fs a %.1fs em (%.2f, %.2f)%s" % (
             icone, t0, t1, arr["x"], arr["y"], (" -- " + arr["nota"]) if arr["nota"] else ""), patch)
@@ -1285,6 +1438,29 @@ def _executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
         patch = {"fundo": f}
         ctx["aplicar"](patch)
         return ("fundo: %s" % modo, patch)
+
+    if nome == "trocar_cenario":
+        import cenarios
+        if args.get("remover"):
+            patch = cenarios.remover(p)
+            ctx["aplicar"](patch)
+            return ("cenario removido: fundo original de volta", patch)
+        cid = str(args.get("cenario") or "").strip()
+        if not cid:
+            raise ErroFerramenta("diga qual cenario: um id da biblioteca (%s) ou um arquivo de midia/"
+                                 % ", ".join(_ids_cenarios()))
+        try:
+            patch = cenarios.aplicar(p, cid, desfoque=args.get("desfoque"), sombra=args.get("sombra"),
+                                     color_match=args.get("color_match"), escala=args.get("escala"),
+                                     pos_x=args.get("pos_x"), pos_y=args.get("pos_y"),
+                                     encaixe=args.get("encaixe"), pasta_projeto=ctx["pasta"])
+        except ValueError as e:
+            raise ErroFerramenta(str(e))
+        ctx["aplicar"](patch)
+        f = patch.get("fundo") or {}
+        return ("cenario %s atras da pessoa (desfoque %s px, sombra %s, ajuste de cor %s); a exportacao vai "
+                "recortar a pessoa" % (f.get("cenario_id") or f.get("arquivo"), f.get("desfoque"),
+                                      f.get("sombra"), f.get("color_match")), patch)
 
     if nome == "aplicar_marca_dagua":
         m = {"ativa": bool(args.get("ativa"))}
@@ -1498,7 +1674,20 @@ def _executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
                 t = _faixa(args.get("t"), 0, dur or 1e6)
                 if t is None:
                     raise ErroFerramenta("t invalido (0 a %.1f s)" % dur)
+                pendentes = _esperar_motion_em(p, float(t), ctx)
+                p = ctx["projeto"]()
                 rel = camadas.relatorio_quadro(p, ctx, float(t))
+                if pendentes:
+                    rel["aviso"] = ("estes motion ainda estavam renderizando e NAO aparecem no quadro: %s; "
+                                    "confira de novo daqui a pouco" % ", ".join(pendentes))
+                reprovado = [c for c in rel.get("conflitos") or [] if c.get("tipo") == "cobre_rosto"]
+                if reprovado and ctx.get("quadro"):
+                    png = ctx["quadro"](float(t))
+                    ctx["anexo_imagem"] = str(png)
+                    raise ErroFerramenta(
+                        "REPROVADO: informacao sobre o rosto -- %s. Imagem: %s. Mova a camada (acima da cabeca ou "
+                        "tela dividida), encurte o trecho ou troque o instante; nao de o quadro como pronto."
+                        % ("; ".join(c["texto"] for c in reprovado), png))
                 if not ctx.get("quadro"):
                     raise ErroFerramenta("conferir_quadro nao esta disponivel neste contexto")
                 png = ctx["quadro"](float(t))
@@ -1509,6 +1698,12 @@ def _executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
         except camadas.ErroCamada as e:
             raise ErroFerramenta(str(e))
 
+    if nome == "aplicar_modelo":
+        import remotion
+        bloq = getattr(remotion, "bloqueio", lambda: None)()
+        if bloq:
+            raise ErroFerramenta(bloq)
+
     if nome in ("listar_modelos", "aplicar_modelo", "salvar_modelo", "apagar_modelo"):
         import modelos
         try:
@@ -1517,7 +1712,31 @@ def _executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
             if nome == "aplicar_modelo":
                 md = modelos.achar(str(args.get("nome") or ""))
                 resumo, patch = modelos.aplicar(p, md, Path(ctx["pasta"]) if ctx.get("pasta") else None)
-                ctx["aplicar"](patch)
+                p = ctx["aplicar"](patch) or ctx["projeto"]()
+                ab = md.get("abertura") or {}
+                if ab.get("tipo") == "motion" and isinstance(ab.get("motion"), dict):
+                    # abertura premium (ex.: URGENTE): um motion da biblioteca
+                    # nos primeiros segundos, travado, com origem "abertura"
+                    import remotion
+                    dur = float((p.get("video") or {}).get("duracao") or 0)
+                    # a abertura passa pelo layout como tudo (nada em cima do
+                    # rosto); a palavra gigante (URGENTE) pode ir atras da pessoa
+                    pedido = {**ab["motion"], "t0": float(ab.get("t0") or 0.0),
+                              "t1": min(float(ab.get("t1") or 2.5), dur or 2.5),
+                              "x": 0.5, "y": float(ab.get("y") or 0.13)}
+                    if remotion.disponivel():
+                        try:
+                            r_mo, patch_mo = _adicionar_motion(pedido, p, dur, ctx)
+                            itens = [({**m, "origem": "abertura", "travado": True} if m is patch_mo["motion"][-1] else m)
+                                     for m in patch_mo["motion"]]
+                            ctx["aplicar"]({"motion": itens})
+                            patch = {**patch, "motion": itens}
+                            resumo += " Abertura: " + r_mo
+                        except ErroFerramenta as e:
+                            resumo += " (abertura nao entrou: %s)" % e
+                    else:
+                        resumo += " (abertura '%s' nao entrou: %s)" % (
+                            ab["motion"].get("texto") or ab["motion"].get("tipo"), remotion.estado()["motivo"])
                 return (resumo, patch)
             if nome == "salvar_modelo":
                 d = modelos.salvar(p, str(args.get("nome") or ""), str(args.get("descricao") or ""))
@@ -1617,6 +1836,12 @@ def _executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
                 % (", ".join(mudou), volta), dict(alvo))
 
     # ---------------------------------------------------------- tarefas ---
+    if nome in ("editar_automaticamente", "gerar_tres_versoes", "aplicar_modelo"):
+        import remotion
+        bloq = getattr(remotion, "bloqueio", lambda: None)()
+        if bloq:
+            raise ErroFerramenta(bloq)
+
     if nome == "editar_automaticamente":
         pal = ctx["palavras"]()
         if not pal:
@@ -1627,9 +1852,17 @@ def _executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
             return (ctx["tarefa"]("fazer_tudo", {}), {})
         r = ia_edicao.planejar(p, pal)
         patch = ia_edicao.plano_para_projeto(r["plano"], p)
+        nota = ""
+        if p.get("modelo") and "legenda" in patch:
+            # Com um modelo aplicado, a identidade (legenda, cores) e do
+            # modelo: o plano da IA so entra com cortes, zoom e audio. Visto
+            # na rodada real de 11/10/2026: o automatico trocava a legenda
+            # do Noticia Urgente por outra e o agente tinha de desfazer.
+            patch.pop("legenda", None)
+            nota = "\n- legenda e cores mantidas do modelo %s" % p["modelo"]
         ctx["aplicar"](patch)
         return ((r.get("resumo") or "edicao automatica aplicada")
-                + "\n" + "\n".join("- " + x for x in r["entendido"]), patch)
+                + "\n" + "\n".join("- " + x for x in r["entendido"]) + nota, patch)
 
     if nome in ("gerar_tres_versoes", "escolher_versao", "exportar"):
         return ctx["tarefa"](nome, args), {}

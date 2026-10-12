@@ -44,6 +44,19 @@ COMANDOS = [
     "Desfaz o último",
 ]
 
+# Aceitacao da Etapa 4 (Remotion obrigatorio, elementos premium, texto atras
+# da pessoa, troca de cenario): `--lista etapa4`. Roda noutra base
+# (_tmp/base_etapa4) para nao misturar com os 10 comandos.
+COMANDOS_ETAPA4 = [
+    "Aplica o modelo Notícia Urgente e edita no automático",
+    "Aplica o modelo Reels Dinâmico e edita no automático",
+    "Aplica o modelo Estúdio Roxo e edita no automático",
+    "Pesquisa uma notícia real sobre a saidinha de outubro de 2026 e coloca o card da notícia quando eu falar disso",
+    "Coloca o título atrás da minha cabeça",
+    "Coloca um escritório atrás de mim",
+]
+LISTAS = {"dez": COMANDOS, "etapa4": COMANDOS_ETAPA4}
+
 
 def preparar_base(limpar: bool) -> None:
     if limpar and BASE.exists():
@@ -58,6 +71,20 @@ def preparar_base(limpar: bool) -> None:
     if not cache.exists() and (BASE_REAL / "Cache" / "projetos" / PID).exists():
         shutil.copytree(BASE_REAL / "Cache" / "projetos" / PID, cache)
     REL.mkdir(parents=True, exist_ok=True)
+
+
+def esperar_fila(limite_s: int = 600) -> float:
+    """Os motion renderizam em segundo plano: espera a fila esvaziar antes de
+    compor os quadros, senao o quadro sai sem o que o agente inseriu."""
+    import remotion
+    t0 = time.time()
+    while time.time() - t0 < limite_s:
+        r = remotion.FILA.resumo()
+        if not r["na_fila"] and not r["renderizando"]:
+            return time.time() - t0
+        time.sleep(1.0)
+    print("   AVISO: fila de motion nao esvaziou em %d s" % limite_s, flush=True)
+    return time.time() - t0
 
 
 def instantes_mexidos(antes: dict, depois: dict) -> list[float]:
@@ -81,6 +108,10 @@ def instantes_mexidos(antes: dict, depois: dict) -> list[float]:
         ts.append((float(tr[0][0]) + float(tr[0][1])) / 2 if tr else 3.0)
     if json.dumps(antes.get("legenda"), sort_keys=True) != json.dumps(depois.get("legenda"), sort_keys=True):
         ts.append(3.0)
+    for campo in ("fundo", "cenario", "auto"):
+        if json.dumps(antes.get(campo), sort_keys=True) != json.dumps(depois.get(campo), sort_keys=True):
+            dur = float((depois.get("video") or {}).get("duracao") or 10)
+            ts += [3.0, round(dur * 0.5, 2)]
     fora = []
     for t in sorted(ts):
         if not fora or abs(t - fora[-1]) > 0.5:
@@ -111,6 +142,7 @@ async def rodar_comando(app, sessao, ferramentas, i: int, cmd: str) -> dict:
                 respostas[q.get("question", "?")] = (ops[0].get("label") if ops else "sim")
             loop.call_later(0.5, sessao.responder, PID, respostas)
     seg = time.time() - t0
+    seg_fila = esperar_fila()
     depois = json.loads(pj.read_text(encoding="utf-8"))
     (REL / ("c%02d_depois.json" % i)).write_text(json.dumps(depois, ensure_ascii=False, indent=1), encoding="utf-8")
     mudou = ferramentas._mudou(ferramentas._estado(antes), ferramentas._estado(depois))
@@ -135,7 +167,10 @@ async def rodar_comando(app, sessao, ferramentas, i: int, cmd: str) -> dict:
         quadros.append(par)
     fim = next((e for e in eventos if e.get("tipo") == "fim"), {})
     return {
-        "n": i, "comando": cmd, "segundos": round(seg, 1), "texto": texto.strip(),
+        "n": i, "comando": cmd, "segundos": round(seg, 1), "segundos_fila_motion": round(seg_fila, 1),
+        "motion_nao_pronto": [{"id": m.get("id"), "tipo": m.get("tipo"), "estado": m.get("estado"), "erro": m.get("erro")}
+                              for m in (depois.get("motion") or []) if m.get("estado") != "ok"],
+        "texto": texto.strip(),
         "acoes": [{"ferramenta": e.get("ferramenta"), "args": e.get("args"), "resumo": e.get("resumo")}
                   for e in eventos if e.get("tipo") == "acao"],
         "avisos": [e.get("texto") for e in eventos if e.get("tipo") == "aviso"],
@@ -165,6 +200,7 @@ def rodar_comando_chat(app, chat_ia, ferramentas, i: int, cmd: str) -> dict:
         if ev.get("tipo") == "texto":
             texto += ev.get("delta", "")
     seg = time.time() - t0
+    seg_fila = esperar_fila()
     depois = json.loads(pj.read_text(encoding="utf-8"))
     (REL / ("chat_c%02d_depois.json" % i)).write_text(json.dumps(depois, ensure_ascii=False, indent=1), encoding="utf-8")
     mudou = ferramentas._mudou(ferramentas._estado(antes), ferramentas._estado(depois))
@@ -187,7 +223,8 @@ def rodar_comando_chat(app, chat_ia, ferramentas, i: int, cmd: str) -> dict:
         quadros.append(par)
     fim = next((e for e in eventos if e.get("tipo") == "fim"), {})
     return {
-        "n": i, "comando": cmd, "modo": "chat", "segundos": round(seg, 1), "texto": texto.strip(),
+        "n": i, "comando": cmd, "modo": "chat", "segundos": round(seg, 1), "segundos_fila_motion": round(seg_fila, 1),
+        "texto": texto.strip(),
         "acoes": [{"ferramenta": e.get("ferramenta"), "args": e.get("args"), "resumo": e.get("resumo")}
                   for e in eventos if e.get("tipo") == "acao"],
         "avisos": [e.get("texto") for e in eventos if e.get("tipo") == "aviso"],
@@ -212,8 +249,10 @@ def escrever_relatorio(resultados: list[dict], arquivo: str = "relatorio.md",
         anterior = acum if acum >= anterior else anterior + acum
         total = anterior
         linhas.append("\n## %d. %s\n" % (r["n"], r["comando"]))
-        linhas.append("- tempo: %.0f s · custo: US$ %.2f (acumulado %.2f) · turnos: %s · ações: %d" % (
-            r["segundos"], custo, acum, uso.get("turnos"), len(r["acoes"])))
+        linhas.append("- tempo: %.0f s (+ %.0f s de fila de render) · custo: US$ %.2f (acumulado %.2f) · turnos: %s · ações: %d" % (
+            r["segundos"], r.get("segundos_fila_motion") or 0, custo, acum, uso.get("turnos"), len(r["acoes"])))
+        for m in r.get("motion_nao_pronto") or []:
+            linhas.append("- MOTION NÃO FICOU PRONTO: %s %s (%s) %s" % (m["id"], m["tipo"], m["estado"], m.get("erro") or ""))
         for a in r["acoes"]:
             linhas.append("- `%s` %s → %s" % (a["ferramenta"], json.dumps(a["args"], ensure_ascii=False)[:160],
                                              (a.get("resumo") or "")[:200]))
@@ -240,7 +279,13 @@ def main() -> None:
     ap.add_argument("--continuar", action="store_true", help="nao recria a base")
     ap.add_argument("--relatorio", action="store_true", help="so reescreve o relatorio a partir de resultados.json")
     ap.add_argument("--chat", action="store_true", help="roda pelo chat Rapido em vez do Editar com IA")
+    ap.add_argument("--lista", default="dez", choices=sorted(LISTAS), help="qual lista de comandos")
     a = ap.parse_args()
+    global BASE, REL, COMANDOS
+    COMANDOS = LISTAS[a.lista]
+    if a.lista != "dez":
+        BASE = RAIZ / "_tmp" / ("base_" + a.lista)
+        REL = BASE / "relatorio"
     if a.relatorio:
         escrever_relatorio(json.loads((REL / "relatorio.json").read_text(encoding="utf-8")))
         print("relatorio reescrito")
@@ -256,6 +301,8 @@ def main() -> None:
     resultados = []
     arquivo = "chat_relatorio.md" if a.chat else "relatorio.md"
     titulo = "Os comandos pelo chat Rapido com a API real" if a.chat else "Os 10 comandos com a API real"
+    if a.lista == "etapa4":
+        titulo = "Aceitacao da Etapa 4 com a API real" + (" (chat Rapido)" if a.chat else " (Editar com IA)")
     if (REL / arquivo.replace(".md", ".json")).exists() and a.continuar:
         resultados = json.loads((REL / arquivo.replace(".md", ".json")).read_text(encoding="utf-8"))
         resultados = [r for r in resultados if r["n"] not in quais]

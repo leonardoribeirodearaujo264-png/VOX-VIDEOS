@@ -1,84 +1,106 @@
 {
- "nome": "Explicativo",
- "descricao": "Passos numerados (1, 2, 3) em cards, contador, setas e destaques nos termos técnicos.",
- "legenda": {
-  "estilo": "03-box",
-  "ajustes": {
-   "cor_destaque": "4FC3F7"
-  }
- },
- "marca": {
-  "estilo": "pilula",
-  "cor": "FFFFFF",
-  "cor_fundo": "0B2A3A",
-  "fonte": "Poppins",
-  "opacidade": 0.85
- },
- "tema": {
-  "cor": "FFFFFF",
-  "cor_destaque": "4FC3F7",
-  "fonte": "Poppins Bold"
- },
- "fundo": {
-  "modo": "nenhum"
- },
- "auto": {
-  "zoom_dinamico": true,
-  "zoom_intensidade": 1.05,
-  "remover_silencios": true,
-  "silencio_minimo": 0.6
- },
- "animacao": {
-  "icone": {
-   "entrada": {
-    "tipo": "deslizar_esq",
-    "dur": 0.35,
-    "ease": "suave"
-   },
-   "saida": {
-    "tipo": "aparecer",
-    "dur": 0.3,
-    "ease": "suave"
-   }
+  "nome": "Explicativo",
+  "descricao": "Passos numerados: título com kicker PASSO 1, 2, 3 em caixa, checklist que acende, contador em vidro, seta desenhada à mão nos termos técnicos, slide nos cortes.",
+  "legenda": {
+    "estilo": "03-box",
+    "ajustes": {
+      "cor_destaque": "4FC3F7"
+    }
   },
-  "imagem": {
-   "entrada": {
-    "tipo": "deslizar_esq",
-    "dur": 0.4,
-    "ease": "suave"
-   },
-   "saida": {
-    "tipo": "aparecer",
-    "dur": 0.3,
-    "ease": "suave"
-   }
-  }
- },
- "motion_padrao": {
-  "titulo": {
-   "fonte": "Poppins Bold",
-   "entrada": "subir"
+  "marca": {
+    "estilo": "pilula",
+    "cor": "FFFFFF",
+    "cor_fundo": "0B2A3A",
+    "fonte": "Poppins",
+    "opacidade": 0.85
   },
-  "card": {
-   "corCaixa": "0B2A3A"
+  "tema": {
+    "cor": "FFFFFF",
+    "cor_destaque": "4FC3F7",
+    "fonte": "Poppins Bold"
   },
-  "checklist": {
-   "corCaixa": "0B2A3A"
+  "fundo": {
+    "modo": "nenhum"
+  },
+  "auto": {
+    "zoom_dinamico": true,
+    "zoom_intensidade": 1.05,
+    "remover_silencios": true,
+    "silencio_minimo": 0.6
+  },
+  "animacao": {
+    "icone": {
+      "entrada": {
+        "tipo": "deslizar_esq",
+        "dur": 0.35,
+        "ease": "suave"
+      },
+      "saida": {
+        "tipo": "aparecer",
+        "dur": 0.3,
+        "ease": "suave"
+      }
+    },
+    "imagem": {
+      "entrada": {
+        "tipo": "deslizar_esq",
+        "dur": 0.4,
+        "ease": "suave"
+      },
+      "saida": {
+        "tipo": "aparecer",
+        "dur": 0.3,
+        "ease": "suave"
+      }
+    }
+  },
+  "motion_padrao": {
+    "titulo": {
+      "fonte": "Poppins Bold",
+      "estilo": "mascara",
+      "kicker": "PASSO",
+      "caixa": true,
+      "corCaixa": "0B2A3A",
+      "entrada": "subir"
+    },
+    "checklist": {
+      "corCaixa": "0B2A3A"
+    },
+    "contador": {
+      "caixa": true,
+      "corCaixa": "0B2A3A"
+    },
+    "card_noticia": {
+      "variante": "manchete",
+      "corCaixa": "0B2A3A"
+    },
+    "destaque": {
+      "forma": "seta",
+      "espessura": 1.0
+    },
+    "transicao": {
+      "direcao": "esquerda",
+      "efeito": "slide"
+    }
+  },
+  "cadencia": {
+    "elementos_a_cada_s": 4,
+    "max_simultaneos": 2
+  },
+  "regras": "Passos numerados: no início de cada passo um título 'mascara' em caixa com kicker 'PASSO 1', 'PASSO 2'… (ou um 'checklist' que acende item a item quando a fala for lista); 'contador' em vidro para números e prazos; destaque 'seta' apontando o termo técnico na legenda; 'card_noticia' manchete quando citar uma fonte; transição 'slide' entre passos; 1 elemento novo a cada 4-5 s, nunca dois textos ao mesmo tempo. Nunca ícones simples. Nada em cima do rosto: o que nao cabe acima da cabeca vai para a tela dividida (a ferramenta faz sozinha); 'atras' so para uma palavra gigante.",
+  "miniatura": {
+    "fundo": "#0d1b24",
+    "palavras": [
+      "passo",
+      "um",
+      "é"
+    ],
+    "titulo": "PASSO 1"
+  },
+  "recolorir": false,
+  "tela_dividida": {
+    "cor": "0B2A3A",
+    "altura": 0.42,
+    "usa_cenario": false
   }
- },
- "cadencia": {
-  "elementos_a_cada_s": 4,
-  "max_simultaneos": 2
- },
- "regras": "Passos numerados: um card (motion card com título 'PASSO 1', 'PASSO 2'…) no início de cada passo, ou checklist que acende quando for lista; contador para números; ícone de seta (arrow-right) e destaque nos termos técnicos; 1 elemento novo a cada 4-5 s; legenda em caixa.",
- "miniatura": {
-  "fundo": "#0d1b24",
-  "palavras": [
-   "passo",
-   "um",
-   "é"
-  ],
-  "titulo": "PASSO 1"
- },
- "recolorir": true
 }

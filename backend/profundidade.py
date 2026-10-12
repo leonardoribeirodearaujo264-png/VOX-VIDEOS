@@ -263,9 +263,8 @@ def compor_camadas(q: dict, camadas: list, rotulo_in: str, rotulo_out: str, idx:
         else:
             continue
         corrente = saida
-    if corrente == rotulo_in:
-        partes.append("[%s]null[%s]" % (rotulo_in, rotulo_out))
-    else:
-        # o ultimo overlay ja escreveu em `saida`; renomeia para o rotulo pedido
-        partes[-1] = partes[-1][: partes[-1].rfind("[")] + "[%s]" % rotulo_out
+    # Um `null` liga a ultima camada ao rotulo pedido. Custa nada e mantem o
+    # rotulo de cada camada ([comel0], [commo0], [com3d0]...) no grafo: e por
+    # ele que os testes e o diagnostico (ARQUITETURA) encontram cada overlay.
+    partes.append("[%s]null[%s]" % (corrente, rotulo_out))
     return entradas, partes, idx

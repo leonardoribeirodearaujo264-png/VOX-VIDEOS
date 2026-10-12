@@ -1,82 +1,105 @@
 {
- "nome": "Painel Terracota",
- "descricao": "Referência 4: títulos tipográficos grandes, contadores, ícones um a um, trecho em preto e branco, zoom com tremor, checklist que acende; legenda pequena com palavra-chave em serif itálica laranja.",
- "referencia": "ref4",
- "legenda": {
-  "estilo": "16-painel-terracota",
-  "ajustes": {}
- },
- "marca": {
-  "estilo": "texto",
-  "cor": "F4EBDD",
-  "opacidade": 0.6,
-  "tamanho": 26,
-  "fonte": "Inter"
- },
- "tema": {
-  "cor": "F4EBDD",
-  "cor_destaque": "E8623A",
-  "fonte": "Poppins Black"
- },
- "fundo": {
-  "modo": "nenhum"
- },
- "auto": {
-  "zoom_dinamico": false,
-  "remover_silencios": true,
-  "silencio_minimo": 0.5
- },
- "animacao": {
-  "icone": {
-   "entrada": {
-    "tipo": "crescer",
-    "dur": 0.3,
-    "ease": "rebote"
-   },
-   "saida": {
-    "tipo": "aparecer",
-    "dur": 0.2,
-    "ease": "linear"
-   }
+  "nome": "Painel Terracota",
+  "descricao": "Referência 4: títulos tipográficos grandes (Poppins Black, palavra-chave em laranja), contadores, jurídicos 2,5D um a um, trecho em P&B, zoom com tremor, checklist que acende.",
+  "referencia": "ref4",
+  "legenda": {
+    "estilo": "16-painel-terracota",
+    "ajustes": {}
   },
-  "imagem": {
-   "entrada": {
-    "tipo": "crescer",
-    "dur": 0.3,
-    "ease": "rebote"
-   },
-   "saida": {
-    "tipo": "aparecer",
-    "dur": 0.2,
-    "ease": "linear"
-   }
+  "marca": {
+    "estilo": "texto",
+    "cor": "F4EBDD",
+    "opacidade": 0.6,
+    "tamanho": 26,
+    "fonte": "Inter"
+  },
+  "tema": {
+    "cor": "F4EBDD",
+    "cor_destaque": "E8623A",
+    "fonte": "Poppins Black"
+  },
+  "fundo": {
+    "modo": "nenhum"
+  },
+  "auto": {
+    "zoom_dinamico": false,
+    "remover_silencios": true,
+    "silencio_minimo": 0.5
+  },
+  "animacao": {
+    "icone": {
+      "entrada": {
+        "tipo": "crescer",
+        "dur": 0.3,
+        "ease": "rebote"
+      },
+      "saida": {
+        "tipo": "aparecer",
+        "dur": 0.2,
+        "ease": "linear"
+      }
+    },
+    "imagem": {
+      "entrada": {
+        "tipo": "crescer",
+        "dur": 0.3,
+        "ease": "rebote"
+      },
+      "saida": {
+        "tipo": "aparecer",
+        "dur": 0.2,
+        "ease": "linear"
+      }
+    }
+  },
+  "motion_padrao": {
+    "titulo": {
+      "fonte": "Poppins Black",
+      "estilo": "destaque",
+      "marcador": "sublinhado",
+      "maiusculas": true,
+      "entrada": "pop"
+    },
+    "contador": {
+      "caixa": false
+    },
+    "checklist": {
+      "corCaixa": "121212"
+    },
+    "card_noticia": {
+      "variante": "manchete",
+      "corCaixa": "121212"
+    },
+    "juridico": {
+      "entrada": "pop"
+    },
+    "destaque": {
+      "forma": "circulo",
+      "espessura": 1.0,
+      "tremor": 1.0
+    },
+    "transicao": {
+      "efeito": "zoom_blur"
+    }
+  },
+  "cadencia": {
+    "elementos_a_cada_s": 2.5,
+    "max_simultaneos": 2
+  },
+  "regras": "Títulos tipográficos grandes no topo (Poppins Black caixa alta, a palavra-chave entre *asteriscos* sai em laranja sublinhada); o título de abertura vai com profundidade 'atras' quando houver espaço acima da cabeça; 'contador' para números (capítulo 1→23, 92%→100%); 'juridico' entrando um a um no tempo da palavra; um trecho curto em preto e branco quando a fala é sobre 'antes'/'história'; zoom em trecho com tremor nas ênfases; 'checklist' que acende para listas; destaque 'circulo' em valores; transição 'zoom_blur' nos cortes. Nunca ícones simples. Nada em cima do rosto: o que nao cabe acima da cabeca vai para a tela dividida (a ferramenta faz sozinha); 'atras' so para uma palavra gigante.",
+  "miniatura": {
+    "fundo": "#141210",
+    "palavras": [
+      "que",
+      "isso",
+      "aqui"
+    ],
+    "titulo": "calma."
+  },
+  "recolorir": false,
+  "tela_dividida": {
+    "cor": "121212",
+    "altura": 0.4,
+    "usa_cenario": false
   }
- },
- "motion_padrao": {
-  "titulo": {
-   "fonte": "Poppins Black",
-   "entrada": "pop"
-  },
-  "checklist": {
-   "corCaixa": "121212"
-  },
-  "card": {
-   "corCaixa": "121212"
-  }
- },
- "cadencia": {
-  "elementos_a_cada_s": 2.5,
-  "max_simultaneos": 2
- },
- "regras": "Títulos tipográficos grandes no topo (Poppins Black; a palavra-chave pode ir em serif itálica laranja num segundo título), contadores (capítulo 1→23, 92%→100%), ícones entrando um a um, um trecho curto em preto e branco quando a fala é sobre 'antes'/'história' (trecho_preto_e_branco), zoom com tremor nas ênfases (zoom_em_trecho com tremor=true), checklist que acende para listas; paleta escura terracota/creme.",
- "miniatura": {
-  "fundo": "#141210",
-  "palavras": [
-   "que",
-   "isso",
-   "aqui"
-  ],
-  "titulo": "calma."
- },
- "recolorir": true
 }

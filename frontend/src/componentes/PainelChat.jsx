@@ -286,8 +286,19 @@ export default function PainelChat({
         } else if (ev.tipo === "aviso") {
           setMsgs((m) => fecharAberta(m).concat({ papel: "aviso", texto: ev.texto }));
         } else if (ev.tipo === "erro") {
+          // A conexao pode cair DEPOIS de as ferramentas terem rodado: o que
+          // foi aplicado continua valendo (os patches ja chegaram em "acao").
+          // Dizer isso evita a pessoa repetir o pedido e aplicar duas vezes.
+          const feitas = ev.feitas || [];
+          const quantas = feitas.length === 1
+            ? "Uma ação já tinha sido aplicada e continua valendo"
+            : feitas.length + " ações já tinham sido aplicadas e continuam valendo";
+          const texto = feitas.length
+            ? ev.texto + " " + quantas + ": " + feitas.join(", ") + ". Não repita o pedido; Ctrl+Z desfaz."
+            : ev.texto;
+          if (ev.projeto) r.projetoFinal = ev.projeto;
           setMsgs((m) => fecharAberta(m).concat({
-            papel: "erro", texto: ev.texto, acao: ev.acao,
+            papel: "erro", texto, acao: feitas.length ? "" : ev.acao,
           }));
         } else if (ev.tipo === "cancelado") {
           r.cancelada = true;

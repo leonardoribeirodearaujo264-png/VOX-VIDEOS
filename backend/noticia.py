@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import json
 import re
+import ssl
+import time
 import unicodedata
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
@@ -45,16 +48,52 @@ def _texto_da_pagina(html: str) -> str:
     return re.sub(r"\s+", " ", txt)
 
 
+def _contextos_ssl():
+    """Contextos a tentar, em ordem: o padrao do Python; o certifi (quando
+    instalado); e, por ultimo, o padrao com a loja de certificados do
+    Windows carregada de novo (antivirus que inspeciona TLS instala a propria
+    raiz la -- na maquina da cliente o padrao recusava 'self-signed
+    certificate in certificate chain', visto em 11/10/2026)."""
+    yield None
+    try:
+        import certifi
+        yield ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        pass
+    try:
+        c = ssl.create_default_context()
+        c.load_default_certs(ssl.Purpose.SERVER_AUTH)
+        yield c
+    except Exception:
+        pass
+
+
 def baixar_pagina(url: str) -> tuple[int, str]:
-    """(status, texto) -- GET com limite de tamanho e tempo; so http/https."""
+    """(status, texto) -- GET com limite de tamanho e tempo; so http/https.
+    Em erro de certificado, tenta os outros contextos (ver _contextos_ssl)."""
     u = urllib.parse.urlparse(url)
     if u.scheme not in ("http", "https") or not u.netloc:
         raise NoticiaNaoConfere("a URL da noticia tem de ser http(s): %r" % url)
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (VOX Videos; conferencia de fonte)",
-                                               "Accept-Language": "pt-BR,pt;q=0.9"})
-    with urllib.request.urlopen(req, timeout=TEMPO_S) as r:
-        dados = r.read(LIMITE_BYTES)
-        status = getattr(r, "status", 200)
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                                                             "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36 "
+                                                             "VOX-Videos/conferencia-de-fonte",
+                                               "Accept-Language": "pt-BR,pt;q=0.9",
+                                               "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8"})
+    ultimo = None
+    for ctx in _contextos_ssl():
+        try:
+            with urllib.request.urlopen(req, timeout=TEMPO_S, context=ctx) as r:
+                dados = r.read(LIMITE_BYTES)
+                status = getattr(r, "status", 200)
+            break
+        except urllib.error.URLError as e:
+            ultimo = e
+            if isinstance(getattr(e, "reason", None), ssl.SSLError) or "CERTIFICATE" in str(e).upper():
+                continue                      # tenta o proximo contexto
+            raise
+    else:
+        raise NoticiaNaoConfere("nao consegui abrir a pagina da noticia (%s): certificado recusado em todos os "
+                                "modos (%s). Tente outra fonte da mesma noticia." % (url, ultimo))
     for enc in ("utf-8", "latin-1"):
         try:
             return status, dados.decode(enc)
@@ -63,14 +102,31 @@ def baixar_pagina(url: str) -> tuple[int, str]:
     return status, dados.decode("utf-8", "replace")
 
 
+_PAGINAS: dict[str, tuple[float, int, str]] = {}       # url -> (quando, status, html)
+CACHE_PAGINA_S = 900
+
+
 def conferir(url: str, titulo: str, baixar=None) -> dict:
     """Abre a pagina e procura o titulo. Devolve {ok, fracao, dominio,
     titulo_da_pagina}; levanta NoticiaNaoConfere quando nao bate.
-    `baixar` resolve na chamada (os testes trocam baixar_pagina por um duble)."""
+    `baixar` resolve na chamada (os testes trocam baixar_pagina por um duble).
+
+    A pagina fica em cache por 15 min: recolocar o mesmo cartao noutro lugar
+    nao baixa de novo -- na rodada real de 11/10/2026 a segunda baixada do
+    mesmo site veio sem o texto (bloqueio de repeticao) e a manchete que
+    tinha passado foi recusada."""
     if not (titulo or "").strip():
         raise NoticiaNaoConfere("titulo vazio")
     try:
-        status, html = (baixar or baixar_pagina)(url)
+        em_cache = _PAGINAS.get(url)
+        if baixar is None and em_cache and time.time() - em_cache[0] < CACHE_PAGINA_S:
+            status, html = em_cache[1], em_cache[2]
+        else:
+            status, html = (baixar or baixar_pagina)(url)
+            if baixar is None and status == 200:
+                _PAGINAS[url] = (time.time(), status, html)
+                if len(_PAGINAS) > 50:
+                    _PAGINAS.pop(next(iter(_PAGINAS)))
     except NoticiaNaoConfere:
         raise
     except Exception as e:

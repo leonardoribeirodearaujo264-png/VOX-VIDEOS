@@ -412,7 +412,7 @@ def test_render_que_falha_vira_falhou_sem_derrubar_a_fila(base, monkeypatch):
     gravados = []
     remotion.FILA.ao_terminar = lambda pid, mid, campos: gravados.append((mid, campos))
     ferramentas.executar("adicionar_motion", {"tipo": "titulo", "texto": "a", "t0": 1, "t1": 4}, ctx.como_dict())
-    ferramentas.executar("adicionar_motion", {"tipo": "card", "texto": "b", "t0": 5, "t1": 8}, ctx.como_dict())
+    ferramentas.executar("adicionar_motion", {"tipo": "card_noticia", "titulo": "b", "t0": 5, "t1": 8}, ctx.como_dict())
     fim = time.time() + 10
     while len(gravados) < 2 and time.time() < fim:
         time.sleep(0.05)

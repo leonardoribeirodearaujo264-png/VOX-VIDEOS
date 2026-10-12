@@ -278,6 +278,7 @@ ROTULOS = {
     "remover_elemento": "tirando elemento da tela",
     "definir_formato": "mudando o formato",
     "trocar_fundo": "trocando o fundo",
+    "trocar_cenario": "trocando o cenário atrás da pessoa",
     "aplicar_marca_dagua": "pondo a marca d'água",
     "configurar_audio": "ajustando o áudio",
     "adicionar_motion": "renderizando o motion graphics",
@@ -334,6 +335,7 @@ AREAS = {
     "marca": "marca",
     "auto": "audio",
     "fundo": "fundo",
+    "divisoes": "elementos",
     "formato": "formato",
     "elementos3d": "elementos",
     "tema": "marca",
@@ -440,6 +442,7 @@ def conversar(*, pasta: Path, projeto_fn, palavras_fn, tempo: float,
         return
 
     acoes = 0
+    feitas: list[str] = []      # rotulos das acoes JA aplicadas nesta rodada
     gasto = {"entrada": 0, "saida": 0}
 
     # Primeiro evento do stream. Vai antes de qualquer trabalho de proposito:
@@ -502,7 +505,8 @@ def conversar(*, pasta: Path, projeto_fn, palavras_fn, tempo: float,
                 if r.status_code != 200:
                     r.read()
                     e = ia._traduzir(r)
-                    yield _sse("erro", texto=str(e), acao=e.acao)
+                    yield _sse("erro", texto=str(e), acao=e.acao, feitas=list(feitas), acoes=acoes,
+                               projeto=projeto_fn())
                     return
                 for linha in r.iter_lines():
                     # Cancelar enquanto o modelo ESCREVE tambem para na hora.
@@ -574,7 +578,8 @@ def conversar(*, pasta: Path, projeto_fn, palavras_fn, tempo: float,
                         gasto["entrada"] += int(u.get("input_tokens") or 0)
 
         except httpx.HTTPError as e:
-            yield _sse("erro", texto="A conexão com a IA caiu.",
+            yield _sse("erro", texto="A conexão com a IA caiu.", feitas=list(feitas), acoes=acoes,
+                       projeto=projeto_fn(),
                        acao="Tente de novo. O que já foi editado está salvo.",
                        detalhe=type(e).__name__)
             gravar_historico(pasta, msgs)
@@ -649,6 +654,8 @@ def conversar(*, pasta: Path, projeto_fn, palavras_fn, tempo: float,
                 # Leitura (ler_timeline, ler_transcricao...) devolve JSON
                 # para o MODELO; na tela so o rotulo faz sentido. Sem isto o
                 # chat mostrava o project.json cru para a pessoa.
+                if nome in ferramentas.MUTAM:
+                    feitas.append(rotulo_de(nome, args))
                 yield _sse("acao", ferramenta=nome, args=args,
                            resumo=resumo if nome in ferramentas.MUTAM else "",
                            rotulo=rotulo_de(nome, args),
@@ -664,7 +671,8 @@ def conversar(*, pasta: Path, projeto_fn, palavras_fn, tempo: float,
                 respostas.append({"type": "tool_result", "tool_use_id": b["id"],
                                   "content": "ERRO: %s" % e, "is_error": True})
             except ia.ErroIA as e:
-                yield _sse("erro", texto=str(e), acao=e.acao)
+                yield _sse("erro", texto=str(e), acao=e.acao, feitas=list(feitas), acoes=acoes,
+                           projeto=projeto_fn())
                 gravar_historico(pasta, msgs)
                 return
             except Exception as e:  # nunca derruba o chat

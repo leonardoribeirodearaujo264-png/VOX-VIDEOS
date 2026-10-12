@@ -47,6 +47,9 @@ INCLUIR = [
     # Editar com IA: elementos 3D (webm com alfa + json da face) e a pasta
     # do agente (prompt, skills com licenca conferida, LICENCAS.md)
     "_elementos/3d", "_agente",
+    # Troca de cenario (Etapa 4): biblioteca licenciada (CC0 + procedurais)
+    # com LICENCAS.md; cenarios.listar() so oferece o que tem linha na tabela
+    "_cenarios",
     # Motion graphics (Remotion): o VOX NAO distribui o Remotion. Vai so o
     # NOSSO codigo (composicoes, package.json + lock, scripts); Node, pacotes
     # do Remotion e Chrome sao baixados pelo usuario ao ativar (remotion.py).

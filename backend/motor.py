@@ -576,6 +576,12 @@ def ass_do_projeto(p: dict, transcript: Path, destino: Path,
 
     args = [str(palavras), "--preset", str(preset), "--out", str(destino),
             "--largura", str(int(larg)), "--altura", str(int(alt))]
+    if p.get("divisoes"):
+        # tela dividida: a legenda vai para a divisa nesses trechos (tempo da saida)
+        import dividir
+        divs = dividir.divisoes_para_legenda(p, blocos)
+        if divs:
+            args += ["--divisoes", json.dumps(divs)]
     for k, v in (leg.get("ajustes") or {}).items():
         if isinstance(v, bool):
             v = "true" if v else "false"

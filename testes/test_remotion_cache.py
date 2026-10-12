@@ -163,3 +163,36 @@ def test_limpar_cache_tira_os_menos_usados(base):
     r = remotion.limpar_cache(max_mb=2)
     assert r["removidos"] == 2 and r["mb"] == 2
     assert sorted(p.name for p in pasta.glob("*.webm")) == ["%064x.webm" % 2, "%064x.webm" % 3]
+
+
+def test_acerto_de_cache_nao_e_perdido_por_um_contexto_de_chat_com_estado_velho(base, monkeypatch, tmp_path):
+    """Visto nas folhas de 11/10/2026: com props ja em cache, a fila terminava
+    em milissegundos e gravava `ok` no disco, mas o contexto do chat (que
+    guarda o projeto em memoria) ainda dizia `fila`; a insercao SEGUINTE
+    reescrevia o disco com o estado velho e o motion nunca ficava pronto.
+    O `aplicar` do contexto tem de puxar do disco o que a fila ja gravou."""
+    import app as backend
+    projetos = tmp_path / "Projetos"; projetos.mkdir(exist_ok=True)
+    monkeypatch.setattr(backend, "PROJETOS", projetos)
+    d = projetos / "p1"; (d / "midia").mkdir(parents=True); (d / "captions").mkdir(); (d / "source").mkdir()
+    p = {"id": "p1", "video": {"arquivo": "v.mp4", "duracao": 20.0, "fps": 30, "largura": 1080, "altura": 1920},
+         "formato": "9:16", "cortes": [], "elementos": [], "legenda": {"estilo": None, "ajustes": {}, "ativa": True},
+         "auto": {}, "fundo": {"modo": "nenhum"}, "marca": {}, "cenas": [],
+         "motion": [{"id": "mo1", "tipo": "titulo", "t0": 1, "t1": 4, "estado": "fila", "arquivo": "a.webm",
+                     "props": {"x": 0.5, "y": 0.3}, "x": 0.5, "y": 0.3, "erro": None}]}
+    (d / "project.json").write_text(json.dumps(p), encoding="utf-8")
+    _, ctx = backend._ctx_chat("p1")
+    # a fila termina (acerto de cache) e grava no disco, sem o contexto saber
+    backend._motion_terminou("p1", "mo1", {"estado": "ok", "arquivo": "a.webm", "render_s": 0, "erro": None,
+                                           "props": {"x": 0.5, "y": 0.3}})
+    assert json.loads((d / "project.json").read_text(encoding="utf-8"))["motion"][0]["estado"] == "ok"
+    # o contexto entrega o projeto com os campos da fila relidos do disco...
+    assert ctx["projeto"]()["motion"][0]["estado"] == "ok"
+    # ...e mesmo um patch montado de uma copia VELHA (`fila`) nao desfaz o `ok`
+    velho = json.loads(json.dumps(p["motion"]))
+    assert velho[0]["estado"] == "fila"
+    ctx["aplicar"]({"motion": velho + [{"id": "mo2", "tipo": "titulo", "t0": 5, "t1": 8, "estado": "fila",
+                                        "arquivo": "b.webm", "props": {}, "x": 0.5, "y": 0.3, "erro": None}]})
+    no_disco = json.loads((d / "project.json").read_text(encoding="utf-8"))["motion"]
+    assert [m["estado"] for m in no_disco] == ["ok", "fila"]            # o `ok` da fila sobreviveu
+    assert ctx["projeto"]()["motion"][0]["estado"] == "ok"
