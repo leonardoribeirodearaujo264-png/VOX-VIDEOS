@@ -277,21 +277,26 @@ def _render(trab, ed, pj, q, src, dur, fps, formato, larg, alt, blocos, pngs, mo
     chave = _chave_imagem(q, blocos, motions, pngs, caminho_fundo, m)
     reuso = None if previa else _sem_legenda_igual(trab, chave)
     t0 = time.time()
+    if previa:
+        # Previa = UM passo so: a legenda entra no mesmo filtro, antes de reduzir
+        # para 540 px. Medido em 12/10/2026: a previa gastava 32-42 s no render e
+        # mais 26-31 s num segundo passo que decodificava, subia para 1080x1920,
+        # queimava a legenda e reduzia de novo. A previa nao guarda sem_legenda.
+        _render_imagem(q, src, marca_png, blocos, larg, alt, caminho_matte, caminho_fundo, ganho, pngs, motions,
+                       fps, previa, final, vdir, avisar, ass=ass)
+        segundos = round(time.time() - t0, 1)
+        return _fechar_versao(trab, ed, pj, tempo, blocos, dur, formato, larg, alt, resolvidas, final, final,
+                              ass, marca_png, vdir, previa, segundos, avisar, None)
     if reuso is not None:
         avisar("passo", "so a legenda mudou: reaproveitando o video da %s" % reuso.parent.name)
         _ligar(reuso, sem_leg)
     else:
         _render_imagem(q, src, marca_png, blocos, larg, alt, caminho_matte, caminho_fundo, ganho, pngs, motions,
                        fps, previa, sem_leg, vdir, avisar)
-    if not previa:
-        (vdir / "_chave.txt").write_text(chave, encoding="utf-8")
+    (vdir / "_chave.txt").write_text(chave, encoding="utf-8")
     if ass is not None:
         avisar("passo", "queimando a legenda")
-        esc = str(ass).replace("\\", "/").replace(":", "\\:")
-        fonts = str(caminhos.RAIZ / "_fontes").replace("\\", "/").replace(":", "\\:")
-        vf2 = "ass='%s':fontsdir='%s'" % (esc, fonts)
-        if previa:
-            vf2 = "scale=%d:%d," % (larg, alt) + vf2 + ",scale=540:-2"
+        vf2 = _filtro_ass(ass)
         r2 = subprocess.run([caminhos.ffmpeg_exe(), "-hide_banner", "-y", "-i", str(sem_leg), "-vf", vf2,
                              "-c:v", "libx264", "-preset", "veryfast",
                              "-crf", "26" if previa else "17", "-pix_fmt", "yuv420p", "-c:a", "copy",
@@ -307,8 +312,16 @@ def _render(trab, ed, pj, q, src, dur, fps, formato, larg, alt, blocos, pngs, mo
                           ass, marca_png, vdir, previa, segundos, avisar, reuso)
 
 
+def _filtro_ass(ass: Path) -> str:
+    """Filtro ffmpeg que queima o ASS (com as fontes do VOX)."""
+    import caminhos
+    esc = str(ass).replace("\\", "/").replace(":", "\\:")
+    fonts = str(caminhos.RAIZ / "_fontes").replace("\\", "/").replace(":", "\\:")
+    return "ass='%s':fontsdir='%s'" % (esc, fonts)
+
+
 def _render_imagem(q, src, marca_png, blocos, larg, alt, caminho_matte, caminho_fundo, ganho, pngs, motions,
-                   fps, previa, sem_leg, vdir, avisar) -> None:
+                   fps, previa, sem_leg, vdir, avisar, ass=None) -> None:
     import caminhos
     import grafo
     import motor
@@ -321,7 +334,8 @@ def _render_imagem(q, src, marca_png, blocos, larg, alt, caminho_matte, caminho_
     tem_audio = bool(q["video"].get("tem_audio"))
     filtros = vf + (";" + af if tem_audio else "")
     if previa:
-        filtros += ";[v]scale=540:-2[vp]"
+        # a legenda (so na previa) entra aqui, no tamanho da tela, antes de reduzir
+        filtros += ";[v]%sscale=540:-2[vp]" % ((_filtro_ass(ass) + ",") if ass is not None else "")
     args += ["-filter_complex", filtros, "-map", "[vp]" if previa else "[v]"]
     if tem_audio:
         args += ["-map", "[a]", "-c:a", "aac", "-b:a", "192k"]
