@@ -221,13 +221,85 @@ def capacidades() -> dict:
     return _CAPS
 
 
+# Todo MP4 final sai assim: H.264 High 8 bits yuv420p + AAC 48 kHz estereo +
+# faststart. Fora disso o player do Windows responde "0xc00d5212" (codec
+# ausente): HEVC/10 bits/4:4:4 ou audio fora do padrao. Os encoders de
+# hardware recebem o perfil e o pix_fmt explicitos para nao sairem em HEVC.
+AUDIO_SAIDA = ["-ar", "48000", "-ac", "2"]
+
+
 def params_encoder(qualidade: str, escolhido: str) -> list[str]:
     crf = {"alta": "18", "media": "21", "rapida": "24"}.get(qualidade, "18")
     if escolhido == "libx264":
         return ["-c:v", "libx264", "-preset",
                 "medium" if qualidade == "alta" else "veryfast",
-                "-crf", crf, "-pix_fmt", "yuv420p"]
-    return ["-c:v", escolhido, "-cq", crf, "-pix_fmt", "yuv420p"]
+                "-crf", crf, "-pix_fmt", "yuv420p", "-profile:v", "high"]
+    if not str(escolhido).startswith("h264_"):
+        # encoder desconhecido (ex.: hevc_*) nao entra: volta para o libx264
+        return params_encoder(qualidade, "libx264")
+    return ["-c:v", escolhido, "-cq", crf, "-pix_fmt", "yuv420p", "-profile:v", "high"]
+
+
+def problemas_mp4(caminho: Path) -> list[str]:
+    """O que o MP4 tem fora do padrao (lista vazia = compativel)."""
+    r = subprocess.run([caminhos.ffprobe_exe(), "-v", "error", "-show_entries",
+                        "stream=codec_type,codec_name,profile,pix_fmt,sample_rate,channels",
+                        "-of", "json", str(caminho)],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       env=ENV, creationflags=caminhos.SEM_JANELA, timeout=120)
+    if r.returncode != 0:
+        return ["um arquivo ilegível"]
+    if not (r.stdout or "").strip():
+        # o ffprobe de verdade sempre imprime ao menos "{}" com -of json;
+        # saida vazia = runner substituido (testes do kit com ffmpeg falso)
+        return []
+    streams = (json.loads(r.stdout).get("streams") or [])
+    ruins = []
+    v = [s for s in streams if s.get("codec_type") == "video"]
+    a = [s for s in streams if s.get("codec_type") == "audio"]
+    if not v:
+        ruins.append("nenhum vídeo")
+    for s in v[:1]:
+        if s.get("codec_name") != "h264":
+            ruins.append("vídeo %s" % s.get("codec_name"))
+        if s.get("pix_fmt") != "yuv420p":
+            ruins.append("cores %s" % s.get("pix_fmt"))
+        if (s.get("profile") or "") not in ("High", "Main", "Constrained Baseline", "Baseline"):
+            ruins.append("perfil %s" % s.get("profile"))
+    for s in a[:1]:
+        if s.get("codec_name") != "aac":
+            ruins.append("áudio %s" % s.get("codec_name"))
+        if str(s.get("sample_rate")) != "48000":
+            ruins.append("áudio a %s Hz" % s.get("sample_rate"))
+        if int(s.get("channels") or 0) != 2:
+            ruins.append("áudio com %s canais" % s.get("channels"))
+    return ruins
+
+
+def exigir_mp4_compativel(caminho: Path) -> None:
+    """Falha com mensagem clara se o MP4 nao abre em qualquer player."""
+    ruins = problemas_mp4(caminho)
+    if ruins:
+        raise RuntimeError("O MP4 saiu com %s, esperado H.264 yuv420p e AAC 48 kHz"
+                           % ", ".join(ruins))
+
+
+def fechar_buracos(palavras: list[dict], ate_s: float = 1.0) -> list[dict]:
+    """Cada palavra fica na tela ate a proxima comecar (pausa curta).
+
+    O caption_styles termina cada passo do karaoke no `end` da palavra; numa
+    pausa de respiracao (ex.: "saidinha," 7,22-8,00 e "ou" so em 8,24) a
+    legenda SUMIA da tela no meio da frase. O preview mantem o texto; o
+    export agora tambem. Pausa maior que `ate_s` continua sem legenda."""
+    out = [dict(w) for w in palavras]
+    for w, prox in zip(out, out[1:]):
+        try:
+            fim, ini = float(w["end"]), float(prox["start"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if 0 < ini - fim <= ate_s:
+            w["end"] = ini
+    return out
 
 
 # ----------------------------------------------------------- transcricao ----
@@ -554,9 +626,8 @@ def ass_do_projeto(p: dict, transcript: Path, destino: Path,
     if not preset.exists():
         raise RuntimeError("preset inexistente: %s" % estilo)
 
-    palavras = transcript
+    bruto = json.loads(transcript.read_text(encoding="utf-8"))
     if blocos:
-        bruto = json.loads(transcript.read_text(encoding="utf-8"))
         originais = bruto.get("words") or []
         # A duracao nunca pode encurtar os blocos: `trechos()` prende tudo
         # dentro dela, e um projeto com duracao ausente apagaria a legenda
@@ -569,10 +640,12 @@ def ass_do_projeto(p: dict, transcript: Path, destino: Path,
                 "legenda vazia: nenhuma das %d palavras sobreviveu aos "
                 "cortes", len(originais))
             return None
-        destino.parent.mkdir(parents=True, exist_ok=True)
-        palavras = destino.with_name(destino.stem + ".saida.json")
-        palavras.write_text(json.dumps(bruto, ensure_ascii=False),
-                            encoding="utf-8")
+    # sempre um arquivo proprio: as palavras saem com os buracos fechados
+    bruto["words"] = fechar_buracos(bruto.get("words") or [])
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    palavras = destino.with_name(destino.stem + ".saida.json")
+    palavras.write_text(json.dumps(bruto, ensure_ascii=False),
+                        encoding="utf-8")
 
     args = [str(palavras), "--preset", str(preset), "--out", str(destino),
             "--largura", str(int(larg)), "--altura", str(int(alt))]

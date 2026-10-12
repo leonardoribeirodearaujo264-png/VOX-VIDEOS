@@ -79,6 +79,9 @@ def _chave_imagem(q: dict, blocos, motions: dict, pngs: dict, fundo, marca: dict
             return [str(p), None]
     base = {"blocos": blocos, "auto": q.get("auto"), "fundo": q.get("fundo"), "formato": q.get("formato"),
             "motion": q.get("motion"), "elementos": q.get("elementos"), "marca": marca or None,
+            # audio montado a mao (A1 desvinculada) muda o sem_legenda tambem
+            "trilhas": q.get("trilhas"), "audio_trechos": q.get("audio_trechos"),
+            "versao_audio": "48k",
             "arquivos": sorted(assinatura(p) for p in list(motions.values()) + list(pngs.values()))
                         + ([assinatura(fundo)] if fundo else [])}
     return hashlib.sha1(json.dumps(base, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
@@ -139,7 +142,9 @@ def _srt(palavras: list[dict], destino: Path, por_bloco: int = 4) -> None:
     destino.write_text("\n".join(linhas), encoding="utf-8")
 
 
-def montar(trab: Path, arquivo: Path, previa: bool = False, avisar=None) -> dict:
+def montar(trab: Path, arquivo: Path, previa: bool = False, avisar=None, destino: Path | None = None) -> dict:
+    """`destino`: renderiza nessa pasta (exportacao de uma versao que ja existe),
+    sem criar vN nova e sem reaproveitar sem_legenda antigo."""
     import composicao
     import motor
     import tempo
@@ -185,6 +190,13 @@ def montar(trab: Path, arquivo: Path, previa: bool = False, avisar=None) -> dict
         "marca": {"ativa": False}, "cenas": [], "elementos": [], "elementos3d": [], "motion": [],
         "divisoes": [], "trilhas": {},
     }
+    # A1 desvinculada (versao a mao, CONTRATO-VERSAO-MAO.md secao 4): o audio sai
+    # SO dos trechos, com a MESMA regra da exportacao do app (motor.filtro_audio
+    # -> filtro_audio_trechos). Sem isto um pedido no chat depois da versao a
+    # mao desfazia o corte de audio que a pessoa fez.
+    if aud.get("desvinculado"):
+        q["trilhas"] = {"A1": {"desvinculada": True}}
+        q["audio_trechos"] = [dict(t) for t in (aud.get("trechos") or [])]
 
     # ---- camadas ----
     pngs, motions, resolvidas = {}, {}, []
@@ -252,12 +264,13 @@ def montar(trab: Path, arquivo: Path, previa: bool = False, avisar=None) -> dict
 
     # ---- marca d'agua (gerada em _render, dentro da pasta da versao) ----
     m = ed.get("marca")
-    vdir = (trab / "previas") if previa else _proxima_versao(trab)
+    vdir = Path(destino) if destino is not None else ((trab / "previas") if previa else _proxima_versao(trab))
     criada = not vdir.exists()
     vdir.mkdir(parents=True, exist_ok=True)
     try:
         return _render(trab, ed, pj, q, src, dur, fps, formato, larg, alt, blocos, pngs, motions, resolvidas,
-                       caminho_matte, caminho_fundo, ganho, m, vdir, previa, avisar)
+                       caminho_matte, caminho_fundo, ganho, m, vdir, previa, avisar,
+                       reaproveitar=destino is None)
     except BaseException:
         # versao que nao terminou nao fica pela metade na pasta
         if criada and not previa:
@@ -266,18 +279,14 @@ def montar(trab: Path, arquivo: Path, previa: bool = False, avisar=None) -> dict
 
 
 def _render(trab, ed, pj, q, src, dur, fps, formato, larg, alt, blocos, pngs, motions, resolvidas,
-            caminho_matte, caminho_fundo, ganho, m, vdir, previa, avisar) -> dict:
+            caminho_matte, caminho_fundo, ganho, m, vdir, previa, avisar, reaproveitar: bool = True) -> dict:
     import caminhos
     import motor
     import tempo
     marca_png = None
     if m and (m.get("arroba") or "").strip():
         marca_png = vdir / "_marca.png"
-        r = motor.ferramenta("watermark", "--out", str(marca_png), "--arroba", m["arroba"],
-                             "--estilo", m.get("estilo") or "pilula", "--pos", m.get("pos") or "sup-esq",
-                             "--tamanho", str(int(m.get("tamanho") or 34)), "--opacidade", str(float(m.get("opacidade") or 0.85)),
-                             "--cor", m.get("cor") or "FFFFFF", "--cor-fundo", m.get("cor_fundo") or "000000",
-                             "--fonte", m.get("fonte") or "Montserrat ExtraBold", "--largura", str(larg), "--altura", str(alt))
+        r = motor.ferramenta("watermark", *args_marca(m, marca_png, larg, alt))
         if r.returncode != 0 or not marca_png.exists():
             raise ErroMontar("marca d'agua falhou: " + (r.stderr or "")[-300:])
 
@@ -294,7 +303,7 @@ def _render(trab, ed, pj, q, src, dur, fps, formato, larg, alt, blocos, pngs, mo
     sem_leg = vdir / ("sem_legenda%s.mp4" % sufixo)
     final = vdir / ("final%s.mp4" % sufixo) if not previa else (trab / "previas" / ("previa_%s.mp4" % _proxima_versao(trab).name))
     chave = _chave_imagem(q, blocos, motions, pngs, caminho_fundo, m)
-    reuso = None if previa else _sem_legenda_igual(trab, chave)
+    reuso = None if (previa or not reaproveitar) else _sem_legenda_igual(trab, chave)
     t0 = time.time()
     if previa:
         # Previa = UM passo so: a legenda entra no mesmo filtro, antes de reduzir
@@ -318,7 +327,8 @@ def _render(trab, ed, pj, q, src, dur, fps, formato, larg, alt, blocos, pngs, mo
         vf2 = _filtro_ass(ass)
         r2 = subprocess.run([caminhos.ffmpeg_exe(), "-hide_banner", "-y", "-i", str(sem_leg), "-vf", vf2,
                              "-c:v", "libx264", "-preset", "veryfast",
-                             "-crf", "26" if previa else "17", "-pix_fmt", "yuv420p", "-c:a", "copy",
+                             "-crf", "26" if previa else "17", "-pix_fmt", "yuv420p", "-profile:v", "high",
+                             "-c:a", "copy",
                              "-movflags", "+faststart", str(final)],
                             capture_output=True, text=True, encoding="utf-8", errors="replace",
                             env=motor.ENV, creationflags=caminhos.SEM_JANELA, timeout=7200)
@@ -326,9 +336,32 @@ def _render(trab, ed, pj, q, src, dur, fps, formato, larg, alt, blocos, pngs, mo
             raise ErroMontar("a legenda nao entrou no video: %s" % (r2.stderr or "")[-800:])
     else:
         _ligar(sem_leg, final)
+    # todo final.mp4 abre em qualquer player: H.264 yuv420p + AAC 48 kHz estereo
+    try:
+        motor.exigir_mp4_compativel(final)
+    except RuntimeError as e:
+        raise ErroMontar(str(e))
     segundos = round(time.time() - t0, 1)
     return _fechar_versao(trab, ed, pj, tempo, blocos, dur, formato, larg, alt, resolvidas, final, sem_leg,
                           ass, marca_png, vdir, previa, segundos, avisar, reuso)
+
+
+def args_marca(m: dict, saida: Path, larg: int, alt: int) -> list[str]:
+    """Argumentos do `watermark` para a marca do edicao.json. Posicao livre
+    (`x`/`y`, 0-1, vinda da versao a mao) vale sobre o `pos` de canto, como na
+    exportacao do app; sem isto o @ voltava para o canto num pedido no chat."""
+    args = ["--out", str(saida), "--arroba", m["arroba"],
+            "--estilo", m.get("estilo") or "pilula", "--pos", m.get("pos") or "sup-esq",
+            "--tamanho", str(int(m.get("tamanho") or 34)), "--opacidade", str(float(m.get("opacidade") or 0.85)),
+            "--cor", m.get("cor") or "FFFFFF", "--cor-fundo", m.get("cor_fundo") or "000000",
+            "--fonte", m.get("fonte") or "Montserrat ExtraBold", "--largura", str(larg), "--altura", str(alt)]
+    if m.get("x") is not None and m.get("y") is not None:
+        args += ["--x", str(float(m["x"])), "--y", str(float(m["y"]))]
+    if m.get("rot"):
+        args += ["--rot", str(float(m["rot"]))]
+    if m.get("sublinha"):
+        args += ["--sublinha", str(m["sublinha"])]
+    return args
 
 
 def _filtro_ass(ass: Path) -> str:
@@ -357,11 +390,11 @@ def _render_imagem(q, src, marca_png, blocos, larg, alt, caminho_matte, caminho_
         filtros += ";[v]%sscale=540:-2[vp]" % ((_filtro_ass(ass) + ",") if ass is not None else "")
     args += ["-filter_complex", filtros, "-map", "[vp]" if previa else "[v]"]
     if tem_audio:
-        args += ["-map", "[a]", "-c:a", "aac", "-b:a", "192k"]
+        args += ["-map", "[a]", "-c:a", "aac", "-b:a", "192k", *motor.AUDIO_SAIDA]
     # intermediario de alta qualidade e rapido (medido: medium 108 s x veryfast 24 s
     # para 35 s de video neste i5; tamanho igual); a legenda e queimada por cima
     args += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "26" if previa else "16",
-             "-pix_fmt", "yuv420p", "-shortest", "-movflags", "+faststart", str(sem_leg)]
+             "-pix_fmt", "yuv420p", "-profile:v", "high", "-shortest", "-movflags", "+faststart", str(sem_leg)]
     avisar("passo", "renderizando %s" % ("a previa" if previa else "a versao %s" % vdir.name))
     r = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace",
                        cwd=str(vdir), env=motor.ENV, creationflags=caminhos.SEM_JANELA, timeout=7200)

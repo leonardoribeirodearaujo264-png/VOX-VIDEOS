@@ -1697,6 +1697,12 @@ def quadro(pid: str, t: float):
     return FileResponse(str(f), media_type="image/jpeg")
 
 
+ETAPAS_EXPORTAR = ["Salvando o projeto", "Conferindo as configurações",
+                   "Transcrevendo", "Sincronizando a legenda",
+                   "Recortando e montando as camadas",
+                   "Renderizando", "Conferindo o arquivo"]
+
+
 @app.post("/api/projetos/{pid}/exportar")
 def exportar(pid: str, opcoes: dict | None = None):
     if not lic.ativa():
@@ -1712,10 +1718,7 @@ def exportar(pid: str, opcoes: dict | None = None):
     saida = d / "renders" / "final.mp4"
     saida.parent.mkdir(parents=True, exist_ok=True)
 
-    etapas = ["Salvando o projeto", "Conferindo as configuracoes",
-              "Transcrevendo", "Sincronizando a legenda",
-              "Recortando e montando as camadas",
-              "Renderizando", "Conferindo o arquivo"]
+    etapas = ETAPAS_EXPORTAR
 
     def trabalho(t):
         q = com_padroes(ler(pid))
@@ -1724,13 +1727,13 @@ def exportar(pid: str, opcoes: dict | None = None):
                             if k in ("qualidade", "fps", "hardware")})
         gravar(pid, q)
 
-        t.etapa(1, "conferindo encoder e destino")
+        t.etapa(1, "conferindo o encoder e o destino")
         caps = motor.capacidades()
         alvo = q["render"].get("hardware", "auto")
         escolhido = caps["escolhido"] if alvo == "auto" else alvo
         larg, alt = dimensoes(q.get("formato"))
 
-        t.etapa(2, "garantindo a transcricao")
+        t.etapa(2, "garantindo a transcrição")
         # trilhas ocultas/mudas da timeline valem na exportacao, como no preview
         tril = q.get("trilhas") or {}
         if (tril.get("EL") or {}).get("oculta"):
@@ -1770,7 +1773,7 @@ def exportar(pid: str, opcoes: dict | None = None):
         ass = motor.ass_do_projeto(q, tr, d / "captions" / "legenda.ass",
                                    larg, alt, blocos=blocos) if quer_legenda else None
 
-        t.etapa(4, "montando marca d'agua e tratamento de audio")
+        t.etapa(4, "montando a marca d'água e o tratamento de áudio")
         marca_png = None
         m = q.get("marca") or {}
         tem_logo = m.get("estilo") == "logo" and m.get("logo")             and (d / "midia" / m["logo"]).exists()
@@ -1816,8 +1819,8 @@ def exportar(pid: str, opcoes: dict | None = None):
         if precisa_recorte:
             if not matte.disponivel():
                 raise RuntimeError(
-                    "modelo de recorte ausente em _modelos/. Sem ele nao da "
-                    "para trocar o fundo nem pôr cena atras da pessoa.")
+                    "modelo de recorte ausente em _modelos/. Sem ele não dá "
+                    "para trocar o fundo nem pôr cena atrás da pessoa.")
             t.etapa(4, "recortando a pessoa (sem GPU, leva alguns minutos)")
             caminho_matte = d / "midia" / "_alfa.mp4"
             matte.gerar(src, caminho_matte, ENV,
@@ -1895,7 +1898,7 @@ def exportar(pid: str, opcoes: dict | None = None):
         filtros = vf + (";" + af if q["video"].get("tem_audio") else "")
         args += ["-filter_complex", filtros, "-map", "[v]"]
         if q["video"].get("tem_audio"):
-            args += ["-map", "[a]", "-c:a", "aac", "-b:a", "192k"]
+            args += ["-map", "[a]", "-c:a", "aac", "-b:a", "192k", *motor.AUDIO_SAIDA]
         else:
             args += ["-an"]
         args += motor.params_encoder(q["render"].get("qualidade", "alta"),
@@ -1944,7 +1947,7 @@ def exportar(pid: str, opcoes: dict | None = None):
             proc.wait()
         if tarefas.cancelado(t.id):
             saida.unlink(missing_ok=True)
-            raise motor.Cancelado("exportacao cancelada; o arquivo pela "
+            raise motor.Cancelado("exportação cancelada; o arquivo pela "
                                   "metade foi apagado")
         if proc.returncode != 0:
             cauda = log.read_text(encoding="utf-8", errors="replace")
@@ -1955,7 +1958,8 @@ def exportar(pid: str, opcoes: dict | None = None):
         t.etapa(6, "conferindo o arquivo gerado")
         info = dados_video(saida)
         if not info["largura"] or info["duracao"] < 0.3:
-            raise RuntimeError("arquivo final invalido")
+            raise RuntimeError("o arquivo final saiu inválido")
+        motor.exigir_mp4_compativel(saida)
         q = com_padroes(ler(pid))
         q["etapas"]["render"] = True
         q["ultimo_render"] = {"arquivo": "final.mp4", **info,
@@ -1966,11 +1970,18 @@ def exportar(pid: str, opcoes: dict | None = None):
             # versao a mao: o render vira o final.mp4 da versao salva
             # (CONTRATO-VERSAO-MAO.md). Falhar aqui nao desfaz a exportacao.
             try:
-                agente_versao_mao.ligar_render(d, saida)
+                if opcoes.get("_versao"):
+                    # exportar-versao de uma versao a mao: o render e DELA
+                    agente_versao_mao.ligar_render_em(d, saida, opcoes["_versao"])
+                else:
+                    agente_versao_mao.ligar_render(d, saida)
             except Exception as e:  # noqa: BLE001 -- o arquivo exportado ja esta pronto
-                avisos.append("a versao a mao nao recebeu o render: %s" % e)
-        return {"arquivo": "final.mp4", **info, "encoder": escolhido,
-                "pasta": str(saida.parent), "avisos": avisos}
+                avisos.append("a versão à mão não recebeu o render: %s" % e)
+        r = {"arquivo": "final.mp4", **info, "encoder": escolhido,
+             "pasta": str(saida.parent), "avisos": avisos}
+        if opcoes.get("_versao"):
+            r["versao"] = opcoes["_versao"]
+        return r
 
     return tarefas.iniciar("exportar", etapas, trabalho, pid)
 
@@ -3142,6 +3153,107 @@ def agente_salvar_mao(pid: str):
         raise HTTPException(400, str(e))
     except FileNotFoundError as e:
         raise HTTPException(404, str(e))
+
+
+@app.post("/api/projetos/{pid}/agente/sair-modo-mao")
+def agente_sair_modo_mao(pid: str):
+    """Sai do modo a mao: o que mudou desde a versao base vira versao a mao
+    (salvar_mao) e o editor de antes (agente/editor_antes_modo_mao.json) volta.
+    Nada e apagado. Devolve {projeto, versoes, salvou}."""
+    pid = _pid_agente(pid)
+    try:
+        r = agente_versao_mao.sair_modo_mao(proj_dir(pid), com_padroes(ler(pid)),
+                                            gravar=lambda q: gravar(pid, com_padroes(q)))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e))
+    r["projeto"] = conferir_etapas(com_padroes(ler(pid)))
+    return r
+
+
+def _kit_montar():
+    """O `montar` do kit do agente (_agente/kit/montar.py), o mesmo do chat."""
+    kit = str(agente_sessao.KIT)
+    if kit not in sys.path:
+        sys.path.insert(0, kit)
+    import montar
+    return montar
+
+
+@app.post("/api/projetos/{pid}/agente/exportar-versao")
+def agente_exportar_versao(pid: str, corpo: dict):
+    """Exporta a VERSAO escolhida na tela (antes o botao exportava o
+    project.json -- o video limpo -- mesmo com a v3 da IA selecionada).
+
+    - versao com final.mp4 compativel (H.264 yuv420p + AAC 48 kHz): copia
+      para renders/final.mp4;
+    - versao da IA sem final compativel: renderiza de novo da FONTE pelo
+      `montar` do kit (uma codificacao, sem reaproveitar intermediario);
+    - versao a mao sem render: a exportacao do projeto no modo a mao (o
+      project.json com os campos da versao, da fonte, numa passada).
+    Devolve a tarefa no MESMO formato da exportacao normal (+ "versao")."""
+    if not lic.ativa():
+        raise HTTPException(
+            402, "Para exportar é preciso ativar a licença. Abra a "
+                 "engrenagem e cole a chave que você recebeu na compra.")
+    pid = _pid_agente(pid)
+    versao = str((corpo or {}).get("versao") or "")
+    if not re.fullmatch(r"v\d{1,4}", versao):
+        raise HTTPException(400, "versão inválida")
+    exigir_livre(pid)
+    d = proj_dir(pid)
+    trab = agente_trabalho.pasta(d)
+    vdir = trab / "versoes" / versao
+    if not (vdir / "edicao.json").is_file():
+        raise HTTPException(404, "a versão %s não existe" % versao)
+    ed = json.loads((vdir / "edicao.json").read_text(encoding="utf-8"))
+    final_v = vdir / "final.mp4"
+    pronto = final_v.is_file() and not motor.problemas_mp4(final_v)
+    mao = ed.get("origem") == "mao"
+
+    if mao and not pronto:
+        p = ler(pid)
+        if (p.get("modo_mao") or {}).get("base") != versao:
+            # o editor passa a mostrar a versao (o de antes fica guardado)
+            agente_versao_mao.entrar_modo_mao(d, versao,
+                                              gravar=lambda q: gravar(pid, com_padroes(q)))
+        return exportar(pid, {**{k: v for k, v in (corpo or {}).items()
+                                 if k in ("qualidade", "fps", "hardware")}, "_versao": versao})
+
+    saida = d / "renders" / "final.mp4"
+    saida.parent.mkdir(parents=True, exist_ok=True)
+
+    def trabalho(t):
+        t.etapa(0, "abrindo a %s" % versao)
+        t.etapa(1, "conferindo o arquivo da versão")
+        origem = final_v
+        if not pronto:
+            t.etapa(5, "renderizando a %s da fonte" % versao)
+            montar = _kit_montar()
+            destino = trab / "_exportar" / versao
+            destino.mkdir(parents=True, exist_ok=True)
+            try:
+                montar.montar(trab, vdir / "edicao.json", destino=destino)
+            except montar.ErroMontar as e:
+                raise RuntimeError(str(e))
+            origem = destino / "final.mp4"
+        t.etapa(6, "conferindo o arquivo gerado")
+        motor.exigir_mp4_compativel(origem)
+        tmp = saida.with_name("final.tmp.mp4")
+        shutil.copy2(origem, tmp)
+        os.replace(tmp, saida)
+        info = dados_video(saida)
+        if not info["largura"] or info["duracao"] < 0.3:
+            raise RuntimeError("o arquivo final saiu inválido")
+        q = com_padroes(ler(pid))
+        q["ultimo_render"] = {"arquivo": "final.mp4", **info, "versao": versao,
+                              "em": datetime.now().isoformat(timespec="seconds")}
+        gravar(pid, q)
+        return {"arquivo": "final.mp4", **info, "versao": versao,
+                "pasta": str(saida.parent), "avisos": []}
+
+    return tarefas.iniciar("exportar", ETAPAS_EXPORTAR, trabalho, pid)
 
 
 @app.get("/api/elementos-3d")

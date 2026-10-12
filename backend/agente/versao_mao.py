@@ -463,3 +463,47 @@ def ligar_render(pasta_projeto, final_mp4) -> str | None:
         f.write_text(json.dumps(ed, indent=1, ensure_ascii=False), encoding="utf-8")
         return v["versao"]
     return None
+
+
+def ligar_render_em(pasta_projeto, final_mp4, versao: str) -> None:
+    """Exportar UMA versao a mao escolhida: o render vira o final.mp4 dela
+    (copia; a proxima exportacao reescreve renders/final.mp4)."""
+    vdir = trabalho.pasta(pasta_projeto) / "versoes" / versao
+    shutil.copy2(Path(final_mp4), vdir / "final.mp4")
+    f = vdir / "edicao.json"
+    ed = json.loads(f.read_text(encoding="utf-8"))
+    ed["sem_render"] = False
+    f.write_text(json.dumps(ed, indent=1, ensure_ascii=False), encoding="utf-8")
+
+
+def sair_modo_mao(pasta_projeto, projeto: dict | None = None, gravar=None) -> dict:
+    """Volta o editor ao que era antes do modo a mao, sem perder nada.
+
+    1) Se o editor tem mudancas em relacao a versao base (mesmo criterio das
+       `notas` de salvar_mao), elas viram uma versao a mao antes de sair.
+    2) agente/editor_antes_modo_mao.json volta para o project.json (sem
+       `modo_mao`) e o arquivo e RENOMEADO com a hora (nada e apagado), para
+       que a proxima entrada no modo a mao guarde o editor daquele momento.
+    Devolve {"projeto": <project.json>, "versoes": [...], "salvou": "vN"|None}."""
+    pasta_projeto = Path(pasta_projeto)
+    p = projeto if projeto is not None else _ler_proj(pasta_projeto)
+    mm = p.get("modo_mao") or {}
+    trab = trabalho.pasta(pasta_projeto)
+    salvou = None
+    if mm.get("base"):
+        base_ed = edicao_da_versao(pasta_projeto, mm["base"])
+        ed = editor_para_edicao(p, base_ed, trab, pasta_projeto)
+        if not str(ed.get("notas") or "").startswith("sem mudanças"):
+            salvou = salvar_mao(pasta_projeto, p, gravar=gravar)["versao"]
+    snap = pasta_projeto / "agente" / "editor_antes_modo_mao.json"
+    if snap.exists():
+        antes = json.loads(snap.read_text(encoding="utf-8"))
+        guardado = snap.with_name("editor_antes_modo_mao.%s.json"
+                                  % datetime.now().strftime("%Y%m%d-%H%M%S"))
+        snap.replace(guardado)
+    else:
+        # sem o retrato (projeto antigo): so sai do modo, o editor fica como esta
+        antes = _ler_proj(pasta_projeto)
+    antes.pop("modo_mao", None)
+    proj = gravar(antes) if gravar else _escrever_proj(pasta_projeto, antes)
+    return {"projeto": proj, "versoes": trabalho.versoes(trab), "salvou": salvou}
