@@ -11,6 +11,12 @@ quadros aberta com Read) e não só na conta. Escolha os instantes da folha
 onde há elemento, emenda e legenda (o edicao.json da versão tem os tempos de
 saída de cada camada em `saida_t0`/`saida_t1`).
 
+**Padrões, não limites:** quantidade, tempo e posição de cards e a escolha
+da notícia são o padrão para quando a pessoa não especifica. O pedido
+explícito dela passa por cima ("coloca 4 cards juntos" = 4 cards juntos).
+O que nunca muda: notícia real com fonte, nada inventado, e trabalhar só na
+pasta do projeto.
+
 ## 1. Nada sobre o rosto nem sobre a legenda
 - `vox rosto --de T0 --ate T1` dá a caixa do rosto no trecho; card, título,
   imagem e @ ficam fora dela, com folga.

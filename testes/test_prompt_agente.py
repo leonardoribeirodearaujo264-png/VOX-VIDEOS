@@ -95,3 +95,15 @@ def test_sistema_traz_a_data_de_hoje(tmp_path):
     s = sessao.sistema(tmp_path)
     assert "## Pedidos grandes" in s
     assert "data de hoje: " + datetime.now().strftime("%d/%m/%Y") in s
+
+
+def test_padroes_nao_limitam_e_plano_nao_espera():
+    """Pedido da dona do produto (12/10/2026): regras de cards/notícia são
+    padrão de qualidade; o pedido explícito passa por cima; o plano só mostra."""
+    from pathlib import Path
+    raiz = Path(__file__).resolve().parent.parent
+    p = (raiz / "_agente" / "PROMPT-EDITOR.md").read_text(encoding="utf-8")
+    g = (raiz / "_agente" / ".claude" / "skills" / "guia-edicao-vox" / "SKILL.md").read_text(encoding="utf-8")
+    assert "Padrões, não limites" in p and "passa por cima" in p and "4 cards juntos" in p
+    assert "não para pedir permissão" in p and "sem esperar resposta" in p
+    assert "Padrões, não limites" in g and "passa por cima" in g
