@@ -98,8 +98,8 @@ def test_sistema_traz_a_data_de_hoje(tmp_path):
 
 
 def test_padroes_nao_limitam_e_plano_nao_espera():
-    """Pedido da dona do produto (12/10/2026): regras de cards/notícia são
-    padrão de qualidade; o pedido explícito passa por cima; o plano só mostra."""
+    """Pedido da dona do produto (12/10/2026): regras de cards/noticia sao
+    padrao de qualidade; o pedido explicito passa por cima; o plano so mostra."""
     from pathlib import Path
     raiz = Path(__file__).resolve().parent.parent
     p = (raiz / "_agente" / "PROMPT-EDITOR.md").read_text(encoding="utf-8")
