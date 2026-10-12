@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import * as Ic from "../icones.jsx";
 import { Botao, Linha, Selecao } from "../ui.jsx";
+import * as T from "../tempo.js";
 
 /** O que o botão "Exportar" gera: a versão escolhida na barra de versões
  *  (vira o vídeo dela) ou, sem versão tocando, o editor -- que no modo à mão
@@ -25,20 +26,97 @@ export function urlExportado(resultado, projeto, selo = 0) {
   return `/api/projetos/${projeto.id}/midia/render?t=${selo}`;
 }
 
-export function ModalExportar({ projeto, capacidades, versao, aoFechar, aoExportar }) {
-  const [qualidade, setQualidade] = useState(projeto?.render?.qualidade || "alta");
-  const [fps, setFps] = useState(String(projeto?.render?.fps || ""));
-  const [hardware, setHardware] = useState(projeto?.render?.hardware || "auto");
+/** Opções de qualidade: o valor vai ao servidor, o rótulo é o que a pessoa lê. */
+export const QUALIDADES = [
+  { v: "maxima", r: "Máxima (CRF 18)" },
+  { v: "alta", r: "Alta (CRF 20)" },
+  { v: "media", r: "Média" },
+  { v: "rapida", r: "Rápida" },
+];
+
+const AVISO_PADRAO = "Este computador vai usar o processador para gerar o vídeo. Pode levar alguns minutos.";
+
+/** FPS: o padrão é o original; 60 só aparece quando o original já tem ~60. */
+export function opcoesFps(projeto) {
+  const bruto = Number(projeto?.video?.fps) || 30;
+  const orig = Math.round(bruto);
+  return [
+    { v: "", r: `Original (${orig})` },
+    { v: "24", r: "24" },
+    { v: "30", r: "30" },
+    ...(bruto >= 59 ? [{ v: "60", r: "60" }] : []),
+  ];
+}
+
+/** Quanto tempo leva, antes de começar: duração de saída × segundos de
+ *  trabalho por segundo de vídeo (6 no processador, se o servidor não disser). */
+export function estimativaExportar(duracao, capacidades) {
+  const porSeg = Number(capacidades?.tempo_por_segundo) || 6;
+  const seg = Math.max(0, Number(duracao) || 0) * porSeg;
+  if (seg < 60) return "menos de 1 min";
+  return `cerca de ${Math.ceil(seg / 60)} min`;
+}
+
+/** O título do modal, antes e durante: "Exportando: v3". */
+export function tituloExportando(versao, projeto) {
+  if (versao) return `Exportando: ${versao}`;
+  if (projeto?.modo_mao) return "Exportando: edição à mão";
+  return `Exportando: ${projeto?.nome || "projeto"}`;
+}
+
+/** Nome sugerido ao salvar: <projeto>-<versão>.mp4, sem caracteres que o
+ *  Windows recusa em nome de arquivo. */
+export function nomeArquivoExportado(resultado, projeto) {
+  const limpar = (t) => String(t || "").replace(/[\\/:*?"<>|]+/g, "").replace(/\s+/g, " ").trim();
+  const base = limpar(projeto?.nome) || "video";
+  const versao = limpar(resultado?.versao) || (projeto?.modo_mao ? "edicao-a-mao" : "final");
+  return `${base}-${versao}.mp4`;
+}
+
+/** "Salvar como...": com a janela de salvar do navegador, grava o MP4 onde a
+ *  pessoa escolher; sem ela, cai no download comum. */
+export async function salvarComo(url, nome, janela = globalThis.window) {
+  if (typeof janela?.showSaveFilePicker === "function") {
+    let alca;
+    try {
+      alca = await janela.showSaveFilePicker({
+        suggestedName: nome,
+        types: [{ description: "Vídeo MP4", accept: { "video/mp4": [".mp4"] } }],
+      });
+    } catch (e) {
+      if (e?.name === "AbortError") return "cancelado";
+      throw e;
+    }
+    const r = await fetch(url);
+    if (!r.ok) throw new Error("não foi possível ler o vídeo");
+    const blob = await r.blob();
+    const escrita = await alca.createWritable();
+    await escrita.write(blob);
+    await escrita.close();
+    return "salvo";
+  }
+  const a = janela.document.createElement("a");
+  a.href = url; a.download = nome;
+  janela.document.body.appendChild(a); a.click(); a.remove();
+  return "baixado";
+}
+
+export function ModalExportar({ projeto, capacidades, versao, duracaoVersao, aoFechar, aoExportar }) {
+  const salva = projeto?.render?.qualidade;
+  const [qualidade, setQualidade] = useState(QUALIDADES.some((q) => q.v === salva) ? salva : "alta");
+  const opcFps = opcoesFps(projeto);
+  const fpsSalvo = String(projeto?.render?.fps || "");
+  const [fps, setFps] = useState(opcFps.some((o) => o.v === fpsSalvo) ? fpsSalvo : "");
 
   const dim = { "9:16": "1080 × 1920", "16:9": "1920 × 1080", "1:1": "1080 × 1080" };
-  const opcHw = [{ v: "auto", r: `Automático (${capacidades?.nome || "CPU"})` },
-  { v: "libx264", r: "CPU (libx264)" },
-  ...(capacidades?.hardware || []).map((h) => ({ v: h.encoder, r: h.nome }))];
+  const duracao = versao
+    ? Number(duracaoVersao) || 0
+    : T.duracaoSaida(projeto?.cortes || [], projeto?.video?.duracao || 0) || projeto?.video?.duracao || 0;
 
   return (
     <Fundo aoFechar={aoFechar}>
-      <h2 className="mb-4 shrink-0 text-[13px] font-semibold tracking-wide text-zinc-100">
-        EXPORTAR VÍDEO
+      <h2 className="mb-4 shrink-0 text-[13px] font-semibold tracking-wide text-zinc-100" data-titulo-exportar>
+        {tituloExportando(versao, projeto)}
       </h2>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {/* a versão escolhida na barra é o que sai: a pessoa vê antes de gerar */}
@@ -51,45 +129,37 @@ export function ModalExportar({ projeto, capacidades, versao, aoFechar, aoExport
               {dim[projeto?.formato] || "1080 × 1920"}
             </span>
           </Linha>
-          <Linha rotulo="FPS">
-            <Selecao valor={fps} aoMudar={setFps} opcoes={[
-              { v: "", r: `Original (${projeto?.video?.fps || 30})` },
-              { v: "24", r: "24" }, { v: "30", r: "30" }, { v: "60", r: "60" },
-            ]} />
+          <Linha rotulo="Quadros por segundo">
+            <Selecao valor={fps} aoMudar={setFps} opcoes={opcFps} />
           </Linha>
           <Linha rotulo="Qualidade">
-            <Selecao valor={qualidade} aoMudar={setQualidade} opcoes={[
-              { v: "alta", r: "Alta (CRF 18)" },
-              { v: "media", r: "Média (CRF 21)" },
-              { v: "rapida", r: "Rápida (CRF 24)" },
-            ]} />
+            <Selecao valor={qualidade} aoMudar={setQualidade} opcoes={QUALIDADES} />
           </Linha>
-          <Linha rotulo="Codec">
-            <span className="font-mono text-[11px] text-zinc-300">H.264 / AAC</span>
-          </Linha>
-          <Linha rotulo="Hardware">
-            <Selecao valor={hardware} aoMudar={setHardware} opcoes={opcHw} />
+          <Linha rotulo="Tempo estimado">
+            <span className="text-[11px] text-zinc-300" data-estimativa>
+              {estimativaExportar(duracao, capacidades)}
+            </span>
           </Linha>
         </div>
 
-        {capacidades?.aviso && (
-          <p className="mt-3 rounded-md border border-amber-500/25 bg-amber-500/5 p-2.5
-            text-[11px] leading-relaxed text-amber-200/80">{capacidades.aviso}</p>
-        )}
+        <p className="mt-3 rounded-md border border-amber-500/25 bg-amber-500/5 p-2.5
+          text-[11px] leading-relaxed text-amber-200/80" data-aviso-computador>
+          {capacidades?.aviso_cliente || AVISO_PADRAO}
+        </p>
       </div>
 
       <div className="sticky bottom-0 mt-5 flex shrink-0 justify-end gap-2 bg-zinc-900">
         <Botao variante="fantasma" onClick={aoFechar}>Cancelar</Botao>
         <Botao variante="forte" icone={Ic.Exportar}
           onClick={() => aoExportar({
-            qualidade, hardware, fps: fps ? parseInt(fps, 10) : null,
+            qualidade, hardware: projeto?.render?.hardware || "auto", fps: fps ? parseInt(fps, 10) : null,
           })}>FINALIZAR E GERAR VÍDEO</Botao>
       </div>
     </Fundo>
   );
 }
 
-export function ModalProgresso({ tarefa, projeto, aoFechar, aoAbrirPasta, aoNova }) {
+export function ModalProgresso({ tarefa, projeto, versao, aoFechar, aoAbrirPasta, aoNova }) {
   // o anti-cache e fixado quando o render termina: calculado no corpo do
   // render, mudaria a cada repintura e o <video> recarregaria sem parar
   const [selo, setSelo] = useState(0);
@@ -99,12 +169,28 @@ export function ModalProgresso({ tarefa, projeto, aoFechar, aoAbrirPasta, aoNova
   const pronto = tarefa?.estado === "ok";
   const erro = tarefa?.estado === "erro";
   const pct = Math.round((tarefa?.progresso || 0) * 100);
+  const [salvando, setSalvando] = useState(false);
+  const [erroSalvar, setErroSalvar] = useState(null);
+  const urlVideo = pronto ? urlExportado(tarefa.resultado, projeto, selo) : null;
+  const nomeArquivo = pronto ? nomeArquivoExportado(tarefa.resultado, projeto) : "";
+  const temJanelaSalvar = typeof globalThis.window?.showSaveFilePicker === "function";
+  const salvar = async () => {
+    setSalvando(true); setErroSalvar(null);
+    try { await salvarComo(urlVideo, nomeArquivo); }
+    catch { setErroSalvar("Não foi possível salvar o vídeo. Tente de novo ou use \"Abrir pasta\"."); }
+    finally { setSalvando(false); }
+  };
 
   return (
     <Fundo aoFechar={pronto || erro ? aoFechar : null}>
       <h2 className="mb-4 shrink-0 text-[13px] font-semibold tracking-wide text-zinc-100">
         {erro ? "NÃO FOI POSSÍVEL GERAR" : pronto ? "VÍDEO PRONTO" : "PREPARANDO SEU VÍDEO"}
       </h2>
+      {!pronto && !erro && (
+        <p className="-mt-2 mb-3 text-[12px] font-medium text-emerald-300" data-titulo-exportar>
+          {tituloExportando(versao || tarefa?.resultado?.versao, projeto)}
+        </p>
+      )}
 
       {/* o meio rola se precisar; o rodapé com os botões fica sempre à vista */}
       <div className="min-h-0 flex-1 overflow-y-auto" data-corpo-exportar>
@@ -160,13 +246,16 @@ export function ModalProgresso({ tarefa, projeto, aoFechar, aoAbrirPasta, aoNova
             <div className="flex min-h-0 justify-center overflow-hidden rounded-lg border border-zinc-800 bg-black">
               <video controls data-video-exportado
                 className="block max-h-[calc(90vh-240px)] min-h-0 w-full bg-black object-contain"
-                src={urlExportado(tarefa.resultado, projeto, selo)} />
+                src={urlVideo} />
             </div>
             <p className="mt-2 font-mono text-[11px] text-zinc-500">
               {tarefa.resultado?.largura}×{tarefa.resultado?.altura} ·{" "}
               {tarefa.resultado?.duracao}s · {tarefa.resultado?.tamanho_mb} MB ·{" "}
               {tarefa.resultado?.encoder}
             </p>
+            {erroSalvar && (
+              <p className="mt-2 text-[11px] text-red-300" data-erro-salvar>{erroSalvar}</p>
+            )}
             {!!tarefa.resultado?.avisos?.length && (
               <div className="mt-2 rounded-lg border border-amber-900/60 bg-amber-950/30 p-2 text-left">
                 <p className="text-[11px] font-semibold text-amber-300">
@@ -186,6 +275,17 @@ export function ModalProgresso({ tarefa, projeto, aoFechar, aoAbrirPasta, aoNova
           <Botao variante="fantasma" icone={Ic.Pasta} onClick={aoAbrirPasta}>
             Abrir pasta
           </Botao>
+          {temJanelaSalvar ? (
+            <Botao variante="fantasma" onClick={salvar} disabled={salvando} data-salvar-como>
+              {salvando ? "Salvando…" : "Salvar como..."}
+            </Botao>
+          ) : (
+            <a href={urlVideo} download={nomeArquivo} data-salvar-como
+              className="inline-flex items-center gap-1.5 rounded-md border border-transparent px-2.5 py-1.5 text-[12px] transition
+                bg-transparent text-zinc-300 hover:bg-zinc-800">
+              Salvar como...
+            </a>
+          )}
           <Botao variante="normal" onClick={aoNova}>Nova versão</Botao>
           <Botao variante="forte" onClick={aoFechar}>Concluir</Botao>
         </div>
