@@ -68,7 +68,7 @@ class Tarefa:
             for e in self._d["etapas"]:
                 e["estado"] = "ok"
             self._d.update(estado="ok", progresso=1.0, resultado=resultado,
-                           mensagem="concluido",
+                           mensagem="concluído",
                            fim=datetime.now().isoformat(timespec="seconds"))
 
     def falhar(self, erro: str) -> None:
