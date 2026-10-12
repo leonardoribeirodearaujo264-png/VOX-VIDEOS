@@ -104,6 +104,7 @@ def test_padroes_nao_limitam_e_plano_nao_espera():
     raiz = Path(__file__).resolve().parent.parent
     p = (raiz / "_agente" / "PROMPT-EDITOR.md").read_text(encoding="utf-8")
     g = (raiz / "_agente" / ".claude" / "skills" / "guia-edicao-vox" / "SKILL.md").read_text(encoding="utf-8")
+    p, g = " ".join(p.split()), " ".join(g.split())     # frases quebram de linha no markdown
     assert "Padrões, não limites" in p and "passa por cima" in p and "4 cards juntos" in p
     assert "não para pedir permissão" in p and "sem esperar resposta" in p
     assert "Padrões, não limites" in g and "passa por cima" in g
