@@ -104,7 +104,7 @@ def _pasta_powershell() -> Path:
     return raiz / "System32" / "WindowsPowerShell" / "v1.0"
 
 
-def ambiente(trab: Path, chave: str) -> dict:
+def ambiente(trab: Path, chave: str, cache_1h: bool = False) -> dict:
     """O ambiente INTEIRO do processo do agente (e de tudo que ele abrir).
 
     Nada do ambiente do VOX vai junto: sem USERPROFILE/APPDATA/LOCALAPPDATA
@@ -147,6 +147,16 @@ def ambiente(trab: Path, chave: str) -> dict:
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
         "CLAUDE_CODE_ENTRYPOINT": "sdk-py",
     }
+    if cache_1h:
+        # Existe na CLI empacotada (conferido em 12/10/2026 com grep no
+        # claude.exe: ENABLE_PROMPT_CACHING_1H; padrao com chave de API = 5 min).
+        # Escrever no cache de 1 h custa 2x a entrada (5 min: 1,25x), mas a
+        # rodada seguinte que RETOMA a conversa le os ~150 mil tokens a 0,1x em
+        # vez de reescreve-los -- os ajustes vinham com mais de 5 min de
+        # intervalo e pagavam a reescrita inteira. So vale para rodada que
+        # sera retomada (Opus/conversa); ajuste leve abre sessao nova e fica
+        # nos 5 min.
+        env["ENABLE_PROMPT_CACHING_1H"] = "1"
     return env
 
 
@@ -315,7 +325,10 @@ class Rodada:
         self.pid, self.pasta, self.ctx, self.pedido = pid, Path(pasta), ctx, pedido
         self.versao_atual = versao_atual
         self.teto = float(teto_usd or _custo.TETO_PADRAO_USD)
+        self.modelo_pedido = modelo          # a tela pode escolher; senao, rotear() escolhe
         self.modelo = modelo or _custo.MODELO_PRINCIPAL
+        self.leve = False                    # ajuste simples: sessao nova com resumo
+        self.motivo_rota = ""
         self.fila: asyncio.Queue = asyncio.Queue()
         self.cancelada = False
         self.motivo_parada: str | None = None
@@ -447,7 +460,7 @@ class Rodada:
             setting_sources=["project"],
             skills="all",
             agents=agentes,
-            env=ambiente(self.trab, chave),
+            env=ambiente(self.trab, chave, cache_1h=not self.leve),
             max_turns=MAX_TURNOS,
             # o teto do SDK vale por rodada (o processo comeca em "usado 0",
             # visto no registro da conversa em 12/10/2026)
@@ -508,9 +521,8 @@ class Rodada:
             if self._pos_eventos == 0 and (self.trab / "eventos.jsonl").exists():
                 self._pos_eventos = (self.trab / "eventos.jsonl").stat().st_size
             from claude_agent_sdk import ClaudeSDKClient
-            self.sessao_retomada = self._sessao_anterior()
-            self.acumulado_antes = self._acumulado_anterior(self.sessao_retomada)
-            env = ambiente(self.trab, chave)
+            self._rotear()
+            env = ambiente(self.trab, chave, cache_1h=not self.leve)
             try:
                 self.grupo = GrupoDeProcessos()
             except OSError as e:          # sem Job Object: fica o taskkill /T (avisado no registro)
@@ -573,8 +585,25 @@ class Rodada:
                 await asyncio.to_thread(shutil.copy2, origem, self.trab / "assets" / a)
         self._duracao = float((projeto.get("video") or {}).get("duracao") or 0)
 
+    def _rotear(self) -> None:
+        """Modelo e contexto da rodada (custo.rotear). Ajuste leve: Sonnet e
+        sessao NOVA (sem retomar ~150 mil tokens de conversa; o resumo vai no
+        pedido) -- acumulado 0, e a sessao nova passa a ser a guardada, para a
+        proxima rodada retomar ESTA (que ja tem o resumo e o ajuste). O resto
+        retoma a conversa guardada."""
+        tem_versao = bool(trabalho.versoes(self.trab)) if self.trab is not None else False
+        rota = _custo.rotear(self.pedido, tem_versao, self.modelo_pedido)
+        self.modelo, self.leve, self.motivo_rota = rota["modelo"], rota["leve"], rota["motivo"]
+        if self.leve:
+            self.sessao_retomada, self.acumulado_antes = None, 0.0
+        else:
+            self.sessao_retomada = self._sessao_anterior()
+            self.acumulado_antes = self._acumulado_anterior(self.sessao_retomada)
+
     def _prompt(self) -> str:
         p = self.pedido
+        if self.leve and self.trab is not None:
+            p = resumo_sessao_nova(self.trab, self.pasta, self.versao_atual) + "\n\n## Pedido agora\n" + p
         if self.anexos:
             p += "\n\n(a pessoa enviou estas imagens, ja em assets/: %s)" % ", ".join(self.anexos)
         if self.versao_atual:
@@ -599,12 +628,13 @@ class Rodada:
             total = float(resultado.total_cost_usd or 0.0)
             anterior = self.acumulado_antes if resultado.session_id == self.sessao_retomada else 0.0
             custo = round(max(0.0, total - anterior), 6)
-            linha = _custo.registrar(locais.DADOS / "uso.jsonl", resultado, custo=custo)
+            linha = _custo.registrar(locais.DADOS / "uso.jsonl", resultado, custo=custo, modelo=self.modelo)
             uso = {"custo_usd": custo, "custo_acumulado_usd": round(total, 6),
                    "custo_brl": round(custo * _custo.DOLAR_EM_REAL, 2),
                    "tokens_entrada": linha["tokens_entrada"], "tokens_saida": linha["tokens_saida"],
                    "turnos": resultado.num_turns, "segundos": round(time.time() - self.inicio, 1),
-                   "modelo": self.modelo}
+                   "modelo": self.modelo,
+                   "contexto": "sessao nova (resumo)" if self.leve else "conversa retomada"}
             self._guardar_sessao(resultado.session_id, total)
             if resultado.subtype and resultado.subtype != "success":
                 self.emitir({"tipo": "aviso", "texto": _motivo_parada(resultado)})
@@ -854,6 +884,41 @@ def responder(pid: str, respostas: dict) -> bool:
 
 def ativa(pid: str) -> bool:
     return pid in _ATIVAS
+
+
+# ================================================ resumo (sessao nova) =====
+RESUMO_MENSAGENS = 6
+RESUMO_CHARS = 400
+
+
+def resumo_sessao_nova(trab: Path, pasta: Path, versao_atual: str | None = None) -> str:
+    """O que um ajuste leve precisa saber sem retomar a conversa inteira:
+    versoes (pedido + notas), a edicao.json da versao em tela e as ultimas
+    mensagens do chat. Uns poucos mil tokens no lugar de ~150 mil."""
+    vs = trabalho.versoes(trab)
+    atual = versao_atual if any(v["versao"] == versao_atual for v in vs) else (vs[-1]["versao"] if vs else None)
+    linhas = ["## Contexto (sessao nova: a conversa anterior NAO esta carregada)",
+              "Este e um ajuste rapido sobre uma versao que ja existe. Parta da edicao abaixo, mude so o "
+              "que foi pedido, renderize e entregue como versao nova (ou use `vox voltar` para voltar).",
+              "", "### Versoes entregues"]
+    def curto(t: str) -> str:
+        return " ".join((t or "").split())[:RESUMO_CHARS]
+
+    for v in vs:
+        linhas.append("- %s: pedido \"%s\"; notas: %s" % (v["versao"], curto(v.get("pedido")),
+                                                          curto(v.get("notas")) or "-"))
+    if not vs:
+        linhas.append("- nenhuma")
+    if atual:
+        linhas += ["", "### Versao em tela", "%s -- edicao em versoes/%s/edicao.json" % (atual, atual)]
+    msgs = [h for h in historico(pasta) if h.get("papel") in ("eu", "ia") and (h.get("texto") or "").strip()]
+    if msgs and msgs[-1].get("papel") == "eu":
+        msgs = msgs[:-1]                 # o pedido desta rodada ja vem abaixo
+    if msgs:
+        linhas += ["", "### Ultimas mensagens do chat"]
+        for h in msgs[-RESUMO_MENSAGENS:]:
+            linhas.append("- %s: %s" % ("pessoa" if h["papel"] == "eu" else "voce", curto(h["texto"])))
+    return "\n".join(linhas)
 
 
 # ============================================================== historico ===

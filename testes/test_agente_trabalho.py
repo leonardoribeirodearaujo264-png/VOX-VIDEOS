@@ -138,6 +138,7 @@ class _ClienteFalso:
 
     async def query(self, texto):
         self.texto = texto
+        _ClienteFalso.ULTIMO_TEXTO = texto
 
     async def receive_response(self):
         from claude_agent_sdk import ResultMessage
@@ -520,7 +521,129 @@ def test_estimativa_usa_os_custos_medidos():
     e = custo.estimar(pal, "edita no automático", tem_versao=False)
     assert e["tipo"] == "edicao" and e["minimo_usd"] <= 0.76 <= e["maximo_usd"]
     a = custo.estimar(pal, "sobe a legenda", tem_versao=True)
-    assert a["tipo"] == "ajuste" and a["minimo_usd"] <= 0.45 <= a["maximo_usd"]
+    # ajuste simples: Sonnet + sessao nova (conta em custo.AJUSTE_USD), < US$ 0,10 no meio da faixa
+    assert a["tipo"] == "ajuste" and a["modelo"] == custo.MODELO_AJUSTE
+    assert a["minimo_usd"] <= 0.09 <= a["maximo_usd"] and a["maximo_usd"] < 0.45
+    c = custo.estimar(pal, "por que voce cortou o comeco?", tem_versao=True)
+    assert c["tipo"] == "conversa" and c["modelo"] == custo.MODELO_PRINCIPAL
+    assert c["minimo_usd"] <= 0.45 <= c["maximo_usd"]
     longo = custo.estimar([{"text": "x", "start": 0, "end": 1800.0}], "edita", tem_versao=False)
     assert longo["maximo_usd"] > e["maximo_usd"]
     assert custo.TETO_PADRAO_USD >= 1.5 * 0.76
+
+
+# ================================================= custo: rota e contexto ===
+@pytest.mark.parametrize("pedido, leve", [
+    ("sobe a legenda", True),
+    ("Desce um pouco a legenda", True),
+    ("aumenta o card", True),
+    ("diminui o tamanho da legenda", True),
+    ("deixa a legenda amarela", True),
+    ("volta para a versão anterior", True),
+    ("volta pra v2", True),
+    ("troca o estilo da legenda", True),
+    ("coloca uma notícia sobre a reforma tributária", False),
+    ("muda o fundo para um escritório", False),
+    ("pesquisa uma imagem do STF", False),
+    ("corta o trecho do começo", False),
+    ("por que você deixou a legenda em cima?", False),
+    ("ficou bom, mas acho que falta alguma coisa", False),
+    ("edita esse vídeo no automático", False),
+])
+def test_rota_ajuste_simples_vai_para_o_sonnet(pedido, leve):
+    from agente import custo
+    r = custo.rotear(pedido, tem_versao=True)
+    assert r["leve"] is leve, (pedido, r)
+    assert r["modelo"] == (custo.MODELO_AJUSTE if leve else custo.MODELO_PRINCIPAL)
+
+
+def test_rota_sem_versao_e_opus_e_modelo_da_tela_vale():
+    from agente import custo
+    r = custo.rotear("sobe a legenda", tem_versao=False)
+    assert r == {"modelo": custo.MODELO_PRINCIPAL, "leve": False, "motivo": "primeira edicao"}
+    r = custo.rotear("sobe a legenda", tem_versao=True, modelo="claude-opus-5-5")
+    assert r["modelo"] == "claude-opus-5-5" and r["leve"]
+    r = custo.rotear("muda o fundo", tem_versao=True, modelo="claude-haiku-5-5")
+    assert r["modelo"] == "claude-haiku-5-5" and not r["leve"]
+
+
+def _versao_com_notas(trab, nome, pedido, notas):
+    v = trab / "versoes" / nome
+    v.mkdir(parents=True)
+    (v / "final.mp4").write_bytes(b"mp4")
+    (v / "edicao.json").write_text(json.dumps({"versao": nome, "pedido": pedido, "notas": notas}),
+                                   encoding="utf-8")
+
+
+def test_resumo_da_sessao_nova_tem_versoes_notas_e_conversa(tmp_path):
+    d, p = _projeto(tmp_path)
+    trab = trabalho.preparar(d, p)
+    _versao_com_notas(trab, "v1", "edita", "cortei 4 silencios; legenda juridico premium")
+    _versao_com_notas(trab, "v2", "sobe a legenda", "legenda 8% mais alta")
+    sessao.historico_add(d, {"papel": "eu", "texto": "sobe a legenda"})
+    sessao.historico_add(d, {"papel": "ia", "texto": "Subi a legenda.\nFicou na v2."})
+    sessao.historico_add(d, {"papel": "eu", "texto": "aumenta o card"})       # o pedido atual
+    r = sessao.resumo_sessao_nova(trab, d, "v1")
+    assert 'v1: pedido "edita"; notas: cortei 4 silencios' in r
+    assert 'v2: pedido "sobe a legenda"; notas: legenda 8% mais alta' in r
+    assert "versoes/v1/edicao.json" in r                       # a versao que esta na tela
+    assert "voce: Subi a legenda. Ficou na v2." in r
+    assert "aumenta o card" not in r                           # vem como pedido, nao repetido
+    assert len(r) < 4000                                       # poucos mil tokens, nao 150 mil
+
+
+async def _coletar(gerador):
+    return [json.loads(x.split("data: ", 1)[1]) async for x in gerador]
+
+
+def test_ajuste_simples_abre_sessao_nova_e_conta_o_custo_certo(tmp_path, monkeypatch):
+    """Edicao (Opus, s-1, US$ 0,76) -> "sobe a legenda" (Sonnet, sessao NOVA
+    s-2, US$ 0,09: o acumulado comeca do 0) -> pergunta (Opus retoma s-2, a
+    ultima guardada, e conta so a diferenca 0,39 - 0,09)."""
+    import shutil
+
+    import locais
+    d, p, ctx = _preparar_falso(tmp_path, monkeypatch)
+    sids = iter(["s-1", "s-2", "s-2"])
+    original = _ClienteFalso.receive_response
+
+    async def resposta(self):
+        sid = next(sids)
+        async for m in original(self):
+            m.session_id = sid
+            yield m
+    monkeypatch.setattr(_ClienteFalso, "receive_response", resposta)
+    conv = locais.DADOS / "agente" / "projects" / "x"
+    conv.mkdir(parents=True)
+    for s in ("s-1", "s-2"):
+        (conv / ("%s.jsonl" % s)).write_text("{}", encoding="utf-8")
+    versoes = d / "_agente" / "trabalho" / "versoes"
+
+    def rodada(pedido, total):
+        _ClienteFalso.TOTAL = total
+        if (versoes / "v1").exists():          # o falso sempre entrega a v1
+            shutil.rmtree(versoes / "v1")
+        evs = asyncio.run(_coletar(sessao.correr("p1", d, ctx, pedido)))
+        return evs[-1]["uso"], _ClienteFalso.ULTIMO
+
+    try:
+        uso1, op1 = rodada("edita", 0.76)
+        _versao_com_notas(d / "_agente" / "trabalho", "v0", "edita", "primeira")
+        uso2, op2 = rodada("sobe a legenda", 0.09)
+        texto2 = _ClienteFalso.ULTIMO_TEXTO
+        uso3, op3 = rodada("por que voce deixou o card ali?", 0.39)
+    finally:
+        _ClienteFalso.TOTAL = 0.12
+    assert op1.model == "claude-opus-5-5" and op1.resume is None
+    assert op1.env.get("ENABLE_PROMPT_CACHING_1H") == "1"       # rodada que sera retomada
+    assert uso1["custo_usd"] == 0.76
+    assert op2.model == "claude-sonnet-5-5" and op2.resume is None   # sessao nova, nao a s-1
+    assert "ENABLE_PROMPT_CACHING_1H" not in op2.env
+    assert 'v0: pedido "edita"; notas: primeira' in texto2 and texto2.endswith("sobe a legenda")
+    assert uso2["custo_usd"] == 0.09 and uso2["custo_acumulado_usd"] == 0.09
+    assert uso2["modelo"] == "claude-sonnet-5-5" and uso2["contexto"] == "sessao nova (resumo)"
+    assert op3.model == "claude-opus-5-5" and op3.resume == "s-2"     # retoma a ultima sessao
+    assert abs(uso3["custo_usd"] - 0.30) < 1e-9 and uso3["contexto"] == "conversa retomada"
+    linhas = [json.loads(x) for x in (locais.DADOS / "uso.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [(x["modelo"], round(x["custo"], 2)) for x in linhas] == [
+        ("agente/claude-opus-5-5", 0.76), ("agente/claude-sonnet-5-5", 0.09), ("agente/claude-opus-5-5", 0.3)]
