@@ -994,6 +994,20 @@ com camada atrás; 3ª — cache da fila e "atrás" ilegível; cada uma está em
   assenta na linha do cabelo (acima da caixa do rosto, nunca sobre ele).
 - Bases de teste (`_tmp/base_etapa4`, `_tmp/base_modelos`) apagadas no fim;
   worktrees `D:\VOX-wt-a/b/c` removidos.
+- **Incidente na limpeza (12/10, depois do commit):** os worktrees tinham
+  junções para `_python`, `_ffmpeg`, `_modelos`, `node_modules`,
+  `_remotion/site` e `_referencias` de `D:\VOX-VIDEOS`; o `rm -rf` seguiu as
+  junções e esvaziou os originais. Nada rastreado pelo git nem a base da
+  cliente (`D:\VOX Videos`) foi tocado. Reconstruído pelos passos da própria
+  esteira (Python 3.12.10 embutido + requirements, FFmpeg 8.0, YuNet, pesos
+  do recorte, `npm ci`, site do Remotion) e a bateria rodada de novo. Os 4
+  vídeos de referência foram recopiados da origem; a **análise deles
+  (`_referencias/analise`) se perdeu** — o que ela decidiu está em
+  `ARQUITETURA.md`, nos presets e no `_referencias/README.md` novo; refazê-la
+  é uma sessão própria. Lição registrada: nunca `rm -rf` em worktree.
+- **Esteira:** o YuNet vinha do `raw.githubusercontent`, que entrega o
+  ponteiro LFS (131 bytes) e derrubava a etapa; passou para o endpoint
+  `media.githubusercontent` (commit `570d347`, tag `v1.2.0` movida para ele).
 
 ## Checklist de 5 minutos
 
