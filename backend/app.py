@@ -582,10 +582,14 @@ def saude():
 
 
 @app.get("/api/capacidades")
-def capacidades():
+def capacidades(encoder: str | None = None):
     # Os formatos vao junto para a interface nao manter uma segunda lista
     # que envelhece em separado da daqui.
-    return {**motor.capacidades(),
+    caps = motor.capacidades()
+    # tempo_por_segundo: segundos de exportacao por segundo de video, do
+    # encoder escolhido (ou do pedido em ?encoder=)
+    esc = caps["escolhido"] if encoder in (None, "", "auto") else encoder
+    return {**caps, "tempo_por_segundo": motor.tempo_por_segundo(esc),
             "formatos": [{"id": k, **v} for k, v in FORMATOS.items()]}
 
 
@@ -674,7 +678,80 @@ async def criar(file: UploadFile = File(...)):
          **json.loads(json.dumps(PROJETO_BASE))}
     (d / "project.json").write_text(json.dumps(p, indent=2, ensure_ascii=False),
                                     encoding="utf-8")
+    if str(info.get("codec") or "").lower() == "hevc":
+        # iPhone grava em HEVC, que muito player nao abre: o original fica
+        # intacto e uma copia H.264 passa a ser o video do projeto
+        return {**p, "aviso_iphone": AVISO_IPHONE,
+                "tarefa": iniciar_conversao_hevc(pid)}
     return p
+
+
+AVISO_IPHONE = ("Vídeo do iPhone detectado: preparando uma cópia que "
+                "funciona em qualquer player.")
+
+
+def iniciar_conversao_hevc(pid: str) -> dict:
+    """Cria source/<nome>-h264.mp4 a partir do original HEVC e troca
+    `video.arquivo` para a copia (o original continua em source/).
+
+    O proxy le `video.arquivo` na hora em que roda: gerado depois da troca,
+    sai da copia; gerado antes, sai do original (o ffmpeg le HEVC) -- os
+    dois funcionam.
+    """
+    p = com_padroes(ler(pid))
+    d = proj_dir(pid)
+    original = p["video"]["arquivo"]
+    src = d / "source" / original
+    copia = d / "source" / (Path(original).stem + "-h264.mp4")
+    dur = float(p["video"].get("duracao") or 0)
+
+    def trabalho(t):
+        t.etapa(0, "convertendo o vídeo do iPhone")
+        parte = copia.with_suffix(".parte.mp4")
+        parte.unlink(missing_ok=True)
+        r = motor.ff_ao_vivo(
+            ["-y", "-i", str(src), "-map", "0:v:0", "-map", "0:a:0?",
+             "-c:v", "libx264", "-preset", "veryfast", "-crf", "16",
+             "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000",
+             "-movflags", "+faststart", str(parte)],
+            duracao=dur,
+            aofracao=lambda f: t.progresso_na_etapa(
+                f, "convertendo: %s de %s" % (_mmss(f * dur), _mmss(dur))),
+            cancelado=cancelador(t), timeout=3600)
+        if r.returncode != 0 or not parte.exists():
+            parte.unlink(missing_ok=True)
+            raise RuntimeError("conversão falhou: " + (r.stderr or "")[-600:])
+        os.replace(parte, copia)
+        t.etapa(1, "atualizando o projeto")
+        info = dados_video(copia)
+        q = com_padroes(ler(pid))
+        q["video"] = {**q["video"], **info, "arquivo": copia.name,
+                      "original": original, "convertido_de": "hevc"}
+        return gravar(pid, q)
+
+    return tarefas.iniciar("converter", ["Convertendo o vídeo do iPhone",
+                                         "Atualizando o projeto"], trabalho, pid)
+
+
+TEXTO_PROJETO_ANTIGO_MAO = ("Projeto antigo: a legenda já está no vídeo. "
+                            "Para editar tudo, abra a versão no projeto original.")
+
+
+def _marcar_projeto_antigo_mao(pid: str, p: dict) -> dict:
+    """Projeto antigo "(a mao)": o V1 e o MP4 da versao, com a legenda ja
+    queimada; a trilha CC por cima saia como legenda DUPLICADA na exportacao.
+
+    Na primeira abertura oculta a CC e marca `legenda_no_video` -- uma vez
+    so: se a pessoa religar a CC depois, a escolha dela fica. Nada mais e
+    apagado nem convertido.
+    """
+    if "legenda_no_video" in p:
+        return p
+    q = com_padroes(ler(pid))
+    q.setdefault("trilhas", {}).setdefault("CC", {})["oculta"] = True
+    q["legenda_no_video"] = True
+    gravar(pid, q)
+    return conferir_etapas(com_padroes(ler(pid)))
 
 
 @app.get("/api/projetos/{pid}")
@@ -688,6 +765,12 @@ def obter(pid: str):
     """
     p = conferir_etapas(com_padroes(ler(pid)))
     d = proj_dir(pid)
+    origem = p.get("origem_agente") or {}
+    if origem:
+        p = _marcar_projeto_antigo_mao(pid, p)
+        p["projeto_antigo_mao"] = {
+            "projeto": origem.get("projeto"), "versao": origem.get("versao"),
+            "texto": TEXTO_PROJETO_ANTIGO_MAO}
     try:
         pend = motor.transcricao_pendente(
             d / "captions" / "transcript.json",
@@ -1703,6 +1786,20 @@ ETAPAS_EXPORTAR = ["Salvando o projeto", "Conferindo as configurações",
                    "Renderizando", "Conferindo o arquivo"]
 
 
+def aplicar_trilhas_na_exportacao(q: dict) -> dict:
+    """Trilhas ocultas/mudas da timeline valem na exportacao, como no preview.
+
+    CC oculta desliga a legenda: sem ela nao ha ASS nem filtro de legenda.
+    """
+    tril = q.get("trilhas") or {}
+    if (tril.get("EL") or {}).get("oculta"):
+        q["elementos"], q["motion"], q["elementos3d"], q["cenas"] = [], [], [], []
+        q["divisoes"] = []
+    if (tril.get("CC") or {}).get("oculta"):
+        q.setdefault("legenda", {})["ativa"] = False
+    return q
+
+
 @app.post("/api/projetos/{pid}/exportar")
 def exportar(pid: str, opcoes: dict | None = None):
     if not lic.ativa():
@@ -1734,13 +1831,7 @@ def exportar(pid: str, opcoes: dict | None = None):
         larg, alt = dimensoes(q.get("formato"))
 
         t.etapa(2, "garantindo a transcrição")
-        # trilhas ocultas/mudas da timeline valem na exportacao, como no preview
-        tril = q.get("trilhas") or {}
-        if (tril.get("EL") or {}).get("oculta"):
-            q["elementos"], q["motion"], q["elementos3d"], q["cenas"] = [], [], [], []
-            q["divisoes"] = []
-        if (tril.get("CC") or {}).get("oculta"):
-            q["legenda"]["ativa"] = False
+        aplicar_trilhas_na_exportacao(q)
         quer_legenda = q["legenda"].get("ativa", True) and q["legenda"].get("estilo")
         if quer_legenda and not tr.exists():
             dados = motor.transcrever(src, tr,

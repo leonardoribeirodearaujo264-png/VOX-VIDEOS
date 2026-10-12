@@ -212,13 +212,34 @@ def capacidades() -> dict:
                 "-f", "null", "-"], timeout=90)
         if r.returncode == 0 and "Error" not in (r.stderr or ""):
             achados.append({"encoder": enc, "nome": rotulo})
+    if not achados:
+        # o detalhe tecnico fica no log; a pessoa ve so a frase de AVISO_CPU
+        logging.getLogger("vox").info(
+            "Nenhum encoder de hardware funcional nesta maquina: os drivers "
+            "NVENC/QSV/AMF nao respondem. O render usa CPU (libx264).")
+    escolhido = achados[0]["encoder"] if achados else "libx264"
     _CAPS = {"hardware": achados,
-             "escolhido": achados[0]["encoder"] if achados else "libx264",
+             "escolhido": escolhido,
              "nome": achados[0]["nome"] if achados else "libx264 (CPU)",
-             "aviso": None if achados else
-                      "Nenhum encoder de hardware funcional nesta maquina: os "
-                      "drivers NVENC/QSV/AMF nao respondem. O render usa CPU."}
+             "aviso": None if achados else AVISO_CPU,
+             "tempo_por_segundo": tempo_por_segundo(escolhido)}
     return _CAPS
+
+
+# Texto para a pessoa quando nao ha placa de video que ajude no render.
+AVISO_CPU = ("Este computador vai usar o processador para gerar o vídeo. "
+             "Pode levar alguns minutos.")
+
+# Segundos de exportacao por segundo de video final. Medido neste i5:
+# 35 s em 1080x1920 levaram ~210 s no libx264 (~6 s/s); os encoders de
+# hardware ficam em ~2 s/s (a montagem dos filtros continua na CPU).
+TEMPO_POR_SEGUNDO_CPU = 6.0
+TEMPO_POR_SEGUNDO_HW = 2.0
+
+
+def tempo_por_segundo(encoder: str | None) -> float:
+    """Estimativa de segundos de exportacao por segundo de video final."""
+    return TEMPO_POR_SEGUNDO_HW if str(encoder or "").startswith("h264_") else TEMPO_POR_SEGUNDO_CPU
 
 
 # Todo MP4 final sai assim: H.264 High 8 bits yuv420p + AAC 48 kHz estereo +
@@ -228,11 +249,16 @@ def capacidades() -> dict:
 AUDIO_SAIDA = ["-ar", "48000", "-ac", "2"]
 
 
+CRF_QUALIDADE = {"maxima": "18", "alta": "20", "media": "21", "rapida": "24"}
+
+
 def params_encoder(qualidade: str, escolhido: str) -> list[str]:
-    crf = {"alta": "18", "media": "21", "rapida": "24"}.get(qualidade, "18")
+    # maxima = a antiga "alta" (CRF 18); "alta" virou o padrao com CRF 20,
+    # visualmente igual e bem mais leve. Nome desconhecido cai no padrao.
+    crf = CRF_QUALIDADE.get(qualidade, CRF_QUALIDADE["alta"])
     if escolhido == "libx264":
         return ["-c:v", "libx264", "-preset",
-                "medium" if qualidade == "alta" else "veryfast",
+                "medium" if qualidade in ("maxima", "alta") else "veryfast",
                 "-crf", crf, "-pix_fmt", "yuv420p", "-profile:v", "high"]
     if not str(escolhido).startswith("h264_"):
         # encoder desconhecido (ex.: hevc_*) nao entra: volta para o libx264
