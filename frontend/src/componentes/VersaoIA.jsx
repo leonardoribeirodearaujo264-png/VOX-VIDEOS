@@ -60,9 +60,31 @@ export function BarraVersoes({ versoes, atual, base, aoEscolher, aoEditor, aoAju
   );
 }
 
-/** Faixa do modo à mão: deixa claro de qual versão a pessoa partiu e oferece
- *  gravar o que está no editor como uma versão nova na lista. */
-export function BarraModoMao({ modo, aoSalvar, salvando }) {
+/** A versão mais nova que o player consegue tocar (vN de maior N com
+ *  final.mp4). Versão à mão sem render não toca: fica de fora. */
+export function versaoMaisNova(versoes) {
+  const num = (v) => Number(String(v?.versao || "").replace(/\D/g, "")) || 0;
+  const tocaveis = (versoes || []).filter((v) => v?.versao && !v.sem_render);
+  if (!tocaveis.length) return null;
+  return tocaveis.reduce((a, b) => (num(b) > num(a) ? b : a)).versao;
+}
+
+/** Sai do modo à mão no backend e diz o que a tela faz em seguida: o projeto
+ *  (já preparado), a lista, o aviso (se salvou vN) e a versão a mostrar. */
+export async function sairDoModoMao(api, pid) {
+  const r = await api.sairModoMao(pid);
+  const versoes = r?.versoes || [];
+  return {
+    projeto: r?.projeto,
+    versoes,
+    aviso: r?.salvou ? `Suas mudanças foram salvas como ${r.salvou} à mão` : null,
+    mostrar: versaoMaisNova(versoes),
+  };
+}
+
+/** Faixa do modo à mão: deixa claro de qual versão a pessoa partiu, oferece
+ *  gravar o que está no editor como uma versão nova na lista e sair do modo. */
+export function BarraModoMao({ modo, aoSalvar, salvando, aoSair, saindo }) {
   if (!modo) return null;
   return (
     <div className="flex shrink-0 items-center gap-2 border-b border-amber-800/60 bg-amber-950/60 px-3 py-1.5 text-[12px]"
@@ -80,6 +102,13 @@ export function BarraModoMao({ modo, aoSalvar, salvando }) {
         className="rounded-r1 bg-amber-600 px-2.5 py-0.5 font-medium text-white hover:bg-amber-500 disabled:opacity-50">
         {salvando ? "salvando…" : "Salvar versão à mão"}
       </button>
+      {aoSair && (
+        <button onClick={aoSair} disabled={saindo || salvando} data-sair-mao
+          title="Volta para as versões; se houver mudanças, elas são salvas como uma versão à mão"
+          className="rounded-r1 border border-amber-700 px-2.5 py-0.5 text-amber-100 hover:bg-amber-900/60 disabled:opacity-50">
+          {saindo ? "saindo…" : "Sair do modo à mão"}
+        </button>
+      )}
     </div>
   );
 }
