@@ -1364,6 +1364,7 @@ export default function App() {
                   aoMudarCortes={(c) => mudar({ cortes: c })}
                   selecao={selecao} aoSelecionar={setSelecao} ops={ops}
                   api={api} trilhas={trilhasVivas} aoMudarTrilhas={(t) => mudar({ trilhas: t })}
+                  aoMudarAudio={(patch) => mudar(patch)}
                   aoSoltar={soltarItem}
                   aoMais={(t) => { setTempoAtual(t); setBiblioteca("motion"); }}
                   menu={{
