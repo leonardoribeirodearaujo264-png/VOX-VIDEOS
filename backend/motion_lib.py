@@ -475,7 +475,7 @@ COMPATIBILIDADE = {"card": "Card"}
 # composicoes do VOX que nao sao motion da biblioteca (nao aparecem na
 # ferramenta nem no catalogo): a camada das legendas premium
 # (backend/legenda_premium.py), renderizada pelo mesmo remotion.renderizar
-INTERNAS = {"legendas_premium": "LegendasPremium"}
+INTERNAS = {"legendas_premium": "LegendasPremium", "legenda_pacote": "LegendaPacote"}
 
 
 def composicao(tipo: str) -> str:

@@ -83,7 +83,7 @@ TIMEOUT_RENDER_S = 240
 # para projetos antigos ja gravados
 TIPOS = {t: d["composicao"] for t, d in __import__("motion_lib").TIPOS.items()} | {"card": "Card"}
 ARQUIVOS_NOSSOS = ("package.json", "package-lock.json", "bundle.mjs", "render.cjs",
-                   "remotion.config.ts", "tsconfig.json")
+                   "remotion.config.ts", "tsconfig.json", "webpack-legendas.mjs")
 PASTAS_NOSSAS = ("src", "public")
 LINK_LICENCA = "https://www.remotion.pro/license"
 AVISO_LICENCA = (
@@ -176,7 +176,7 @@ def assinatura_fonte() -> str:
         for a in sorted((FONTE / pasta).rglob("*")):
             if a.is_file():
                 h.update(a.relative_to(FONTE).as_posix().encode()); h.update(a.read_bytes())
-    for a in ("remotion.config.ts", "package.json"):
+    for a in ("remotion.config.ts", "package.json", "bundle.mjs", "webpack-legendas.mjs"):
         if (FONTE / a).exists():
             h.update((FONTE / a).read_bytes())
     return h.hexdigest()

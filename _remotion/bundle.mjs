@@ -7,6 +7,7 @@
 //
 //   node bundle.mjs
 import {bundle} from '@remotion/bundler';
+import {aliasesLegendas} from './webpack-legendas.mjs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -18,5 +19,6 @@ await bundle({
   outDir: saida,
   publicDir: path.join(aqui, 'public'),
   onProgress: (p) => { if (p % 25 === 0) console.log('bundle', p + '%'); },
+  webpackOverride: (config) => aliasesLegendas(config),
 });
 console.log('site pronto em', saida, 'em', ((Date.now() - t0) / 1000).toFixed(1), 's');

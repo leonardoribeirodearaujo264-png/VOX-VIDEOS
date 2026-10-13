@@ -73,7 +73,7 @@ Não há vínculo de código entre os dois.
 
 | Fonte | Licença |
 |---|---|
-| Anton, Bangers, Bebas Neue, Inter, Inter Tight, Instrument Serif, JetBrains Mono, Oswald, Playfair Display, Poppins, Montserrat (textos da licença de Playfair Display e Inter Tight em `_fontes/licencas/`) | [SIL Open Font License 1.1](https://openfontlicense.org/) |
+| Anton, Bangers, Bebas Neue, Inter, Inter Tight, Instrument Serif, JetBrains Mono, Oswald, Playfair Display, Poppins, Montserrat, Bricolage Grotesque, Dancing Script, Outfit, Rajdhani (textos da licença de Playfair Display e Inter Tight em `_fontes/licencas/`) | [SIL Open Font License 1.1](https://openfontlicense.org/) |
 | Luckiest Guy | Apache-2.0 |
 
 A SIL OFL permite uso comercial e redistribuição junto com o programa. Proíbe
@@ -116,3 +116,14 @@ pacotes instalados, em `_python/Lib/site-packages/<pacote>/`, e nas pastas de
 
 Para pedir qualquer código-fonte coberto por estas licenças, fale com quem lhe
 forneceu o editor.
+
+
+## Legendas de pacotes (Remotion, instalados pelo npm na máquina do usuário)
+
+| Pacote | Versão | Licença | Autor |
+|---|---|---|---|
+| remotion-captions-themes | 1.0.8 | MIT | Vinayak Shukla |
+| remotion-captioneer | 1.1.0 | MIT | Shuvo Roy |
+| remotion-captions-kit | 0.2.0 | MIT | Brayden Blackwell |
+
+Textos completos em `_remotion/public/licencas/`.

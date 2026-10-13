@@ -17,10 +17,34 @@
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "remotion": "^4.0.534",
-    "zod": "^3.25.76"
+    "zod": "^3.25.76",
+    "@remotion/captions": "4.0.534",
+    "remotion-captions-themes": "1.0.8",
+    "remotion-captions-kit": "0.2.0",
+    "remotion-captioneer": "1.1.0"
   },
   "devDependencies": {
     "@remotion/bundler": "^4.0.534",
     "@remotion/cli": "^4.0.534"
+  },
+  "overrides": {
+    "remotion-captioneer": {
+      "remotion": "$remotion",
+      "react": "$react",
+      "react-dom": "$react-dom",
+      "@remotion/captions": "$@remotion/captions",
+      "@remotion/player": "4.0.534",
+      "@remotion/install-whisper-cpp": "4.0.534"
+    },
+    "remotion-captions-themes": {
+      "react": "$react",
+      "react-dom": "$react-dom",
+      "remotion": "$remotion"
+    },
+    "remotion-captions-kit": {
+      "react": "$react",
+      "remotion": "$remotion",
+      "@remotion/captions": "$@remotion/captions"
+    }
   }
 }

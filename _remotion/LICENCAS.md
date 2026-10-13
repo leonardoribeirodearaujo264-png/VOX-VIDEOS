@@ -22,6 +22,7 @@ licença em Configuração → Motion graphics (`backend/remotion.py`).
 | `remotion`, `@remotion/renderer`, `@remotion/cli`, `@remotion/bundler`, `@remotion/fonts` 4.0.534 | registro npm | **Remotion License** (gratuita até 3 pessoas; acima, Automators: US$ 0,01/render, mín. US$ 100/mês) | sha512 do `package-lock.json` (npm ci) |
 | `@remotion/licensing` | registro npm | MIT | idem |
 | React, webpack e dependências | registro npm | MIT e similares | idem |
+| `remotion-captions-themes` 1.0.8 (Vinayak Shukla), `remotion-captioneer` 1.1.0 (Shuvo Roy), `remotion-captions-kit` 0.2.0 (Brayden Blackwell), `@remotion/captions` 4.0.534 | registro npm | **MIT** (cópias em `public/licencas/`; o `package.json` do themes não declara licença, o arquivo LICENSE do pacote é MIT) | sha512 do lock; `overrides` no `package.json` forçam uma cópia só de React 19 e Remotion 4.0.534 (o captioneer fixava 4.0.438/React 18). Conferido em 13/10/2026: themes e kit sem rede nem execução; do captioneer só `dist/components` e `dist/presets` entram no bundle (alias em `webpack-legendas.mjs`), a transcrição/CLI dele não |
 | Chrome Headless Shell 157 | baixado pelo próprio Remotion (`remotion browser ensure`) | BSD-3-Clause (Chromium) | o Remotion fixa a versão; o VOX confere que o executável existe |
 
 Tamanho medido: download ≈ 220 MB, instalado 816 MB em `<base>/Remotion`.

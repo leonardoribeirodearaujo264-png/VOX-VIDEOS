@@ -12,6 +12,7 @@ import {Transicao, transicaoSchema} from './Transicao';
 import {carregarFontes} from './fontes';
 import {LegendasPremium} from './legendas/LegendaPremium';
 import type {BlocoLegenda} from './legendas/tipos';
+import {LegendaPacote, type PropsLegendaPacote} from './legendas_pacotes/LegendaPacote';
 
 // Quadro e duração vêm das props (calculateMetadata), para a MESMA
 // composição servir a 9:16, 16:9 e 1:1 com a duração que o VOX pedir.
@@ -90,6 +91,13 @@ export const RemotionRoot: React.FC = () => (
       defaultProps={{blocos: [] as BlocoLegenda[], largura: 1080, altura: 1920, segundos: 7, fps: 30}}
       calculateMetadata={metadados}
       width={1080} height={1920} fps={30} durationInFrames={210} />
+    {/* Legendas de pacotes MIT (themes, captioneer, kit): camada transparente */}
+    <Composition id="LegendaPacote"
+      component={(p: PropsLegendaPacote) => <LegendaPacote {...p} />}
+      defaultProps={{pacote: 'themes', estilo: 'kinetic-01', palavras: [], largura: 1080, altura: 1920,
+                     segundos: 5, fps: 30} as PropsLegendaPacote}
+      calculateMetadata={metadados}
+      width={1080} height={1920} fps={30} durationInFrames={150} />
     <Composition id="Transicao" component={com(Transicao)} schema={transicaoSchema}
       defaultProps={transicaoSchema.parse({segundos: 0.5, y: 0.5})} calculateMetadata={metadados}
       width={1080} height={1920} fps={30} durationInFrames={15} />
