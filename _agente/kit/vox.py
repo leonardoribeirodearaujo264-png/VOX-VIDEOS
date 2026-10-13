@@ -111,7 +111,12 @@ def projeto() -> dict:
 
 
 def fonte() -> Path:
+    """O video para ANALISE (silencios, rosto): a copia leve de edicao quando
+    existe (720p SDR, ja na orientacao certa; o original 4K HDR leva minutos
+    so para decodificar). Mesmo relogio do original."""
     pj = projeto()
+    if pj.get("fonte_leve") and (TRABALHO / pj["fonte_leve"]).exists():
+        return caminho(pj["fonte_leve"], deve_existir=True)
     return caminho(pj["fonte"], deve_existir=True)
 
 

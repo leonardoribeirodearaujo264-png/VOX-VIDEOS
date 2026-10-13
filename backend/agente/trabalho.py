@@ -47,6 +47,21 @@ def _ligar_ou_copiar(origem: Path, destino: Path) -> str:
         return "copia"
 
 
+def _dados_leve(arq: Path) -> dict:
+    """largura/altura/fps da copia leve (ffprobe)."""
+    import subprocess
+    try:
+        import caminhos
+        r = subprocess.run([caminhos.ffprobe_exe(), "-v", "error", "-select_streams", "v:0", "-show_entries",
+                            "stream=width,height,r_frame_rate", "-of", "json", str(arq)],
+                           capture_output=True, text=True, timeout=30, creationflags=getattr(caminhos, "SEM_JANELA", 0))
+        s = json.loads(r.stdout)["streams"][0]
+        n, d = (s.get("r_frame_rate") or "30/1").split("/")
+        return {"largura": int(s["width"]), "altura": int(s["height"]), "fps": round(float(n) / float(d or 1), 3)}
+    except Exception:  # noqa: BLE001
+        return {"largura": 720, "altura": 1280, "fps": 30.0}
+
+
 def preparar(pasta_projeto: Path, projeto: dict) -> Path:
     """Cria (ou atualiza) a pasta de trabalho. Idempotente."""
     trab = pasta(pasta_projeto)
@@ -61,6 +76,19 @@ def preparar(pasta_projeto: Path, projeto: dict) -> Path:
     tr = Path(pasta_projeto) / "captions" / "transcript.json"
     if tr.exists():
         shutil.copy2(tr, trab / "entrada" / "transcricao.json")
+    # Copia leve de edicao (720p, 30 fps, SDR, a do preview): prévia, quadros,
+    # rosto e conferencia do agente leem DELA; so a exportacao le o original.
+    # Visto em 12/10/2026: iPhone 4K 120 fps HDR -> prévia de 30 s levava
+    # minutos com o ajuste de cor HDR e a rodada caia no meio.
+    leve = None
+    try:
+        import locais
+        prox = locais.cache_do_projeto(projeto.get("id") or Path(pasta_projeto).name) / "proxy" / "preview.mp4"
+        if prox.exists() and prox.stat().st_size > 0 and (v.get("copia_edicao") != "original"):
+            leve = trab / "entrada" / "video_leve.mp4"
+            _ligar_ou_copiar(prox, leve)
+    except Exception:  # noqa: BLE001 -- sem copia leve, tudo le o original (como antes)
+        leve = None
     info = {"projeto": projeto.get("id"), "nome": projeto.get("nome"),
             "fonte": "entrada/" + destino.name, "duracao": float(v.get("duracao") or 0),
             "largura": v.get("largura"), "altura": v.get("altura"), "fps": v.get("fps"),
@@ -69,6 +97,9 @@ def preparar(pasta_projeto: Path, projeto: dict) -> Path:
             "formato": projeto.get("formato") or "9:16",
             "tema": projeto.get("tema") or {},
             "transcrito": tr.exists(), "preparado_em": datetime.now().isoformat(timespec="seconds")}
+    if leve is not None:
+        info["fonte_leve"] = "entrada/" + leve.name
+        info["leve"] = _dados_leve(leve)
     (trab / "entrada" / "projeto.json").write_text(json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8")
     return trab
 

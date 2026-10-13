@@ -25,6 +25,7 @@ Eventos SSE para a tela: `rodada`, `pensando`, `texto`, `etapa`, `passo`,
 from __future__ import annotations
 
 import asyncio
+import collections
 import json
 import os
 import shutil
@@ -325,6 +326,9 @@ class Rodada:
         self.id = uuid.uuid4().hex[:12]
         self.pid, self.pasta, self.ctx, self.pedido = pid, Path(pasta), ctx, pedido
         self.versao_atual = versao_atual
+        # stderr do motor: antes ia para o lixo e a queda aparecia so como
+        # "exit code 1 ... Check stderr output for details" (12/10/2026)
+        self.stderr = collections.deque(maxlen=300)
         self.teto = float(teto_usd or _custo.TETO_PADRAO_USD)
         self.modelo_pedido = modelo          # a tela pode escolher; senao, rotear() escolhe
         self.modelo = modelo or _custo.MODELO_PRINCIPAL
@@ -469,8 +473,23 @@ class Rodada:
             max_budget_usd=self.teto,
             include_partial_messages=True,
             resume=self.sessao_retomada,
-            stderr=lambda linha: None,
+            stderr=self._guardar_stderr,
         )
+
+    def _guardar_stderr(self, linha: str) -> None:
+        """Cada linha do stderr do motor: memoria (para classificar o erro) e
+        `agente/motor_stderr.log` do projeto (para diagnostico)."""
+        linha = (linha or "").rstrip()
+        if not linha:
+            return
+        self.stderr.append(linha)
+        try:
+            f = self.pasta / "agente" / "motor_stderr.log"
+            f.parent.mkdir(parents=True, exist_ok=True)
+            with f.open("a", encoding="utf-8") as fh:
+                fh.write("%s %s\n" % (datetime.now().isoformat(timespec="seconds"), linha[:2000]))
+        except OSError:
+            pass
 
     # ------------------------------------------------------------ vigia --
     async def _vigiar(self) -> None:
@@ -565,7 +584,7 @@ class Rodada:
             self.emitir({"tipo": "erro", "texto": str(e), "acao": "Configuracao > chave de API",
                          "codigo": "sem_chave"})
         except Exception as e:  # tudo vira mensagem na tela, nunca silencio
-            self.emitir({"tipo": "erro", **_traduzir_excecao(e)})
+            self.emitir({"tipo": "erro", **_traduzir_excecao(e, "\n".join(self.stderr))})
         finally:
             if vigia is not None:
                 vigia.cancel()
@@ -596,6 +615,11 @@ class Rodada:
         tem_versao = bool(trabalho.versoes(self.trab)) if self.trab is not None else False
         rota = _custo.rotear(self.pedido, tem_versao, self.modelo_pedido)
         self.modelo, self.leve, self.motivo_rota = rota["modelo"], rota["leve"], rota["motivo"]
+        if eh_continuar(self.pedido):
+            # "Continuar" (botao depois de uma queda): RETOMA a conversa que
+            # caiu -- ela sabe o que ja ficou pronto e qual comando parou
+            self.modelo = self.modelo_pedido or _custo.MODELO_PRINCIPAL
+            self.leve, self.motivo_rota = False, "continuar de onde parou"
         self.com_resumo = self.leve
         if self.leve:
             self.sessao_retomada, self.acumulado_antes = None, 0.0
@@ -620,7 +644,7 @@ class Rodada:
             return False
 
     def _prompt(self) -> str:
-        p = self.pedido
+        p = PEDIDO_CONTINUAR if eh_continuar(self.pedido) else self.pedido
         if self.com_resumo and self.trab is not None:
             p = resumo_sessao_nova(self.trab, self.pasta, self.versao_atual) + "\n\n## Pedido agora\n" + p
         if self.anexos:
@@ -767,10 +791,26 @@ def _motivo_parada(r) -> str:
     return "Rodada terminou: %s" % s
 
 
-def _traduzir_excecao(e: Exception) -> dict:
+# Rede de verdade (no texto do erro OU no stderr do motor)
+_SINAIS_REDE = ("getaddrinfo", "enotfound", "econnreset", "econnrefused", "etimedout", "eai_again",
+                "fetch failed", "network", "socket hang up", "unable to connect", "connection error",
+                "certificate", "proxy")
+
+# A queda que nao e rede nem chave: a pessoa retoma com Continuar
+TEXTO_INTERROMPIDA = "A edição parou no meio. Clique em Continuar para retomar de onde parou."
+PEDIDO_CONTINUAR = ("Continue de onde parou. Antes, confira o que já está pronto (assets/, previas/, "
+                    "versoes/ e scripts/plano.json) e refaça só o passo que não terminou; não refaça "
+                    "o que já existe.")
+
+
+def eh_continuar(pedido: str) -> bool:
+    return (pedido or "").strip().lower().rstrip(".!") in ("continuar", "continua", "continue")
+
+
+def _traduzir_excecao(e: Exception, stderr: str = "") -> dict:
     nome = type(e).__name__
     t = str(e)
-    baixo = t.lower()
+    baixo = (t + "\n" + (stderr or "")).lower()
     if "401" in t or "authentication" in baixo or "invalid x-api-key" in baixo or "api key" in baixo:
         return {"texto": "A chave de API foi recusada (inválida ou revogada).",
                 "acao": "Confira a chave em Configuração e cole de novo.", "codigo": "chave_invalida"}
@@ -783,14 +823,15 @@ def _traduzir_excecao(e: Exception) -> dict:
     if nome in ("CLINotFoundError",):
         return {"texto": "O motor do %s não foi encontrado. Reinstale o VOX Videos." % NOME_TELA,
                 "codigo": "sem_sdk"}
-    if nome in ("CLIConnectionError", "ProcessError"):
-        return {"texto": "O motor do %s não respondeu: %s" % (NOME_TELA, t[:300]),
-                "acao": "Confira a internet e a chave de API; se persistir, reinicie o VOX.",
-                "codigo": "motor"}
-    if "getaddrinfo" in baixo or "connection" in baixo or "network" in baixo:
-        return {"texto": "Sem conexão com a internet.", "acao": "Confira a rede e tente de novo.",
-                "codigo": "rede"}
-    return {"texto": "%s: %s" % (nome, t[:400]), "codigo": "inesperado"}
+    if any(s in baixo for s in _SINAIS_REDE):
+        return {"texto": "Sem conexão com a internet.", "acao": "Confira a internet e a chave de API e "
+                "clique em Continuar.", "codigo": "rede", "continuar": True}
+    # o resto (motor caiu, processo saiu com erro, excecao interna): nada a ver
+    # com internet ou chave. O detalhe tecnico fica no log do projeto.
+    import logging
+    logging.getLogger("vox").error("rodada do agente parou: %s: %s | stderr: %s", nome, t[:500],
+                                   (stderr or "")[-2000:])
+    return {"texto": TEXTO_INTERROMPIDA, "codigo": "interrompida", "continuar": True}
 
 
 # ============================================================== entrada ====

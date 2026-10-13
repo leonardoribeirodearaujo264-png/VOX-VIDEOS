@@ -195,7 +195,15 @@ def montar(trab: Path, arquivo: Path, previa: bool = False, avisar=None, destino
     trab = Path(trab).resolve()
     ed = json.loads(Path(arquivo).read_text(encoding="utf-8"))
     pj = json.loads((trab / "entrada" / "projeto.json").read_text(encoding="utf-8"))
-    src = _dentro(trab, pj["fonte"])
+    # Prévia e versões de conferência: a COPIA LEVE de edicao (720p, 30 fps,
+    # SDR); so a exportacao (`destino`) le o original. Medido em 12/10/2026
+    # num iPhone 4K 120 fps HDR: a prévia do original passava de 15 min (ajuste
+    # de cor HDR em ponto flutuante) e a rodada caia no meio.
+    leve = (pj.get("leve") or {}) if destino is None and pj.get("fonte_leve")         and (trab / pj["fonte_leve"]).exists() else None
+    src = _dentro(trab, pj["fonte_leve"] if leve is not None else pj["fonte"])
+    if leve is not None:
+        pj = {**pj, "largura": leve.get("largura") or 720, "altura": leve.get("altura") or 1280,
+              "fps": leve.get("fps") or 30, "rotacao": 0, "hdr": False, "fonte_usada": pj["fonte_leve"]}
     dur = float(pj["duracao"])
     fps = float(pj.get("fps") or 30)
     formato = ed.get("formato") or pj.get("formato") or "9:16"
@@ -547,7 +555,10 @@ def _fechar_versao(trab, ed, pj, tempo, blocos, dur, formato, larg, alt, resolvi
                     "-frames:v", "1", "-vf", "scale=360:-2", str(vdir / "capa.jpg")],
                    creationflags=caminhos.SEM_JANELA, timeout=120)
     resolvido = {**ed, "versao": vdir.name, "criado_em": datetime.now().isoformat(timespec="seconds"),
-                 "formato": formato, "largura": larg, "altura": alt, "fonte": pj["fonte"],
+                 "formato": formato, "largura": larg, "altura": alt,
+                 # de qual video saiu: "entrada/video_leve.mp4" = copia leve (a
+                 # exportacao renderiza de novo do original)
+                 "fonte": pj.get("fonte_usada") or pj["fonte"],
                  "duracao_fonte": dur, "duracao_saida": duracao_saida, "segundos_render": segundos,
                  "reaproveitou": reuso.parent.name if reuso is not None else None,
 

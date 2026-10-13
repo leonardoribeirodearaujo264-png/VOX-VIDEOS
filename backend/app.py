@@ -3437,7 +3437,10 @@ def agente_exportar_versao(pid: str, corpo: dict):
         raise HTTPException(404, "a versão %s não existe" % versao)
     ed = json.loads((vdir / "edicao.json").read_text(encoding="utf-8"))
     final_v = vdir / "final.mp4"
-    pronto = final_v.is_file() and not motor.problemas_mp4(final_v)
+    # versao de conferencia feita da copia leve (720p SDR): a exportacao
+    # renderiza de novo do ORIGINAL, nunca copia a versao leve
+    da_leve = "video_leve" in str(ed.get("fonte") or "")
+    pronto = final_v.is_file() and not da_leve and not motor.problemas_mp4(final_v)
     mao = ed.get("origem") == "mao"
 
     if mao and not pronto:

@@ -41,7 +41,7 @@ export function mensagemDoEvento(ev) {
     case "resultados": return { papel: "resultados", consulta: ev.consulta, itens: ev.itens || [] };
     case "bloqueado": return { papel: "bloqueado", texto: ev.texto };
     case "aviso": return { papel: "aviso", texto: ev.texto };
-    case "erro": return { papel: "erro", texto: ev.texto, acao: ev.acao };
+    case "erro": return { papel: "erro", texto: ev.texto, acao: ev.acao, continuar: !!ev.continuar };
     case "cancelado": return { papel: "aviso", texto: ev.texto || "Parado. As versões já entregues ficaram." };
     default: return null;
   }
@@ -378,6 +378,7 @@ export default function EditarComIA({ projeto, api, aoConfigurar, pedidoInicial,
         )}
 
         {msgs.map((m, i) => <Mensagem key={i} m={m} url={url} pid={pid} api={api}
+          aoContinuar={!rodando && i === msgs.length - 1 ? () => enviar("Continuar") : null}
           aoEscolher={(n) => enviar(`Usa a ${n}`)} />)}
 
         {pergunta && <Pergunta p={pergunta} aoResponder={responder} />}
@@ -564,7 +565,7 @@ export function Resultados({ m, aoEscolher, miniatura }) {
   );
 }
 
-function Mensagem({ m, aoEscolher, url, pid, api }) {
+function Mensagem({ m, aoEscolher, url, pid, api, aoContinuar }) {
   if (m.papel === "eu") {
     return (
       <div className="ml-6 rounded-lg rounded-br-sm bg-emerald-900/40 px-3 py-2 text-[12px] leading-relaxed text-emerald-100">
@@ -630,6 +631,13 @@ function Mensagem({ m, aoEscolher, url, pid, api }) {
       <div className="rounded-lg border border-red-900/60 bg-red-950/40 px-3 py-2">
         <p className="text-[12px] leading-relaxed text-red-300">{m.texto}</p>
         {m.acao && <p className="mt-1 text-[11px] text-red-400/80">{m.acao}</p>}
+        {/* queda que nao e rede nem chave: retoma do ultimo passo pronto */}
+        {m.continuar && aoContinuar && (
+          <button type="button" onClick={aoContinuar} data-acao="continuar"
+            className="mt-2 rounded-md bg-emerald-500 px-3 py-1 text-[12px] font-medium text-zinc-950 transition hover:bg-emerald-400">
+            Continuar
+          </button>
+        )}
       </div>
     );
   }
