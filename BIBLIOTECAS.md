@@ -18,7 +18,7 @@ forte está fora.
 | [Pillow](https://github.com/python-pillow/Pillow) | MIT-CMU | servidor | Marca d'água, cards, elementos |
 | [onnxruntime](https://github.com/microsoft/onnxruntime) | MIT | servidor | Executa o modelo de recorte |
 | [OpenCV](https://github.com/opencv/opencv) | Apache-2.0 | servidor | Escolha do melhor frame, rastreio de rosto |
-| Google Fonts (Anton, Bangers, Bebas Neue, Inter, Inter Tight, Instrument Serif, JetBrains Mono, Oswald, Poppins) | SIL OFL 1.1 | ambos | Tipografia das legendas e da marca |
+| Google Fonts (Anton, Bangers, Bebas Neue, Inter, Inter Tight, Instrument Serif, JetBrains Mono, Oswald, Playfair Display, Poppins) | SIL OFL 1.1 | ambos | Tipografia das legendas e da marca |
 | Luckiest Guy | Apache-2.0 | ambos | Idem |
 | React, Vite, Tailwind | MIT | navegador | Interface |
 | FastAPI, uvicorn | MIT / BSD-3 | servidor | API local |

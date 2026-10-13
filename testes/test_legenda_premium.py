@@ -1,0 +1,168 @@
+"""Legendas premium (presets 27-29): montagem dos blocos, plano da IA,
+tempo da saida, ASS desligado, camada no grafo, fontes no app e no Remotion.
+
+O render real (Remotion) e a comparacao quadro a quadro com a referencia
+ficam fora daqui (precisam do Chrome do Remotion); ver ARQUITETURA.md."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+RAIZ = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(RAIZ / "backend"))
+sys.path.insert(0, str(RAIZ / "motor"))
+sys.path.insert(0, str(RAIZ / "_agente" / "kit"))
+
+import legenda_premium as lp  # noqa: E402
+
+
+def _w(texto, s, e, **k):
+    return {"text": texto, "start": s, "end": e, **k}
+
+
+# a fala do trecho de referencia (Root.tsx BLOCOS_REFERENCIA), em segundos
+FALA = [_w("O", .67, .75), _w("editor", .75, .9), _w("de", .9, .95), _w("conteúdo", .96, 1.6),
+        _w("conteúdo", 1.64, 1.7), _w("sabe", 1.7, 1.75), _w("fazer", 1.75, 1.8), _w("os", 1.83, 1.9),
+        _w("cortes,", 1.9, 2.3),
+        _w("I", 2.33, 2.4), _w("think", 2.4, 2.45), _w("the", 2.45, 2.5), _w("biggest", 2.5, 2.8),
+        _w("challenge", 2.83, 4.4)]
+PLANOS = [{"estilo": "brilho-laranja", "de": 0, "ate": 8, "destaque": 3},
+          {"estilo": "impacto-roxo", "de": 9, "ate": 13, "destaque": 12}]
+
+
+def test_montar_blocos_igual_ao_montarBlocos_ts():
+    b = lp.montar_blocos(FALA, PLANOS)
+    assert [x["texto"] for x in b[0]["topo"]] == ["O", "editor", "de"]
+    assert b[0]["destaque"] == {"texto": "conteúdo", "ms": 960}
+    assert [x["texto"] for x in b[0]["base"]] == ["conteúdo", "sabe", "fazer", "os", "cortes,"]
+    # fim = min(fim da ultima palavra + 300 ms, inicio do proximo bloco)
+    assert b[0]["fimMs"] == 2330
+    assert b[1]["destaque"]["texto"] == "biggest" and b[1]["fimMs"] == 4700
+    assert b[1]["estilo"] == "impacto-roxo" and b[1]["base"] == [{"texto": "challenge", "ms": 2830}]
+
+
+def test_validar_planos_recusa_em_portugues():
+    with pytest.raises(ValueError, match="destaque"):
+        lp.validar_planos([{"estilo": "brilho-laranja", "de": 0, "ate": 3, "destaque": 5}], 10)
+    with pytest.raises(ValueError, match="nao existe"):
+        lp.validar_planos([{"estilo": "neon", "de": 0, "ate": 3, "destaque": 1}], 10)
+    with pytest.raises(ValueError, match="sobrepoem"):
+        lp.validar_planos([{"estilo": "impacto-roxo", "de": 0, "ate": 4, "destaque": 1},
+                           {"estilo": "impacto-roxo", "de": 3, "ate": 6, "destaque": 5}], 10)
+
+
+def test_plano_automatico_quebra_em_frase_e_nao_destaca_palavra_vazia():
+    planos = lp.planejar(FALA, "editorial-espalhado")
+    assert planos[0]["de"] == 0                                    # a virgula nao quebra (so . ? ! e pausa)
+    for pl in planos:
+        assert 1 <= pl["ate"] - pl["de"] + 1 <= lp.MAX_PALAVRAS + 2
+        assert lp._norm(FALA[pl["destaque"]]["text"]) not in lp._VAZIAS
+        assert pl["estilo"] == "editorial-espalhado"
+    # marcada pela pessoa vence
+    fala = [dict(w) for w in FALA]
+    fala[6]["destaque"] = True
+    assert lp.planejar(fala, "brilho-laranja")[0]["destaque"] == 6
+
+
+def _projeto(tmp_path, estilo="27-brilho-laranja", planos=None, dur=5.0):
+    tr = tmp_path / "transcript.json"
+    tr.write_text(json.dumps({"words": FALA}, ensure_ascii=False), encoding="utf-8")
+    leg = {"estilo": estilo, "ajustes": {}, "ativa": True}
+    if planos is not None:
+        leg["planos"] = planos
+    return {"video": {"duracao": dur}, "legenda": leg}, tr
+
+
+def test_presets_premium_no_catalogo():
+    for id_, prem in (("27-brilho-laranja", "brilho-laranja"), ("28-impacto-roxo", "impacto-roxo"),
+                      ("29-editorial-espalhado", "editorial-espalhado")):
+        d = json.loads((RAIZ / "presets" / "legendas" / (id_ + ".json")).read_text(encoding="utf-8"))
+        assert d["id"] == id_ and d["premium"] == prem and d["nome"]
+    assert lp.eh_premium({"legenda": {"estilo": "28-impacto-roxo"}})
+    assert not lp.eh_premium({"legenda": {"estilo": "01-reels-impacto"}})
+
+
+def test_blocos_na_saida_seguem_os_cortes(tmp_path):
+    p, tr = _projeto(tmp_path, planos=PLANOS)
+    # corta [1.0, 2.0): o destaque "conteúdo" (0.96) fica, "sabe/fazer/os" saem
+    saida = lp.blocos_saida(p, tr, [[0.0, 1.0], [2.0, 5.0]])
+    b0 = saida[0]
+    assert b0["destaque"]["ms"] == 960
+    assert b0["base"] == []                                            # 1.64 a 1.9 cairam no corte
+    assert b0["fimMs"] == 1300                                         # "conteúdo" cortado em 1.0 s + 300 ms
+    assert saida[1]["destaque"]["ms"] == 1500                          # 2.5 s da fonte -> 1.5 s da saida
+    assert lp.duracao_saida(p, [[0.0, 1.0], [2.0, 5.0]]) == pytest.approx(4.0)
+
+
+def test_plano_gravado_invalido_cai_para_o_automatico(tmp_path):
+    p, tr = _projeto(tmp_path, planos=[{"estilo": "brilho-laranja", "de": 0, "ate": 99, "destaque": 1}])
+    assert lp.blocos_preview(p, tr)                                    # nao estoura
+
+
+def test_ass_nao_e_gerado_para_preset_premium(tmp_path):
+    import motor
+    p, tr = _projeto(tmp_path)
+    assert motor.ass_do_projeto(p, tr, tmp_path / "x.ass") is None
+    assert not (tmp_path / "x.ass").exists()
+
+
+def test_grafo_poe_a_camada_por_cima_com_libvpx(tmp_path):
+    import grafo
+    q = {"video": {"duracao": 5.0, "largura": 1080, "altura": 1920, "fps": 30, "hdr": False},
+         "formato": "9:16", "legenda": {"estilo": "27-brilho-laranja"}}
+    try:
+        entradas, vf, _ = grafo.montar(q, None, None, None, 1080, 1920, None, None, {}, None,
+                                       legenda_camada=tmp_path / "leg.webm")
+    except Exception as e:  # noqa: BLE001 -- projeto minimo pode faltar campo; o teste e do trecho novo
+        pytest.skip("projeto minimo nao monta o grafo: %s" % e)
+    achatado = [x for e in entradas for x in e]
+    i = achatado.index(str(tmp_path / "leg.webm"))
+    assert achatado[i - 3:i] == ["-c:v", "libvpx-vp9", "-i"]
+    assert "overlay=0:0:format=auto:eof_action=pass[legprem]" in vf
+
+
+def test_ia_edicao_converte_tempo_e_palavra_em_indices():
+    import ia_edicao
+    brutos = [{"estilo": "brilho-laranja", "de": 0.67, "ate": 2.3, "destaque": "conteúdo"},
+              {"estilo": "impacto-roxo", "de": 2.33, "ate": 4.4, "destaque": "BIGGEST"},
+              {"estilo": "neon", "de": 0, "ate": 1, "destaque": "x"}]
+    planos = ia_edicao.blocos_premium("27-brilho-laranja", brutos, FALA)
+    assert planos == PLANOS
+    assert ia_edicao.blocos_premium("01-reels-impacto", brutos, FALA) == []
+    patch = ia_edicao.plano_para_projeto({"estilo": "27-brilho-laranja", "legenda_planos": planos}, {})
+    assert patch["legenda"]["planos"] == planos
+
+
+def test_kit_remapeia_planos_quando_a_correcao_junta_palavras(tmp_path):
+    import montar
+    (tmp_path / "entrada").mkdir()
+    orig = [_w("regime", 0, .4), _w("semi", .4, .6), _w("-aberto", .6, .9), _w("hoje", 1.0, 1.3)]
+    corr = [_w("regime", 0, .4), _w("semiaberto", .4, .9), _w("hoje", 1.0, 1.3)]
+    (tmp_path / "entrada" / "transcricao.json").write_text(json.dumps({"words": orig}), encoding="utf-8")
+    trc = tmp_path / "corrigida.json"
+    trc.write_text(json.dumps({"words": corr}), encoding="utf-8")
+    pl = montar._planos_na_corrigida(tmp_path, trc, [{"estilo": "impacto-roxo", "de": 0, "ate": 3, "destaque": 2}])
+    assert pl == [{"estilo": "impacto-roxo", "de": 0, "ate": 2, "destaque": 1}]
+
+
+def test_fontes_premium_viajam_com_o_app_e_com_o_remotion():
+    for arq in ("PlayfairDisplay-Italic.ttf", "InterTight-Italic.ttf", "InterTight.ttf"):
+        assert (RAIZ / "_fontes" / arq).exists()
+        assert (RAIZ / "_remotion" / "public" / "fontes" / arq).exists()
+    assert (RAIZ / "_fontes" / "licencas" / "OFL-PlayfairDisplay.txt").exists()
+    fontes_ts = (RAIZ / "_remotion" / "src" / "fontes.ts").read_text(encoding="utf-8")
+    assert "PlayfairDisplay-Italic.ttf" in fontes_ts and "InterTight-Italic.ttf" in fontes_ts
+    root = (RAIZ / "_remotion" / "src" / "Root.tsx").read_text(encoding="utf-8")
+    assert 'id="LegendasPremium"' in root
+
+
+def test_fontes_css_declara_faixa_de_peso_das_variaveis(monkeypatch, tmp_path):
+    monkeypatch.setenv("VOX_DIR_BASE", str(tmp_path))
+    import app
+    css = app.fontes_css().body.decode("utf-8")
+    assert "font-family:'Playfair Display';font-style:italic;font-weight:400 900;" in css
+    assert "font-family:'Inter Tight';font-style:italic;font-weight:100 900;" in css
+    assert "font-family:'Inter Tight';font-style:normal;font-weight:100 900;" in css

@@ -182,6 +182,8 @@ Formato:
   "estilo": "<id da lista de estilos>",
   "ajustes": {"cor_destaque": "RRGGBB", "y_pct": 0..100},
   "manter": [[inicio, fim], ...],
+  "legenda_blocos": [{"estilo": "brilho-laranja|impacto-roxo|editorial-espalhado",
+                      "de": inicio, "ate": fim, "destaque": "palavra"}, ...],
   "auto": {"remover_silencios": bool, "normalizar": bool,
            "reduzir_ruido": bool, "melhorar_voz": bool,
            "zoom_dinamico": bool, "zoom_intensidade": 1.0..1.3},
@@ -198,6 +200,12 @@ Regras:
 - Escolha o estilo pelo assunto: jurídico e sério pedem estilo sóbrio;
   venda e impacto pedem estilo forte.
 - y_pct conta do TOPO: 62 é mais alto, 82 é mais baixo.
+- "legenda_blocos" só vale com os estilos premium (27-brilho-laranja,
+  28-impacto-roxo, 29-editorial-espalhado): cada bloco tem 3 a 9 palavras
+  seguidas da fala (de/ate em segundos, da transcrição), UMA palavra de
+  destaque (a palavra-chave, copiada exatamente como está na transcrição) e
+  o estilo do bloco; pode alternar estilos entre blocos. Sem essa lista o
+  VOX monta os blocos sozinho. Com outro estilo, não mande "legenda_blocos".
 
 Estilos disponíveis:
 {ESTILOS}"""
@@ -607,11 +615,46 @@ def _planejar_de_uma_vez(projeto: dict, palavras: list[dict], duracao: float,
     pedido = ("Vídeo de %.1f segundos, formato %s.\n\nTranscrição:\n%s"
               % (duracao, formato, transcricao_compacta(palavras)))
     r = ia.responder(pedido, sistema=sistema, max_tokens=3000)
-    plano, diz = validar_plano(_so_json(r.texto), duracao)
+    bruto = _so_json(r.texto)
+    plano, diz = validar_plano(bruto, duracao)
     _emendas_limpas(plano, projeto, palavras, duracao)
+    planos_leg = blocos_premium(plano.get("estilo"), bruto.get("legenda_blocos"), palavras)
+    if planos_leg:
+        plano["legenda_planos"] = planos_leg
+        diz.append("legenda premium: %d blocos com a palavra de destaque escolhida" % len(planos_leg))
     return {"plano": plano, "entendido": diz,
             "resumo": plano.pop("resumo", ""), "uso": _soma_uso([r.resumo()]),
             "trechos": 1}
+
+
+def blocos_premium(estilo, brutos, palavras: list[dict]) -> list[dict]:
+    """`legenda_blocos` do modelo (tempo + texto da palavra de destaque) ->
+    `legenda.planos` (indices das palavras, o formato de legenda_premium).
+    So para preset premium; bloco que nao casa com a fala e descartado (o
+    VOX completa com o plano automatico)."""
+    import legenda_premium
+    if not estilo or not isinstance(brutos, list) or not legenda_premium.eh_premium({"legenda": {"estilo": estilo}}):
+        return []
+    planos = []
+    for b in brutos:
+        if not isinstance(b, dict) or b.get("estilo") not in legenda_premium.ESTILOS:
+            continue
+        de, ate = _num(b.get("de"), 0, 1e7, float), _num(b.get("ate"), 0, 1e7, float)
+        if de is None or ate is None or ate < de:
+            continue
+        # palavra do bloco = comeca dentro de [de, ate) (folga de 0,15 s no
+        # comeco para o arredondamento do modelo)
+        idx = [i for i, w in enumerate(palavras)
+               if de - 0.15 <= float(w.get("start", 0)) < ate and str(w.get("text") or "").strip()]
+        if planos:                          # nunca dentro do bloco anterior
+            idx = [i for i in idx if i > planos[-1]["ate"]]
+        if not idx or len(idx) > 12:
+            continue
+        alvo = legenda_premium._norm(str(b.get("destaque") or ""))
+        achou = [i for i in idx if legenda_premium._norm(str(palavras[i].get("text") or "")) == alvo]
+        dq = achou[0] if achou else max(idx, key=lambda i: legenda_premium._peso(palavras[i]))
+        planos.append({"estilo": b["estilo"], "de": idx[0], "ate": idx[-1], "destaque": dq})
+    return planos
 
 
 def plano_para_projeto(plano: dict, projeto: dict) -> dict:
@@ -627,6 +670,8 @@ def plano_para_projeto(plano: dict, projeto: dict) -> dict:
         patch.setdefault("legenda", {})["estilo"] = plano["estilo"]
         patch["legenda"]["ajustes"] = plano.get("ajustes", {})
         patch["legenda"]["ativa"] = True
+        # premium: estilo e destaque de cada bloco (vazio = automatico)
+        patch["legenda"]["planos"] = plano.get("legenda_planos") or None
     elif "ajustes" in plano:
         patch.setdefault("legenda", {})["ajustes"] = plano["ajustes"]
     if "manter" in plano:

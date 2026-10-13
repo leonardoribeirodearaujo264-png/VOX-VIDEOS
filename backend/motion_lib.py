@@ -472,6 +472,10 @@ TIPOS: dict[str, dict] = {
 
 # tipos antigos que projetos gravados ainda podem ter (nao aparecem na ferramenta)
 COMPATIBILIDADE = {"card": "Card"}
+# composicoes do VOX que nao sao motion da biblioteca (nao aparecem na
+# ferramenta nem no catalogo): a camada das legendas premium
+# (backend/legenda_premium.py), renderizada pelo mesmo remotion.renderizar
+INTERNAS = {"legendas_premium": "LegendasPremium"}
 
 
 def composicao(tipo: str) -> str:
@@ -479,6 +483,8 @@ def composicao(tipo: str) -> str:
         return TIPOS[tipo]["composicao"]
     if tipo in COMPATIBILIDADE:
         return COMPATIBILIDADE[tipo]
+    if tipo in INTERNAS:
+        return INTERNAS[tipo]
     raise ValueError("tipo de motion '%s' nao existe; use %s" % (tipo, ", ".join(TIPOS)))
 
 

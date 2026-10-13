@@ -10,6 +10,8 @@ import {Destaque, destaqueSchema} from './Destaque';
 import {Juridico, juridicoSchema} from './Juridico';
 import {Transicao, transicaoSchema} from './Transicao';
 import {carregarFontes} from './fontes';
+import {LegendasPremium} from './legendas/LegendaPremium';
+import type {BlocoLegenda} from './legendas/tipos';
 
 // Quadro e duração vêm das props (calculateMetadata), para a MESMA
 // composição servir a 9:16, 16:9 e 1:1 com a duração que o VOX pedir.
@@ -78,6 +80,16 @@ export const RemotionRoot: React.FC = () => (
     <Composition id="Juridico" component={com(Juridico)} schema={juridicoSchema}
       defaultProps={juridicoSchema.parse({y: 0.35})} calculateMetadata={metadados}
       width={1080} height={1920} fps={30} durationInFrames={90} />
+    {/* Legendas premium (catalogo de legendas, presets 27-29): camada
+        transparente do video INTEIRO, no relogio da saida, posta por cima de
+        tudo no lugar do ASS. src/legendas/{tipos,estilos,LegendaPremium} sao
+        copia 1:1 do projeto de referencia vox-legendas-premium (fonte da
+        verdade); os blocos chegam prontos do backend (legenda_premium.py). */}
+    <Composition id="LegendasPremium"
+      component={(p: {blocos: BlocoLegenda[]}) => <ComFontes><LegendasPremium blocos={p.blocos} /></ComFontes>}
+      defaultProps={{blocos: [] as BlocoLegenda[], largura: 1080, altura: 1920, segundos: 7, fps: 30}}
+      calculateMetadata={metadados}
+      width={1080} height={1920} fps={30} durationInFrames={210} />
     <Composition id="Transicao" component={com(Transicao)} schema={transicaoSchema}
       defaultProps={transicaoSchema.parse({segundos: 0.5, y: 0.5})} calculateMetadata={metadados}
       width={1080} height={1920} fps={30} durationInFrames={15} />

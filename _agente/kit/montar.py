@@ -123,6 +123,43 @@ def _transcricao_corrigida(trab: Path, ed: dict, vdir: Path, avisar) -> Path:
     return destino
 
 
+def _planos_na_corrigida(trab: Path, tr: Path, planos: list) -> list:
+    """Os `planos` da legenda premium apontam para os indices de `vox
+    transcricao --palavras` (a transcricao da entrada). As `correcoes` podem
+    juntar ou separar palavras ("semi -aberto" -> "semiaberto"), e ai o
+    indice muda: cada indice vira a palavra da transcricao corrigida que
+    esta no mesmo instante."""
+    orig = trab / "entrada" / "transcricao.json"
+    if Path(tr) == orig or not orig.exists():
+        return planos
+    a = json.loads(orig.read_text(encoding="utf-8")).get("words") or []
+    b = json.loads(Path(tr).read_text(encoding="utf-8")).get("words") or []
+    if len(a) == len(b) or not b:
+        return planos
+
+    def novo(i):
+        try:
+            t0 = float(a[int(i)].get("start", 0))
+        except (IndexError, TypeError, ValueError):
+            return i
+        dentro = [k for k, w in enumerate(b) if float(w.get("start", 0)) - 1e-3 <= t0 <= float(w.get("end", 0)) + 1e-3]
+        return dentro[0] if dentro else min(range(len(b)), key=lambda k: abs(float(b[k].get("start", 0)) - t0))
+    out = []
+    for pl in planos:
+        if isinstance(pl, dict) and all(k in pl for k in ("de", "ate", "destaque")):
+            pl = {**pl, "de": novo(pl["de"]), "ate": novo(pl["ate"]), "destaque": novo(pl["destaque"])}
+        out.append(pl)
+    return out
+
+
+def _chave_remotion():
+    try:
+        import cofre
+        return cofre.chave_remotion()
+    except Exception:  # noqa: BLE001 -- sem cofre: licenca gratuita
+        return None
+
+
 def _srt(palavras: list[dict], destino: Path, por_bloco: int = 4) -> None:
     def ts(s):
         ms = int(round(s * 1000))
@@ -302,9 +339,22 @@ def _render(trab, ed, pj, q, src, dur, fps, formato, larg, alt, blocos, pngs, mo
     ass = None
     leg = ed.get("legenda")
     tr = _transcricao_corrigida(trab, ed, vdir, avisar)
+    camada_leg = None
     if leg and leg.get("estilo") and tr.exists():
         q["legenda"] = {"estilo": leg["estilo"], "ajustes": leg.get("ajustes") or {}, "ativa": True}
+        if leg.get("planos"):
+            q["legenda"]["planos"] = _planos_na_corrigida(trab, tr, leg["planos"])
         ass = motor.ass_do_projeto(q, tr, vdir / "legenda.ass", larg, alt, blocos=blocos)
+        import legenda_premium
+        if ass is None and legenda_premium.eh_premium(q):
+            # preset premium (gradiente, brilho): camada do Remotion no lugar do ASS
+            avisar("passo", "desenhando a legenda premium")
+            try:
+                camada_leg = legenda_premium.camada(
+                    q, tr, vdir / ("legenda_premium%s.webm" % ("_previa" if previa else "")), larg, alt,
+                    blocos, legenda_premium.duracao_saida(q, blocos), licenca=_chave_remotion())
+            except (RuntimeError, ValueError) as e:
+                raise ErroMontar(str(e))
 
     fontes = pasta_fontes(trab)          # VOX + as baixadas com `vox fonte`
     # ---- render: sem legenda primeiro; a legenda e queimada por cima ----
@@ -320,7 +370,7 @@ def _render(trab, ed, pj, q, src, dur, fps, formato, larg, alt, blocos, pngs, mo
         # mais 26-31 s num segundo passo que decodificava, subia para 1080x1920,
         # queimava a legenda e reduzia de novo. A previa nao guarda sem_legenda.
         _render_imagem(q, src, marca_png, blocos, larg, alt, caminho_matte, caminho_fundo, ganho, pngs, motions,
-                       fps, previa, final, vdir, avisar, ass=ass, fontsdir=fontes)
+                       fps, previa, final, vdir, avisar, ass=ass, fontsdir=fontes, camada_leg=camada_leg)
         segundos = round(time.time() - t0, 1)
         return _fechar_versao(trab, ed, pj, tempo, blocos, dur, formato, larg, alt, resolvidas, final, final,
                               ass, marca_png, vdir, previa, segundos, avisar, None)
@@ -328,7 +378,7 @@ def _render(trab, ed, pj, q, src, dur, fps, formato, larg, alt, blocos, pngs, mo
         # exportacao com FPS/qualidade da tela: uma passada da fonte ao final
         _render_imagem(q, src, marca_png, blocos, larg, alt, caminho_matte, caminho_fundo, ganho, pngs, motions,
                        fps, False, final, vdir, avisar, ass=ass, codificacao=codificacao,
-                       fontsdir=fontes)
+                       fontsdir=fontes, camada_leg=camada_leg)
         try:
             motor.exigir_mp4_compativel(final)
         except RuntimeError as e:
@@ -343,10 +393,16 @@ def _render(trab, ed, pj, q, src, dur, fps, formato, larg, alt, blocos, pngs, mo
         _render_imagem(q, src, marca_png, blocos, larg, alt, caminho_matte, caminho_fundo, ganho, pngs, motions,
                        fps, previa, sem_leg, vdir, avisar, fontsdir=fontes)
     (vdir / "_chave.txt").write_text(chave, encoding="utf-8")
-    if ass is not None:
+    if ass is not None or camada_leg is not None:
         avisar("passo", "queimando a legenda")
-        vf2 = _filtro_ass(ass, fontes)
-        r2 = subprocess.run([caminhos.ffmpeg_exe(), "-hide_banner", "-y", "-i", str(sem_leg), "-vf", vf2,
+        if camada_leg is not None:
+            # a camada premium por cima do video sem legenda (alfa via libvpx)
+            entrada_leg = ["-c:v", "libvpx-vp9", "-i", str(camada_leg),
+                           "-filter_complex", "[0:v][1:v]overlay=0:0:format=auto:eof_action=pass[v]",
+                           "-map", "[v]", "-map", "0:a?"]
+        else:
+            entrada_leg = ["-vf", _filtro_ass(ass, fontes)]
+        r2 = subprocess.run([caminhos.ffmpeg_exe(), "-hide_banner", "-y", "-i", str(sem_leg)] + entrada_leg + [
                              "-c:v", "libx264", "-preset", "veryfast",
                              "-crf", "26" if previa else "17", "-pix_fmt", "yuv420p", "-profile:v", "high",
                              "-c:a", "copy",
@@ -429,13 +485,14 @@ def _filtro_ass(ass: Path, fontsdir: Path | None = None) -> str:
 
 def _render_imagem(q, src, marca_png, blocos, larg, alt, caminho_matte, caminho_fundo, ganho, pngs, motions,
                    fps, previa, sem_leg, vdir, avisar, ass=None, codificacao: dict | None = None,
-                   fontsdir: Path | None = None) -> None:
+                   fontsdir: Path | None = None, camada_leg: Path | None = None) -> None:
     import caminhos
     import grafo
     import motor
     fontsdir = fontsdir or (caminhos.RAIZ / "_fontes")
     entradas, vf, _ = grafo.montar(q, None, marca_png, blocos, larg, alt, caminho_matte, caminho_fundo, {}, ganho,
-                                   fontsdir=str(fontsdir), pngs_elementos=pngs, caminhos_motion=motions)
+                                   fontsdir=str(fontsdir), pngs_elementos=pngs, caminhos_motion=motions,
+                                   legenda_camada=camada_leg)
     af = motor.filtro_audio(q, blocos, fps)
     args = [caminhos.ffmpeg_exe(), "-hide_banner", "-y", "-i", str(src)]
     for e in entradas:

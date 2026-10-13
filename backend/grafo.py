@@ -203,7 +203,8 @@ def montar(q: dict, ass: Path | None, marca: Path | None,
            caminhos_cena: dict, ganho_cm: list | None,
            fontsdir: Path | None = None,
            pngs_elementos: dict | None = None,
-           caminhos_motion: dict | None = None):
+           caminhos_motion: dict | None = None,
+           legenda_camada: Path | None = None):
     """Devolve (entradas_extra, filter_complex_video, esta_compondo)."""
     v = q["video"]
     auto = q.get("auto") or {}
@@ -507,6 +508,14 @@ def montar(q: dict, ass: Path | None, marca: Path | None,
     # dois-pontos -- e os.path.relpath nao existe entre discos diferentes:
     # programa no D: e projetos no C: estouravam ValueError no export
     # (execucao #7 do CI da v1.0.5, numa maquina limpa).
+    # legenda premium (legenda_premium.py): camada transparente do video
+    # inteiro no relogio da SAIDA, no lugar do ASS (o preset premium nao gera
+    # ASS). libvpx-vp9 para ler o alfa do WebM.
+    if legenda_camada is not None:
+        entradas.append(["-c:v", "libvpx-vp9", "-i", str(legenda_camada)])
+        partes.append("[%s][%d:v]overlay=0:0:format=auto:eof_action=pass[legprem]" % (corrente, idx))
+        idx += 1
+        corrente = "legprem"
     cadeia = ""
     if ass is not None:
         cadeia = "ass=%s" % ass.name

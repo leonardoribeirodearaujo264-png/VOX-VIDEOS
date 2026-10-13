@@ -74,7 +74,8 @@ def test_catalogo_bate_com_o_root_tsx():
     do_catalogo = {d["composicao"] for d in motion_lib.TIPOS.values()}
     faltam_no_root = do_catalogo - no_root
     assert not faltam_no_root, "tipos apontando para composicao inexistente: %s" % faltam_no_root
-    sobram_no_root = no_root - do_catalogo - set(motion_lib.COMPATIBILIDADE.values())
+    sobram_no_root = (no_root - do_catalogo - set(motion_lib.COMPATIBILIDADE.values())
+                      - set(motion_lib.INTERNAS.values()))
     assert not sobram_no_root, "composicoes sem tipo no catalogo: %s" % sobram_no_root
     assert set(motion_lib.TIPOS) == {"titulo", "card_noticia", "lower_third", "contador", "checklist",
                                      "destaque", "juridico", "transicao"}

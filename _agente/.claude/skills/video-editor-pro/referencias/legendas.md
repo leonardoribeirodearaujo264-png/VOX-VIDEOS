@@ -17,6 +17,36 @@ o ASS no tempo da saída e queima por último; gera também `legenda.srt`.
 "Sobe a legenda": `y_pct` 8 pontos menor. "Aumenta a legenda": `tamanho`
 ×1,3. Sempre confira no quadro que não encostou no queixo nem no card.
 
+## Estilos premium (27-brilho-laranja, 28-impacto-roxo, 29-editorial-espalhado)
+
+Uma palavra de DESTAQUE grande (gradiente e brilho) com uma linha pequena em
+cima e outra embaixo; a palavra entra com desfoque, o brilho acende depois.
+Não são ASS: o `vox montar` desenha uma camada pelo Remotion (mais uns
+segundos por versão). `max_palavras` e os ajustes de cor/tamanho NÃO valem
+para eles; o que vale é o plano de cada bloco:
+
+```json
+"legenda": {"estilo": "27-brilho-laranja", "planos": [
+  {"estilo": "brilho-laranja", "de": 0, "ate": 7, "destaque": 3},
+  {"estilo": "impacto-roxo", "de": 8, "ate": 11, "destaque": 10},
+  {"estilo": "editorial-espalhado", "de": 12, "ate": 19, "destaque": 16,
+   "posicao": {"x": 0.5, "y": 0.66}}
+]}
+```
+
+- `de`/`ate`/`destaque` = números das palavras em `vox transcricao --indices`
+  (a transcrição da entrada; as `correcoes` não mudam a numeração).
+- Bloco de 3 a 9 palavras seguidas, numa frase só. Palavras antes do
+  destaque viram a linha de cima, as depois a de baixo.
+- Destaque = a palavra-chave do bloco (conceito, número, nome) — nunca "de",
+  "que", "o". Pode alternar os três estilos entre blocos.
+- `posicao` (opcional, fração do quadro, padrão x 0,5 y 0,62): tire de cima
+  do rosto (`vox rosto`) e dos cards.
+- Sem `planos`, o VOX monta os blocos sozinho (até 8 palavras, quebra em
+  pausa e fim de frase, destaque = palavra de conteúdo mais longa).
+- Confira na prévia: destaque legível, nada sobre o rosto, blocos sem
+  atropelar a fala.
+
 ## Safe zones (vertical)
 
 - topo ~10% e base ~20%: interface da plataforma — nada essencial;

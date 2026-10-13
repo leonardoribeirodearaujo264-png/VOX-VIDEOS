@@ -140,6 +140,9 @@ def edicao_para_editor(trab, pasta_projeto, ed: dict, projeto: dict) -> dict:
     leg = ed.get("legenda")
     patch["legenda"] = {"estilo": (leg or {}).get("estilo"), "ajustes": dict((leg or {}).get("ajustes") or {}),
                         "ativa": bool((leg or {}).get("estilo"))}
+    if (leg or {}).get("planos"):
+        # legenda premium: estilo e palavra de destaque de cada bloco
+        patch["legenda"]["planos"] = leg["planos"]
     if ed.get("correcoes"):
         patch["legenda"]["correcoes"] = ed["correcoes"]
 
@@ -252,6 +255,8 @@ def editor_para_edicao(projeto: dict, base_ed: dict, trab, pasta_projeto) -> dic
     leg = projeto.get("legenda") or {}
     ed["legenda"] = ({"estilo": leg.get("estilo"), "ajustes": dict(leg.get("ajustes") or {})}
                      if leg.get("ativa", True) and leg.get("estilo") else None)
+    if ed["legenda"] and leg.get("planos"):
+        ed["legenda"]["planos"] = leg["planos"]
     corr = leg.get("correcoes") or (base_ed or {}).get("correcoes")
     if corr:
         ed["correcoes"] = corr

@@ -73,7 +73,7 @@ Não há vínculo de código entre os dois.
 
 | Fonte | Licença |
 |---|---|
-| Anton, Bangers, Bebas Neue, Inter, Inter Tight, Instrument Serif, JetBrains Mono, Oswald, Poppins, Montserrat | [SIL Open Font License 1.1](https://openfontlicense.org/) |
+| Anton, Bangers, Bebas Neue, Inter, Inter Tight, Instrument Serif, JetBrains Mono, Oswald, Playfair Display, Poppins, Montserrat (textos da licença de Playfair Display e Inter Tight em `_fontes/licencas/`) | [SIL Open Font License 1.1](https://openfontlicense.org/) |
 | Luckiest Guy | Apache-2.0 |
 
 A SIL OFL permite uso comercial e redistribuição junto com o programa. Proíbe

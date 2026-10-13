@@ -43,6 +43,7 @@ import ia  # noqa: E402
 import ia_edicao  # noqa: E402
 import remotion  # noqa: E402
 import layout  # noqa: E402
+import legenda_premium  # noqa: E402
 import locais  # noqa: E402
 import copia_edicao  # noqa: E402
 import migracao  # noqa: E402
@@ -115,6 +116,18 @@ _PROPRIAS = {
     # regra font-style abaixo)
     "Instrument Serif Italic": "InstrumentSerif-Italic.ttf",
     "Montserrat ExtraBold": "Montserrat-ExtraBold.ttf",
+    # legendas premium (presets 27-29): fontes VARIAVEIS do Google Fonts (OFL,
+    # licencas em _fontes/licencas). A Playfair so existe em italico aqui.
+    "Playfair Display": "PlayfairDisplay-Italic.ttf",
+    "Inter Tight Italic": "InterTight-Italic.ttf",
+}
+# @font-face das fontes variaveis: a faixa de pesos que o arquivo cobre (sem
+# ela o navegador trata o arquivo como 400 e INVENTA o negrito do 800) e o
+# estilo quando o nome nao termina em " Italic".
+_FACE_CSS = {
+    "Inter Tight": {"peso": "100 900"},
+    "Inter Tight Italic": {"peso": "100 900"},
+    "Playfair Display": {"peso": "400 900", "estilo": "italic"},
 }
 _DO_SISTEMA = {
     "Impact": "impact.ttf", "Segoe UI Black": "seguibl.ttf",
@@ -609,10 +622,13 @@ def fontes_css():
     for nome, caminho in FONTES.items():
         if caminho.exists():
             familia, estilo = (nome[:-7], "italic") if nome.endswith(" Italic") else (nome, "normal")
+            face = _FACE_CSS.get(nome, {})
+            estilo = face.get("estilo", estilo)
+            peso = ("font-weight:%s;" % face["peso"]) if face.get("peso") else ""
             regras.append(
-                "@font-face{font-family:'%s';font-style:%s;src:url('/api/fonte/%s') "
+                "@font-face{font-family:'%s';font-style:%s;%ssrc:url('/api/fonte/%s') "
                 "format('truetype');font-display:swap;}"
-                % (familia, estilo, nome.replace(" ", "%20")))
+                % (familia, estilo, peso, nome.replace(" ", "%20")))
     return Response("\n".join(regras), media_type="text/css")
 
 
@@ -622,6 +638,18 @@ def fonte(nome: str):
     if not f or not f.exists():
         raise HTTPException(404, "fonte indisponivel: %s" % nome)
     return FileResponse(f, media_type="font/ttf")
+
+
+@app.get("/api/projetos/{pid}/legenda/premium")
+def legenda_premium_blocos(pid: str):
+    """Blocos da legenda premium para o PREVIEW, em ms da fonte: a mesma
+    montagem (plano da IA ou automatico) que a exportacao manda ao Remotion."""
+    q = com_padroes(ler(pid))
+    if not legenda_premium.eh_premium(q):
+        return {"ativo": False}
+    tr = proj_dir(pid) / "captions" / "transcript.json"
+    return {"ativo": True, "fps": legenda_premium.FPS,
+            "blocos": legenda_premium.blocos_preview(q, tr)}
 
 
 @app.get("/api/estilos")
@@ -2010,12 +2038,25 @@ def exportar(pid: str, opcoes: dict | None = None):
         caminhos_motion, avisos = arquivos_motion(q, d)
         for av in avisos:
             t.etapa(4, av)
+        # legenda premium: camada do Remotion no lugar do ASS (que o
+        # ass_do_projeto nao gera para esses presets)
+        legenda_cam = None
+        if quer_legenda and tr.exists() and legenda_premium.eh_premium(q):
+            t.etapa(4, "desenhando a legenda premium")
+            import tempo as _tempo
+            dur_f = float(q["video"]["duracao"])
+            seg_saida = _tempo.duracao_saida(blocos, dur_f) if blocos else dur_f
+            legenda_cam = legenda_premium.camada(
+                q, tr, d / "captions" / "legenda_premium.webm", larg, alt, blocos, seg_saida,
+                licenca=cofre.chave_remotion(),
+                progresso=lambda f: t.progresso_na_etapa(f, "legenda premium %d%%" % round(f * 100)))
         entradas, vf, _compondo = grafo.montar(
             q, ass, marca_png, blocos, larg, alt, caminho_matte,
             caminho_fundo, cenas_ok, ganho_cm,
             fontsdir=FONTES_DIR,
             pngs_elementos=pngs_el,
-            caminhos_motion=caminhos_motion)
+            caminhos_motion=caminhos_motion,
+            legenda_camada=legenda_cam)
         # Projeto importado antes de o campo existir nao tem audio_inicio.
         # Descobrir agora e guardar: sem ele o corte ignora o atraso da
         # trilha e a fala sai adiantada em relacao a imagem.

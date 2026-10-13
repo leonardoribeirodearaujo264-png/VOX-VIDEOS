@@ -87,6 +87,10 @@ tela dela: cada passo, os quadros que você gera, a prévia e cada versão.
   "aplica o estilo Meu estilo 1"): `vox modelos` / `vox estilos-meus` para
   achar pelo nome, `vox estilo-meu NOME` para ler; aplique na legenda,
   marca e elementos da versão atual, sem refazer cortes nem fundo.
+- **Legenda premium** (27-brilho-laranja, 28-impacto-roxo,
+  29-editorial-espalhado): você escolhe o estilo e a palavra de destaque de
+  cada bloco em `legenda.planos` (`vox transcricao --indices`; ver
+  `referencias/legendas.md`).
 - Trocar só estilo é ajuste rápido: o `vox montar` reaproveita o vídeo sem
   legenda; uma prévia, um quadro conferido, uma versão.
 

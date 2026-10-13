@@ -651,6 +651,10 @@ def ass_do_projeto(p: dict, transcript: Path, destino: Path,
     preset = PRESETS_LEG / ("%s.json" % estilo)
     if not preset.exists():
         raise RuntimeError("preset inexistente: %s" % estilo)
+    if json.loads(preset.read_text(encoding="utf-8")).get("premium"):
+        # legenda premium (gradiente, brilho): nao e ASS, e a camada do
+        # Remotion feita por legenda_premium.camada() e posta no lugar dele
+        return None
 
     bruto = json.loads(transcript.read_text(encoding="utf-8"))
     if blocos:

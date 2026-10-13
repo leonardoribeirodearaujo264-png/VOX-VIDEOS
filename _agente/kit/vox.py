@@ -11,7 +11,7 @@ VOX_TRABALHO). Caminhos relativos sao relativos a ela.
 
     vox ajuda                       lista os comandos
     vox info                        o video de entrada, a transcricao, o formato
-    vox transcricao [--de S --ate S]  palavras com tempo (fonte), agrupadas em frases
+    vox transcricao [--de S --ate S] [--palavras] [--indices]  frases com tempo (fonte); --indices numera as palavras (legenda.planos)
     vox corrigir                    sugere correcoes de erros da transcricao (nao aplica)
     vox silencios [--minimo 0.4]    pausas (audio + transcricao)
     vox cortes MANTER.json [--intensidade normal|leve|agressiva]
@@ -154,7 +154,7 @@ def c_transcricao(a):
     de, ate = a.de or 0.0, a.ate if a.ate is not None else 1e9
     frase, ini, linhas = [], None, []
     ant_fim = None
-    for x in w:
+    for n, x in enumerate(w):
         s, e = float(x["start"]), float(x["end"])
         if e < de or s > ate:
             continue
@@ -164,6 +164,9 @@ def c_transcricao(a):
             frase, ini = [], None
         if ini is None:
             ini = s
+        if getattr(a, "indices", False):
+            # o numero da palavra: e o que legenda.planos (legenda premium) usa
+            t = "%d:%s" % (n, t)
         frase.append("%s{%.2f}" % (t, s) if a.palavras else t)
         ant_fim = e
         if t[-1:] in ".!?":
@@ -698,7 +701,7 @@ def main(argv=None) -> int:
     sp.add_parser("ajuda")
     sp.add_parser("info")
     s = sp.add_parser("transcricao"); s.add_argument("--de", type=float); s.add_argument("--ate", type=float)
-    s.add_argument("--palavras", action="store_true")
+    s.add_argument("--palavras", action="store_true"); s.add_argument("--indices", action="store_true")
     sp.add_parser("corrigir")
     s = sp.add_parser("silencios"); s.add_argument("--minimo", type=float, default=0.4)
     s = sp.add_parser("cortes"); s.add_argument("arquivo"); s.add_argument("--intensidade", default="normal")
