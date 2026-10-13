@@ -31,6 +31,14 @@ DUR = 6.0
 FALHAS = []
 
 
+# console do Windows (cp1252): um caractere fora dele no erro de outro
+# programa derrubava o proprio teste ao imprimir (1.2.3 #20)
+try:
+    sys.stdout.reconfigure(errors="replace")
+except (AttributeError, ValueError):
+    pass
+
+
 def diz(texto: str, ok: bool | None = None) -> None:
     """Imprime e GUARDA a falha.
 

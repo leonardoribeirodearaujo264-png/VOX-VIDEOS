@@ -56,6 +56,9 @@ INCLUIR = [
     "_remotion/src", "_remotion/public", "_remotion/package.json",
     "_remotion/package-lock.json", "_remotion/bundle.mjs", "_remotion/render.cjs",
     "_remotion/remotion.config.ts", "_remotion/tsconfig.json", "_remotion/LICENCAS.md",
+    # aliases das legendas de pacote (bundle.mjs e remotion.config.ts importam);
+    # faltou no 1.2.3 #20: "Could not resolve ./webpack-legendas.mjs"
+    "_remotion/webpack-legendas.mjs",
     "frontend/dist",
     "vox.pyw",
     "INSTALAR.bat", "START-VOX-VIDEOS.bat", "STOP-VOX-VIDEOS.bat",
@@ -389,7 +392,7 @@ def conferir_remotion(pasta: Path) -> list[str]:
                       ("site", "site compilado do Remotion"), ("node_modules", "node_modules do Remotion")):
         if (pasta / rel).exists():
             erros.append("o VOX nao distribui o Remotion, mas %s entrou no pacote (_remotion/%s)" % (nome, rel))
-    for rel in ("src", "package.json", "package-lock.json", "bundle.mjs", "render.cjs"):
+    for rel in ("src", "package.json", "package-lock.json", "bundle.mjs", "render.cjs", "webpack-legendas.mjs"):
         if not (pasta / rel).exists():
             erros.append("Remotion: falta o nosso %s em _remotion/ (o usuario compila a partir dele)" % rel)
     return erros

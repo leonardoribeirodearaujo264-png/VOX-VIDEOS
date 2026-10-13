@@ -185,3 +185,12 @@ def test_assinatura_do_site_ve_subpastas_e_fontes(tmp_path, monkeypatch):
     b = remotion.assinatura_fonte()
     fonte.write_bytes(b"2")
     assert len({a, b, remotion.assinatura_fonte()}) == 3
+
+
+def test_o_pacote_leva_todo_arquivo_que_o_remotion_copia_para_a_cliente():
+    """1.2.3 #20: o webpack-legendas.mjs entrou na lista do remotion.py mas
+    nao na do empacotar.py; na maquina limpa o site nao compilava."""
+    import remotion
+    txt = (RAIZ / "empacotar.py").read_text(encoding="utf-8")
+    for a in remotion.ARQUIVOS_NOSSOS:
+        assert '"_remotion/%s"' % a in txt, "empacotar.py nao leva _remotion/%s" % a
