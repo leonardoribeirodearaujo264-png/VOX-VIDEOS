@@ -194,3 +194,11 @@ def test_o_pacote_leva_todo_arquivo_que_o_remotion_copia_para_a_cliente():
     txt = (RAIZ / "empacotar.py").read_text(encoding="utf-8")
     for a in remotion.ARQUIVOS_NOSSOS:
         assert '"_remotion/%s"' % a in txt, "empacotar.py nao leva _remotion/%s" % a
+
+
+def test_aliases_do_remotion_funcionam_tambem_em_commonjs():
+    """1.2.3 #21: o CLI do Remotion compila o remotion.config.ts em CommonJS
+    (import.meta vazio) e o caminho dos aliases saia indefinido."""
+    txt = (RAIZ / "_remotion" / "webpack-legendas.mjs").read_text(encoding="utf-8")
+    assert "typeof import.meta !== 'undefined' && import.meta.url" in txt
+    assert "process.cwd()" in txt
