@@ -1939,6 +1939,21 @@ def exportar(pid: str, opcoes: dict | None = None):
                             if k in ("qualidade", "fps", "hardware")})
         gravar(pid, q)
 
+        # Exportar de novo SEM ter mudado nada recomecava do zero (13/10/2026,
+        # 4 min num iPhone 4K): mesma edicao, mesmas opcoes e mesmos arquivos
+        # = o final.mp4 que ja existe, na hora.
+        chave = _chave_exportacao(com_padroes(ler(pid)), d, src, tr, opcoes)
+        guardado = saida.with_suffix(".exportacao.json")
+        try:
+            antes = json.loads(guardado.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            antes = {}
+        if antes.get("chave") == chave and saida.is_file() and not motor.problemas_mp4(saida):
+            t.etapa(6, "nada mudou desde a última exportação: usando o vídeo pronto")
+            return {**(antes.get("resultado") or {"arquivo": "final.mp4", "pasta": str(saida.parent)}),
+                    "reaproveitado": True}
+        guardado.unlink(missing_ok=True)
+
         t.etapa(1, "conferindo o encoder e o destino")
         caps = motor.capacidades()
         alvo = q["render"].get("hardware", "auto")
@@ -2210,9 +2225,43 @@ def exportar(pid: str, opcoes: dict | None = None):
              "pasta": str(saida.parent), "avisos": avisos}
         if opcoes.get("_versao"):
             r["versao"] = opcoes["_versao"]
+        if not avisos:
+            # so guarda para reaproveitar quando saiu completo (sem motion faltando)
+            guardado.write_text(json.dumps({"chave": chave, "resultado": r}, ensure_ascii=False), encoding="utf-8")
         return r
 
     return tarefas.iniciar("exportar", etapas, trabalho, pid)
+
+
+# o que NAO muda o video exportado (contadores, estado de tela, cache)
+_EXPORT_IGNORAR = {"revisao", "atualizado_em", "criado_em", "etapas", "proxy", "preview", "transcricao",
+                   "ultimo_render", "nome", "id", "analise", "galeria"}
+_MOTION_VOLATIL = {"estado", "progresso", "render_s", "erro", "fila_em", "situacao"}
+
+
+def _chave_exportacao(q: dict, d: Path, src: Path, tr: Path, opcoes: dict) -> str:
+    """Impressao digital de tudo o que entra no video exportado: o projeto
+    (sem os campos que nao mudam a imagem), as opcoes, os arquivos usados
+    (tamanho e data) e o codigo do render. Igual = o mesmo video."""
+    import hashlib
+    h = hashlib.sha256()
+    limpo = {k: v for k, v in q.items() if k not in _EXPORT_IGNORAR}
+    limpo["motion"] = [{k: v for k, v in m.items() if k not in _MOTION_VOLATIL}
+                       for m in (q.get("motion") or []) if isinstance(m, dict)]
+    limpo["_opcoes"] = {k: v for k, v in (opcoes or {}).items() if k in ("qualidade", "fps", "hardware", "_versao")}
+    h.update(json.dumps(limpo, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8"))
+    arquivos = [src, tr]
+    if (d / "midia").is_dir():
+        arquivos += sorted(f for f in (d / "midia").rglob("*") if f.is_file())
+    aqui = Path(__file__).resolve().parent
+    arquivos += [aqui / "grafo.py", aqui / "motor.py", aqui / "legenda_premium.py", aqui / "app.py"]
+    for f in arquivos:
+        try:
+            st = f.stat()
+            h.update(("%s|%d|%d;" % (f.name, st.st_size, int(st.st_mtime))).encode("utf-8"))
+        except OSError:
+            h.update(("%s|-;" % f.name).encode("utf-8"))
+    return h.hexdigest()
 
 
 ESPERA_MOTION_S = 300

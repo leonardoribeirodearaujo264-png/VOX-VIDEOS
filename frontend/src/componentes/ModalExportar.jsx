@@ -302,6 +302,11 @@ export function ModalProgresso({ tarefa, projeto, versao, aoFechar, aoAbrirPasta
             <p className="mb-2 text-[12px] font-medium text-emerald-300" data-exportado>
               {rotuloExportado(tarefa.resultado, projeto)}
             </p>
+            {tarefa.resultado?.reaproveitado && (
+              <p className="-mt-1 mb-2 text-[11px] text-zinc-400" data-reaproveitado>
+                Nada mudou desde a última exportação: o vídeo já estava pronto.
+              </p>
+            )}
             {/* a altura do vídeo é o que sobra da janela (90vh menos título,
                 linhas e rodapé): vertical 9:16 cabe em 1366×768 sem empurrar
                 os botões para fora */}

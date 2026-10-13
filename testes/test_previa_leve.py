@@ -107,3 +107,22 @@ def test_exportacao_sai_a_30_fps_de_video_120_salvo_pedido():
     _, vf30, _ = grafo.montar({**base, "video": {**base["video"], "fps": 30.0}}, None, None, None,
                               1080, 1920, None, None, {}, None)
     assert "fps=" not in vf30.split("[pessoa_src]")[0]
+
+
+def test_chave_da_exportacao_ignora_contadores_e_ve_mudanca_real(tmp_path):
+    import app
+    d = tmp_path / "p"
+    (d / "source").mkdir(parents=True)
+    (d / "midia").mkdir()
+    src = d / "source" / "v.mov"; src.write_bytes(b"x")
+    tr = d / "captions" / "transcript.json"
+    q = {"legenda": {"estilo": "07-minimal"}, "cortes": [{"inicio": 1, "fim": 2}], "revisao": 3,
+         "etapas": {"render": False}, "motion": [{"id": "m1", "arquivo": "a.webm", "estado": "fila"}]}
+    a = app._chave_exportacao(q, d, src, tr, {"qualidade": "alta"})
+    q2 = {**q, "revisao": 9, "etapas": {"render": True}, "ultimo_render": {"em": "x"},
+          "motion": [{"id": "m1", "arquivo": "a.webm", "estado": "ok", "render_s": 4}]}
+    assert app._chave_exportacao(q2, d, src, tr, {"qualidade": "alta"}) == a            # nada que muda a imagem
+    assert app._chave_exportacao(q, d, src, tr, {"qualidade": "maxima"}) != a           # opcao
+    assert app._chave_exportacao({**q, "cortes": [{"inicio": 1, "fim": 3}]}, d, src, tr, {"qualidade": "alta"}) != a
+    (d / "midia" / "logo.png").write_bytes(b"1")
+    assert app._chave_exportacao(q, d, src, tr, {"qualidade": "alta"}) != a           # arquivo novo
