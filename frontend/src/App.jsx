@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { acompanhar, api } from "./api.js";
 import { registrarAviso } from "./avisos.js";
+import AvisoPreparando from "./componentes/AvisoPreparando.jsx";
 import * as Ic from "./icones.jsx";
 import { Botao, IconeBotao, Interruptor, Linha, Secao, Selecao,
   Slider, Vazio } from "./ui.jsx";
@@ -128,6 +129,10 @@ export default function App() {
   const [silencios, setSilencios] = useState(null);
   const [modal, setModal] = useState(null);
   const [tarefa, setTarefa] = useState(null);
+  // preparo da cópia leve de edição: {pid, estado: preparando|erro|cancelado,
+  // progresso, prontoAte, etaS}. `preparoVez` invalida um acompanhamento velho.
+  const [preparo, setPreparo] = useState(null);
+  const preparoVez = useRef(0);
   const [recado, setRecado] = useState(null);
   // estilo apenas "espiado" com o mouse: entra no preview sem ser salvo
   const [espiado, setEspiado] = useState(null);
@@ -324,6 +329,56 @@ export default function App() {
   }, [gravar, sincronizarHistorico, aplicarProjeto]);
 
   // ----------------------------------------------------------- projeto ----
+  /** Prepara a cópia leve de edição pela rota que NÃO espera
+   *  (/proxy/tarefa, reaproveitada se já estiver rodando) e acompanha a
+   *  tarefa. Erro técnico só no console; a tela mostra AvisoPreparando.
+   *  Devolve true quando a cópia ficou pronta. */
+  const prepararCopia = useCallback(async (id, refazer = false) => {
+    const vez = ++preparoVez.current;
+    const vivo = () => preparoVez.current === vez && projetoRef.current?.id === id;
+    const PARAR = {};
+    setPreparo({ pid: id, estado: "preparando", progresso: 0, prontoAte: 0, etaS: null });
+    try {
+      const andar = (t) => {
+        if (!vivo()) throw PARAR;
+        setPreparo({ pid: id, estado: "preparando", progresso: Number(t.progresso) || 0,
+          prontoAte: Number(t.pronto_ate) || 0,
+          etaS: Number.isFinite(Number(t.eta_s)) && t.eta_s != null ? Number(t.eta_s) : null });
+      };
+      const t0 = await api.proxyTarefa(id, refazer);
+      andar(t0);
+      const t = t0.estado === "rodando" ? await acompanhar(t0.id, andar, 700) : t0;
+      if (!vivo()) return false;
+      if (t.estado === "ok") {
+        const q = await api.projeto(id);
+        if (!vivo()) return false;
+        // só o que o servidor decide: etapas/proxy. A edição em curso fica.
+        aplicarProjeto({ ...projetoRef.current, etapas: q.etapas, proxy: q.proxy });
+        setPreparo(null);
+        return true;
+      }
+      if (String(t.estado).startsWith("cancel")) {
+        setPreparo({ pid: id, estado: "cancelado" });
+        return false;
+      }
+      throw new Error(t.erro || `tarefa terminou em ${t.estado}`);
+    } catch (e) {
+      if (e === PARAR || !vivo()) return false;
+      console.error("preparo da cópia de edição falhou:", e);
+      setPreparo({ pid: id, estado: "erro" });
+      return false;
+    }
+  }, [aplicarProjeto]);
+
+  const cancelarPreparo = useCallback(async () => {
+    const id = projetoRef.current?.id;
+    if (!id) return;
+    preparoVez.current++;                 // para de acompanhar já
+    setPreparo({ pid: id, estado: "cancelado" });
+    try { await api.cancelarProxy(id); }
+    catch (e) { console.error("cancelar o preparo falhou:", e); }
+  }, []);
+
   const abrir = useCallback(async (id) => {
     setTocando(false);
     setTempoAtual(0);
@@ -344,15 +399,13 @@ export default function App() {
     setRosto(null);
     api.rosto(id).then((d) => { if (projetoRef.current?.id === id) setRosto(d.trilha || null); })
       .catch((e) => avisar("trilha de rosto indisponível: " + e.message, "erro"));
-    if (!p.etapas?.proxy) {
-      setOcupado("proxy");
-      api.proxy(id).then((q) => {
-        if (projetoRef.current?.id === id) aplicarProjeto({ ...projetoRef.current, ...q });
-      })
-        .catch((e) => avisar("proxy falhou: " + e.message, "erro"))
-        .finally(() => setOcupado(null));
-    }
-  }, [avisar, sincronizarHistorico, aplicarProjeto]);
+    // Cópia leve de edição: SEM esperar. A tarefa é acompanhada ao lado e o
+    // vídeo já toca a parte pronta. Antes a rota bloqueante era chamada aqui
+    // e de novo depois da conversão do iPhone, e a segunda caía em "já existe
+    // proxy em andamento", mostrado cru na tela.
+    if (!p.etapas?.proxy) prepararCopia(id);
+    else { preparoVez.current++; setPreparo(null); }
+  }, [avisar, sincronizarHistorico, aplicarProjeto, prepararCopia]);
 
   const importar = useCallback(async (arquivo) => {
     if (!arquivo) return;
@@ -361,12 +414,13 @@ export default function App() {
       const p = await api.criar(arquivo);
       setLista(await api.projetos());
       await abrir(p.id);
-      if (p.aviso_iphone) {
-        avisar(p.aviso_iphone);
-        // a conversão do vídeo do iPhone segue numa tarefa: a barra de
-        // progresso de sempre mostra o andamento e o projeto é relido no fim
-        const tid = typeof p.tarefa === "string" ? p.tarefa : p.tarefa?.id;
-        if (tid) {
+      if (p.aviso_iphone) avisar(p.aviso_iphone);
+      // Servidor antigo: a conversão do iPhone vinha numa tarefa à parte.
+      // Ainda é acompanhada; a do próprio preparo já segue em prepararCopia.
+      const tid = typeof p.tarefa === "string" ? p.tarefa : p.tarefa?.id;
+      if (tid) {
+        const t0 = await api.tarefa(tid).catch(() => null);
+        if (t0 && t0.tipo !== "proxy") {
           setOcupado("importar");
           const t = await acompanhar(tid, setTarefa);
           setTarefa(null);
@@ -415,6 +469,15 @@ export default function App() {
     const selo = `${px.largura || 0}x${px.altura || 0}-${px.tamanho_mb || 0}`;
     return `${api.midia(projeto.id, "proxy")}?v=${encodeURIComponent(selo)}`;
   }, [projeto?.id, projeto?.proxy]);
+
+  // Enquanto a cópia é preparada, o servidor já serve a parte pronta (MP4 que
+  // cresce). A URL só aparece quando há segundos prontos; a recarga perto do
+  // fim do pedaço é do Preview (`prontoAte`).
+  const preparandoAqui = !!(preparo && projeto && preparo.pid === projeto.id
+    && preparo.estado === "preparando");
+  const temParcial = preparandoAqui && preparo.prontoAte > 0;
+  const urlParcial = useMemo(() => (projeto && temParcial
+    ? `${api.midia(projeto.id, "proxy")}?parcial=1` : null), [projeto?.id, temParcial]);
 
   const marcaViva = useMemo(() => {
     const m = projeto?.marca || {};
@@ -587,15 +650,17 @@ export default function App() {
     setOcupado("proxy");
     try {
       await api.salvar(projeto.id, { preview: { qualidade: q } });
-      const p = await api.proxy(projeto.id, true);
-      aplicarProjeto(p);
-      avisar(q === "alta" ? "preview em alta qualidade" : "preview leve");
+      // mesma rota sem espera do abrir: nada de "já existe ... em andamento"
+      if (await prepararCopia(projeto.id, true)) {
+        avisar(q === "alta" ? "preview em alta qualidade" : "preview leve");
+      }
     } catch (e) {
-      avisar("não consegui refazer o preview: " + e.message, "erro");
+      console.error("trocar a qualidade da prévia falhou:", e);
+      avisar("Não consegui trocar a qualidade da prévia.", "erro");
     } finally {
       setOcupado(null);
     }
-  }, [projeto, avisar, aplicarProjeto]);
+  }, [projeto, avisar, prepararCopia]);
 
   /** Aplica uma das tres edicoes. Muda so a EDICAO -- cortes, fundo e cenas
    *  continuam como estao, porque sao material, nao estilo. */
@@ -1388,7 +1453,9 @@ export default function App() {
                     ) : (
                     <Preview
                       projeto={projetoVisivel} preset={preset} palavras={palavras}
-                      urlVideo={projeto.etapas?.proxy ? urlProxy : null}
+                      urlVideo={projeto.etapas?.proxy ? urlProxy : urlParcial}
+                      prontoAte={!projeto.etapas?.proxy && preparandoAqui ? preparo.prontoAte : null}
+                      semVideo={preparandoAqui || !preparo ? "Preparando o vídeo…" : "Vídeo ainda não preparado."}
                       aoMudarPreset={mudarPreset}
                       aoMudarMarca={(p) => mudar({ marca: p })}
                       selecao={selecao} aoSelecionar={setSelecao}
@@ -1463,6 +1530,14 @@ export default function App() {
         )}
       </div>
 
+      {projeto && preparo && preparo.pid === projeto.id && (
+        <div className={`pointer-events-none fixed left-1/2 z-40 -translate-x-1/2 ${
+          ocupado && ocupado !== "proxy" && tarefa ? "bottom-20" : "bottom-4"}`}>
+          <AvisoPreparando estado={preparo.estado} progresso={preparo.progresso}
+            etaS={preparo.etaS} aoCancelar={cancelarPreparo}
+            aoTentarDeNovo={() => prepararCopia(projeto.id)} />
+        </div>
+      )}
       {ocupado && ocupado !== "proxy" && tarefa && (
         <div className="pointer-events-none fixed bottom-4 left-1/2 z-40 -translate-x-1/2
           rounded-r2 border border-zinc-700 bg-zinc-900/95 px-4 py-2 shadow-2xl">

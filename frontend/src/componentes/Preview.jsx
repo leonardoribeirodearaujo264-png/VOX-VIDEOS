@@ -19,6 +19,7 @@ import { cantoMarca, estiloMarca } from "../marca.js";
 import { estadoZoom, estiloZoom } from "../zoom.js";
 import { caixaLegenda, presetDaCaixa } from "../legenda.js";
 import { anotar, precisaBuscar } from "../relogio.js";
+import { deveRecarregar } from "./AvisoPreparando.jsx";
 
 const FORMATOS = { "9:16": 9 / 16, "16:9": 16 / 9, "1:1": 1 };
 
@@ -31,8 +32,52 @@ export default function Preview({
   elementos, elEspiado, aoMudarElemento, aoApagarSelecao, elementos3d, motion,
   aoMudar3d, aoMudarMotion, rosto, mostrarRosto, aoMostrarRosto,
   qualidade, aoMudarQualidade, refazendo, infoProxy, mudo, aoSoltar,
+  prontoAte = null, semVideo = "gerando pré-visualização…",
 }) {
   const video = useRef(null);
+  // ------------------------------------------- vídeo que ainda cresce ----
+  // Enquanto a cópia de edição é preparada, `prontoAte` (s) diz quanto já
+  // toca. O navegador só conhece o pedaço que existia quando carregou: perto
+  // desse fim, recarregamos com outro `r=` e voltamos ao mesmo instante.
+  const parcial = prontoAte != null;
+  const [recarga, setRecarga] = useState(0);
+  const src = urlVideo && parcial
+    ? `${urlVideo}${urlVideo.includes("?") ? "&" : "?"}r=${recarga}` : urlVideo;
+  const prontoAteRef = useRef(prontoAte);
+  prontoAteRef.current = prontoAte;
+  const tocandoRef = useRef(tocando);
+  tocandoRef.current = tocando;
+  const ultimoT = useRef(0);
+  const retomar = useRef(null);          // {t, tocar} até o novo src carregar
+  const carregadoAte = useRef(0);        // fim do pedaço que o navegador tem
+  const prontoNaRecarga = useRef(0);     // evita recarregar sem nada novo
+  const srcAnterior = useRef(null);
+  useLayoutEffect(() => {
+    // troca de src (pedaço maior, ou a cópia final no lugar da parcial):
+    // guarda onde estava para não voltar ao começo
+    const caminho = (u) => String(u || "").split("?")[0];
+    const mesmoVideo = srcAnterior.current && src && caminho(srcAnterior.current) === caminho(src);
+    if (mesmoVideo && srcAnterior.current !== src && !retomar.current) {
+      retomar.current = { t: ultimoT.current, tocar: tocandoRef.current };
+    }
+    if (!mesmoVideo) { retomar.current = null; prontoNaRecarga.current = 0; }
+    if (src !== srcAnterior.current) carregadoAte.current = 0;
+    srcAnterior.current = src;
+  }, [src]);
+  const talvezRecarregar = useCallback((forcarTocar = false) => {
+    const v = video.current;
+    if (!v || prontoAteRef.current == null || retomar.current) return false;
+    const p = Number(prontoAteRef.current) || 0;
+    if (p <= prontoNaRecarga.current) return false;
+    if (!deveRecarregar(v.currentTime, carregadoAte.current, p)) return false;
+    prontoNaRecarga.current = p;
+    retomar.current = { t: v.currentTime, tocar: forcarTocar || !v.paused || tocandoRef.current };
+    setRecarga((n) => n + 1);
+    return true;
+  }, []);
+  // a cada passo do preparo (mais segundos prontos), confere de novo:
+  // parado perto do fim também precisa ver o pedaço novo
+  useEffect(() => { if (parcial) talvezRecarregar(); }, [parcial, prontoAte, talvezRecarregar]);
   const palco = useRef(null);
   /** O <video> so existe depois que o proxy fica pronto, e isso acontece
    *  DEPOIS deste componente montar. Um `useRef` sozinho nao avisa ninguem
@@ -89,22 +134,45 @@ export default function Preview({
     const v = elVideo;
     if (!v) return;
     const t = () => {
+      // recarregando: o zero do src novo não é tempo de verdade
+      if (retomar.current) return;
+      ultimoT.current = v.currentTime;
       reportados.current = anotar(reportados.current, v.currentTime);
       aoMudarTempo(v.currentTime);
+      talvezRecarregar();
     };
     const p = () => aoTocar(true);
-    const s = () => aoTocar(false);
+    const s = () => { if (!retomar.current) aoTocar(false); };
+    // chegou ao fim do pedaço carregado com mais pronto: segue tocando
+    const fim = () => { if (!talvezRecarregar(true) && !retomar.current) aoTocar(false); };
+    const carregou = () => {
+      carregadoAte.current = Number.isFinite(v.duration) && v.duration > 0
+        ? v.duration : (Number(prontoAteRef.current) || 0);
+      const r = retomar.current;
+      if (!r) return;
+      retomar.current = null;
+      const alvo = Math.min(r.t, carregadoAte.current || r.t);
+      if (alvo > 0) v.currentTime = alvo;
+      if (r.tocar) v.play().catch(() => aoTocar(false));
+    };
     v.addEventListener("timeupdate", t);
     v.addEventListener("play", p);
     v.addEventListener("pause", s);
-    v.addEventListener("ended", s);
+    v.addEventListener("ended", fim);
+    v.addEventListener("loadedmetadata", carregou);
+    const falhou = () => { retomar.current = null; };
+    v.addEventListener("error", falhou);
+    // os metadados podem ter chegado antes deste efeito ligar os ouvintes
+    if (v.readyState >= 1) carregou();
     return () => {
+      v.removeEventListener("error", falhou);
       v.removeEventListener("timeupdate", t);
       v.removeEventListener("play", p);
       v.removeEventListener("pause", s);
-      v.removeEventListener("ended", s);
+      v.removeEventListener("ended", fim);
+      v.removeEventListener("loadedmetadata", carregou);
     };
-  }, [elVideo, aoMudarTempo, aoTocar]);
+  }, [elVideo, aoMudarTempo, aoTocar, talvezRecarregar]);
 
   // quem comanda o play e o estado do app (atalho de teclado, botao, timeline)
   useEffect(() => {
@@ -398,8 +466,8 @@ export default function Preview({
               )}
               {/* A1 desvinculada: o som sai deste <audio>, guiado por
                   `tocarEm` (mesma regra da exportação); o <video> fica mudo */}
-              {a1Solto && <audio ref={audioA1} src={urlVideo} preload="auto" muted={!!mudo} data-a1-audio />}
-              <video ref={guardarVideo} src={urlVideo} playsInline preload="auto" muted={!!mudo || a1Solto}
+              {a1Solto && <audio ref={audioA1} src={src} preload="auto" muted={!!mudo} data-a1-audio />}
+              <video ref={guardarVideo} src={src} playsInline preload="auto" muted={!!mudo || a1Solto}
                 style={{ ...estiloZoom(estadoZoom(projeto, tempoAtual)),
                   ...((divisao && !compondo) ? estiloPessoaDividida(enqDiv) : {}),
                   ...((divisao && !compondo && estadoZoom(projeto, tempoAtual).z !== 1)
@@ -418,7 +486,7 @@ export default function Preview({
             </>
           ) : (
             <div className="grid h-full w-full place-items-center bg-zinc-900 text-[11px] text-zinc-600">
-              gerando pré-visualização…
+              {semVideo}
             </div>
           )}
 
@@ -678,6 +746,16 @@ export default function Preview({
         </div>
       </div>
 
+      {/* parte do vídeo que já toca enquanto a cópia de edição é preparada */}
+      {parcial && dur > 0 && (
+        <div data-faixa-pronta className="relative h-1 w-full shrink-0 bg-zinc-800"
+          title="Parte do vídeo que já pode ser reproduzida">
+          <div className="h-full bg-emerald-400/35 transition-all"
+            style={{ width: `${Math.min(100, Math.max(0, (Number(prontoAte) || 0) / dur * 100))}%` }} />
+          <div className="absolute top-0 h-full w-0.5 bg-emerald-300"
+            style={{ left: `${Math.min(100, Math.max(0, tempoAtual / dur * 100))}%` }} />
+        </div>
+      )}
       {/* transporte */}
       <div className="flex shrink-0 items-center justify-center gap-2 border-t border-zinc-800 px-3 py-2">
         <IconeBotao icone={Ic.Inicio} dica="Início" onClick={() => aoMudarTempo(0)} />

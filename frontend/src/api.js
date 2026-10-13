@@ -47,6 +47,11 @@ export const api = {
   apagar: (id) => j(`/api/projetos/${id}`, { method: "DELETE" }),
   proxy: (id, refazer = false) =>
     j(`/api/projetos/${id}/proxy?refazer=${refazer}`, { method: "POST" }),
+  // a mesma copia de edicao sem esperar: devolve a TAREFA (reaproveitada se
+  // ja estiver rodando). A tarefa traz progresso, pronto_ate e eta_s.
+  proxyTarefa: (id, refazer = false) =>
+    j(`/api/projetos/${id}/proxy/tarefa?refazer=${refazer}`, { method: "POST" }),
+  cancelarProxy: (id) => j(`/api/projetos/${id}/proxy/cancelar`, { method: "POST" }),
   enviarMidia: (id, alvo, arquivo) => {
     const fd = new FormData();
     fd.append("file", arquivo);
