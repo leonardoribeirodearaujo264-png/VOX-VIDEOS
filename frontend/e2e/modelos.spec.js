@@ -63,6 +63,8 @@ test("galeria de modelos: miniatura animada, aplicar, salvar e apagar", async ({
   await expect(card.getByText("apagar")).toHaveCount(0);
   // aplicar (Rodada 4): o clique pede ao editor pelo chat ("usa o modelo X")
   // e gera versao nova; o app nao aplica mais o modelo com as proprias ferramentas
+  await page.route("**/api/agente/estado", (r) => r.fulfill({ status: 200, contentType: "application/json",
+    body: JSON.stringify({ pronto: true, modelo: "claude-opus-5-5", teto_usd: 3, skills: [] }) }));
   await page.route(`**/api/projetos/${PID}/agente**`, async (r) => {
     if (r.request().method() === "POST" && r.request().url().endsWith("/agente")) {
       pedidos.push({ agente: r.request().postDataJSON() });

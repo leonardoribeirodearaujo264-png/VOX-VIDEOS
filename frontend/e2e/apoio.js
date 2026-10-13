@@ -67,6 +67,7 @@ export async function montarApiFalsa(page, opcoes = {}) {
     return p;
   };
 
+  let proxyPedidoEm = null;
   await page.route("**/api/**", async (rota) => {
     const req = rota.request();
     const url = new URL(req.url());
@@ -124,9 +125,22 @@ export async function montarApiFalsa(page, opcoes = {}) {
       await new Promise((r) => setTimeout(r, 300));
       return json(projeto);
     }
+    // contrato novo (rodada da importacao, 12/10/2026): a tela pede a copia
+    // de edicao como TAREFA e acompanha; quando termina, rele o projeto
+    if (rota_ === `/api/projetos/${PID}/proxy/tarefa`) {
+      proxyPedidoEm = proxyPedidoEm ?? Date.now();
+      return json({ id: "proxy-teste", tipo: "proxy", estado: "rodando", progresso: 0, etapas: [] });
+    }
+    if (rota_ === "/api/tarefas/proxy-teste") {
+      const pronto = proxyPedidoEm !== null && Date.now() - proxyPedidoEm >= 300;
+      return json(pronto
+        ? { id: "proxy-teste", tipo: "proxy", estado: "ok", progresso: 1, resultado: projeto, etapas: [] }
+        : { id: "proxy-teste", tipo: "proxy", estado: "rodando", progresso: 0.5, pronto_ate: 0, etapas: [] });
+    }
     if (rota_ === `/api/projetos/${PID}`) {
       if (req.method() === "PATCH") return json(projeto);
-      return json(comecaSemProxy ? projetoSemProxy() : projeto);
+      const proxyFeito = proxyPedidoEm !== null && Date.now() - proxyPedidoEm >= 300;
+      return json(comecaSemProxy && !proxyFeito ? projetoSemProxy() : projeto);
     }
     if (rota_ === `/api/projetos/${PID}/transcricao`) {
       return json({ words: opcoes.palavras || [] });

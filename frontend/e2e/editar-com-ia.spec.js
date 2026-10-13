@@ -54,6 +54,12 @@ async function apiDoAgente(page, { estado, eventos = EVENTOS, versoes = [], novo
   await page.route(`**/api/projetos/${PID}/agente/ajustar-a-mao`, (r) => r.fulfill({
     status: 200, contentType: "application/json", body: JSON.stringify(novoProjeto),
   }));
+  // fluxo atual (Rodada 2): o modo à mão abre a versão NO MESMO projeto
+  await page.route(`**/api/projetos/${PID}/agente/modo-mao`, (r) => r.fulfill({
+    status: 200, contentType: "application/json",
+    body: JSON.stringify({ ...projetoFalso(), modo_mao: { base: "v1" },
+                           legenda: { estilo: "08-juridico-premium", ajustes: {}, ativa: true } }),
+  }));
   await page.route(`**/api/projetos/${PID}/agente`, (r) => {
     if (r.request().method() === "POST") {
       return r.fulfill({ status: 200, headers: { "content-type": "text/event-stream" }, body: sse(eventos) });
@@ -111,24 +117,20 @@ test("o agente trabalha ao vivo e a versão entregue toca no preview", async ({ 
   await expect(page.locator("[data-timeline-versao]")).toHaveCount(0);
 });
 
-test("Ajustar à mão abre um projeto novo com a versão como base", async ({ page }) => {
-  const novo = projetoFalso({ id: "20260912-120000-ab12", nome: "teste · v1 (à mão)",
-    origem_agente: { projeto: PID, versao: "v1" },
-    legenda: { estilo: "08-juridico-premium", ajustes: {}, ativa: true } });
+test("Ajustar à mão abre a versão no modo à mão do mesmo projeto", async ({ page }) => {
   await montarApiFalsa(page, { projeto: projetoFalso() });
-  await apiDoAgente(page, { versoes: [V1], novoProjeto: novo });
-  await page.route(`**/api/projetos/${novo.id}`, (r) => r.fulfill({
-    status: 200, contentType: "application/json", body: JSON.stringify(novo) }));
+  await apiDoAgente(page, { versoes: [V1] });
   await page.goto("/");
   await page.getByText("teste", { exact: true }).first().click();
   // o projeto já tinha uma versão: a barra aparece sem precisar abrir a gaveta
   await page.locator('[data-versao="v1"]').click();
   await expect(page.locator('[data-player-versao="v1"]')).toBeVisible();
-  const pedido = page.waitForRequest((r) => r.url().endsWith("/agente/ajustar-a-mao") && r.method() === "POST");
+  const pedido = page.waitForRequest((r) => r.url().endsWith("/agente/modo-mao") && r.method() === "POST");
   await page.locator("[data-ajustar-a-mao]").click();
   expect((await pedido).postDataJSON()).toEqual({ versao: "v1" });
+  // o editor mostra as camadas da versão (sem o player da versão) e avisa
   await expect(page.locator("[data-player-versao]")).toHaveCount(0);
-  await expect(page.getByText(/aberta no editor/)).toBeVisible();
+  await expect(page.getByText(/modo à mão: partindo da v1/)).toBeVisible();
 });
 
 test("sem chave: a tela diz o motivo e não trava", async ({ page }) => {

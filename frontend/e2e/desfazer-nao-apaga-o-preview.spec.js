@@ -21,7 +21,7 @@ test("Ctrl+Z repetido ate o fundo da pilha nao apaga o preview", async ({ page }
 
   // enquanto o proxy nao volta nao existe <video>: e esta a janela em que
   // o historico e semeado
-  await expect(page.getByText("gerando pré-visualização…")).toBeVisible();
+  await expect(page.getByText("Preparando o vídeo…", { exact: true })).toBeVisible();
   // (o <video> pode ja ter entrado entre a frase e esta linha: o proxy falso
   // volta na hora; o que importa e o que vem depois do desfazer)
 
