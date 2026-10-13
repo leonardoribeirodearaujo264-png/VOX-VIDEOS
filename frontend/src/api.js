@@ -60,6 +60,8 @@ export const api = {
   },
 
   transcricao: (id) => j(`/api/projetos/${id}/transcricao`),
+  // blocos das legendas premium ({ativo:false} quando o estilo não é premium)
+  legendaPremium: (id) => j(`/api/projetos/${id}/legenda/premium`),
   gravarTranscricao: (id, words) => j(`/api/projetos/${id}/transcricao`, {
     method: "PUT",
     headers: { "content-type": "application/json" },

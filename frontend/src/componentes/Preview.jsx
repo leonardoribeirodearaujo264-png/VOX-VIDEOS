@@ -20,6 +20,9 @@ import { estadoZoom, estiloZoom } from "../zoom.js";
 import { caixaLegenda, presetDaCaixa } from "../legenda.js";
 import { anotar, precisaBuscar } from "../relogio.js";
 import { deveRecarregar } from "./AvisoPreparando.jsx";
+import LegendasPremium from "./LegendasPremium.jsx";
+import { FPS_PADRAO } from "../legendaPremium.js";
+import { api } from "../api.js";
 
 const FORMATOS = { "9:16": 9 / 16, "16:9": 16 / 9, "1:1": 1 };
 
@@ -339,6 +342,27 @@ export default function Preview({
     ? montarBlocos(palavras, preset.max_palavras) : [];
   const bloco = blocoEm(blocos, tempoAtual);
   const ativo = indiceAtivo(bloco, tempoAtual);
+  // Legendas premium: o servidor monta os blocos (os mesmos que a composição
+  // Remotion recebe na exportação) e o preview só os desenha quadro a quadro.
+  // Refaz o pedido quando legenda, revisão ou transcrição mudam (300 ms).
+  const premiumAtivo = !!preset?.premium && projeto?.legenda?.ativa !== false;
+  const [premium, setPremium] = useState(null);   // {pid, blocos, fps} | null
+  const chaveLegenda = JSON.stringify(projeto?.legenda ?? null);
+  const pid = projeto?.id;
+  const revisao = projeto?.revisao;
+  useEffect(() => {
+    if (!premiumAtivo || !pid) return;
+    let vivo = true;
+    const t = setTimeout(async () => {
+      try {
+        const r = await api.legendaPremium(pid);
+        if (!vivo) return;
+        setPremium(r?.ativo && Array.isArray(r.blocos)
+          ? { pid, blocos: r.blocos, fps: r.fps || FPS_PADRAO } : null);
+      } catch { /* sem blocos: nada desenhado, sem texto substituto */ }
+    }, 300);
+    return () => { vivo = false; clearTimeout(t); };
+  }, [premiumAtivo, pid, chaveLegenda, revisao, palavras]);
   // o canvas so entra quando ha algo para compor: sem isso o <video> aparece
   // direto e nao se paga nada pela segmentacao. Etapa 4: tambem quando ha
   // camada atras da pessoa (profundidade.js), mesmo sem fundo trocado.
@@ -518,8 +542,15 @@ export default function Preview({
             </div>
           )}
 
+          {/* legenda premium: a cópia DOM do componente Remotion, na caixa do
+              palco (cx.l × cx.a), escala = cx.l / 720 como na composição */}
+          {premiumAtivo && premium?.pid === pid && (
+            <LegendasPremium blocos={premium.blocos} fps={premium.fps}
+              tempo={tempoAtual} largura={cx.l} altura={cx.a} />
+          )}
+
           {/* legenda ao vivo */}
-          {bloco && preset && projeto?.legenda?.ativa !== false && (
+          {!preset?.premium && bloco && preset && projeto?.legenda?.ativa !== false && (
             <div style={estilosDoPreset(presetTela, escala, baseL)}
               className={preset.animacao === "fade" ? "vox-fade" : ""}
               key={`${bloco.inicio}-${preset.id}`}>

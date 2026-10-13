@@ -6,6 +6,8 @@ import { Botao, Vazio } from "../ui.jsx";
 import {
   ehChave, estiloPalavra, estilosDoPreset, montarBlocos,
 } from "../legenda.js";
+import LegendasPremium from "./LegendasPremium.jsx";
+import { TEMPO_AMOSTRA, blocoAmostra } from "../legendaPremium.js";
 
 const L_CARD = 150;   // largura do card, em px
 
@@ -65,6 +67,9 @@ export default function Galeria({ projeto, estilos, atual, aoEscolher, palavras,
             ? passo % palavrasCard.length
             : Math.min(1, palavrasCard.length - 1);
           const escala = L_CARD / 1080;
+          // estilo premium: amostra estática pelo porte do componente Remotion,
+          // num instante em que todas as entradas já terminaram
+          const premium = e.premium || p?.premium;
 
           return (
             <button key={e.id} onClick={() => { aoEspiar?.(null); aoEscolher(e.id); }}
@@ -78,6 +83,10 @@ export default function Galeria({ projeto, estilos, atual, aoEscolher, palavras,
                 <ImagemSegura draggable={false} loading="lazy" decoding="async"
                   src={api.cartao(projeto.id)}
                   className="absolute inset-0 h-full w-full bg-zinc-800 object-cover" />
+                {premium ? (
+                  <LegendasPremium blocos={[blocoAmostra(premium, frase)]} tempo={TEMPO_AMOSTRA}
+                    largura={L_CARD} altura={L_CARD * 16 / 9} />
+                ) : (
                 <div style={{ ...estilosDoPreset(p, escala), fontSize: `${p.tamanho * escala}px` }}>
                   {palavrasCard.map((w, i) => (
                     <span key={i} style={estiloPalavra(p, escala, {
@@ -86,6 +95,7 @@ export default function Galeria({ projeto, estilos, atual, aoEscolher, palavras,
                     })}>{w.text}{i < palavrasCard.length - 1 ? " " : ""}</span>
                   ))}
                 </div>
+                )}
                 {sel && (
                   <span className="absolute right-1.5 top-1.5 grid h-5 w-5 place-items-center
                     rounded-full bg-emerald-400 text-zinc-950"><Ic.Ok t={12} /></span>
