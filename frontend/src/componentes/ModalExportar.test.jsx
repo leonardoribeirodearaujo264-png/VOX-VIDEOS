@@ -199,3 +199,14 @@ describe("Exportação (C): opções do modal na versão e encoder fora do topo"
     expect(h).toContain("data-detalhes-tecnicos");
   });
 });
+describe("contador da exportação", () => {
+  it("mostra o tempo correndo, o que já saiu do vídeo e quanto falta", async () => {
+    const { textoContador } = await import("./ModalExportar.jsx");
+    const t = { render_inicio: 1000, render_total_s: 30, render_feito_s: 8.2, eta_s: 230 };
+    expect(textoContador(t, 1135)).toBe("⏱ 02:15 · 8,2 s de 30,0 s do vídeo · faltam ~4 min");
+    expect(textoContador({ ...t, eta_s: null, render_feito_s: 0 }, 1010))
+      .toBe("⏱ 00:10 · 0,0 s de 30,0 s do vídeo · calculando quanto falta…");
+    expect(textoContador({ ...t, eta_s: 40 }, 1001)).toContain("falta menos de 1 min");
+    expect(textoContador(null, 0)).toBeNull();
+  });
+});

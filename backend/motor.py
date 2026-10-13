@@ -36,6 +36,66 @@ ENV = caminhos.ambiente()
 # HDR do iPhone (HLG/PQ) -> SDR. O setparams no FIM e obrigatorio: o filtro
 # overlay descarta as propriedades de cor definidas antes dele, e sem a tag
 # correta o player converte de novo e lava a imagem.
+def transferencia(arq: Path) -> str | None:
+    """color_transfer do video (arib-std-b67 = HLG do iPhone, smpte2084 = PQ)."""
+    try:
+        r = subprocess.run([caminhos.ffprobe_exe(), "-v", "error", "-select_streams", "v:0", "-show_entries",
+                            "stream=color_transfer", "-of", "csv=p=0", str(arq)], capture_output=True, text=True,
+                           timeout=60, creationflags=caminhos.SEM_JANELA)
+        return (r.stdout or "").strip().split(",")[0].strip() or None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+# O MESMO ajuste de cor HDR->SDR do TONEMAP (zscale + tonemap hable), gravado
+# numa LUT 3D (64^3) para o HLG do iPhone. Medido em 12/10/2026 (Ok.MOV, 4K
+# 120 fps HLG): o TONEMAP em ponto flutuante por quadro era o gargalo da
+# exportacao (mais de 2 min de CPU por segundo de video); a LUT da a mesma
+# imagem (PSNR 44,5 dB, SSIM 0,98 contra o TONEMAP) a uma fracao do custo.
+_CADEIA_LUT_HLG = ("haldclutsrc=level=8:rate=1,format=gbrp16le,"
+                   "setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=gbr:range=pc,"
+                   "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,"
+                   "zscale=t=bt709:p=bt709:m=gbr:r=pc,format=rgb48le")
+
+
+def lut_hlg_sdr() -> Path | None:
+    """A LUT HLG->SDR no cache (gerada uma vez por maquina, ~2 s). None se
+    nao der para gerar: quem chama volta para o TONEMAP."""
+    try:
+        import locais
+        destino = Path(locais.CACHE) / "luts" / "hlg_sdr_hable_64.cube"
+        if destino.exists() and destino.stat().st_size > 1_000_000:
+            return destino
+        import numpy as np
+        r = subprocess.run([caminhos.ffmpeg_exe(), "-v", "error", "-f", "lavfi", "-i", _CADEIA_LUT_HLG,
+                            "-frames:v", "1", "-f", "rawvideo", "-"], capture_output=True, timeout=120,
+                           creationflags=caminhos.SEM_JANELA)
+        px = np.frombuffer(r.stdout, dtype="<u2").reshape(-1, 3) / 65535.0
+        if r.returncode != 0 or px.shape[0] != 64 ** 3:
+            return None
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        tmp = destino.with_suffix(".tmp")
+        linhas = ["LUT_3D_SIZE 64"] + ["%.6f %.6f %.6f" % tuple(c) for c in px]
+        tmp.write_text(chr(10).join(linhas) + chr(10), encoding="ascii")
+        os.replace(tmp, destino)
+        return destino
+    except Exception:  # noqa: BLE001 -- sem LUT, o TONEMAP de sempre
+        logging.getLogger("vox").exception("LUT HLG nao foi gerada")
+        return None
+
+
+def filtro_hdr_sdr(v: dict) -> str:
+    """HDR -> SDR: a LUT no HLG, o TONEMAP no resto (PQ, desconhecido)."""
+    if v.get("transferencia") == "arib-std-b67":
+        lut = lut_hlg_sdr()
+        if lut is not None:
+            cam = str(lut).replace(chr(92), "/").replace(":", chr(92) + ":")
+            return ("scale=in_color_matrix=bt2020:in_range=tv:out_range=pc,format=rgb48le,"
+                    "lut3d=file='%s':interp=tetrahedral,"
+                    "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p" % cam)
+    return TONEMAP
+
+
 TONEMAP = ("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
            "tonemap=tonemap=hable:desat=0,"
            "zscale=t=bt709:m=bt709:p=bt709:r=tv,format=yuv420p")

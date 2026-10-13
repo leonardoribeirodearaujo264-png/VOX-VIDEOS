@@ -228,7 +228,9 @@ def montar(trab: Path, arquivo: Path, previa: bool = False, avisar=None, destino
         "video": {"arquivo": src.name, "duracao": dur, "largura": int(pj.get("largura") or 1080),
                   "altura": int(pj.get("altura") or 1920), "fps": fps, "rotacao": pj.get("rotacao", 0),
                   "tem_audio": pj.get("tem_audio", True), "audio_inicio": float(pj.get("audio_inicio") or 0.0),
-                  "hdr": bool(pj.get("hdr"))},
+                  "hdr": bool(pj.get("hdr")),
+                  # HLG ou PQ (a exportacao do HLG usa a LUT): projeto antigo sem o campo pergunta ao arquivo
+                  "transferencia": pj.get("transferencia") or (motor.transferencia(src) if pj.get("hdr") else None)},
         "formato": formato, "cortes": cortes,
         "auto": {"normalizar": aud.get("normalizar", True), "reduzir_ruido": aud.get("reduzir_ruido", False),
                  "melhorar_voz": aud.get("melhorar_voz", False),

@@ -94,6 +94,7 @@ def preparar(pasta_projeto: Path, projeto: dict) -> Path:
             "largura": v.get("largura"), "altura": v.get("altura"), "fps": v.get("fps"),
             "rotacao": v.get("rotacao", 0), "tem_audio": v.get("tem_audio", True),
             "audio_inicio": v.get("audio_inicio") or 0.0, "hdr": bool(v.get("hdr")),
+            "transferencia": v.get("transferencia"),
             "formato": projeto.get("formato") or "9:16",
             "tema": projeto.get("tema") or {},
             "transcrito": tr.exists(), "preparado_em": datetime.now().isoformat(timespec="seconds")}

@@ -415,6 +415,8 @@ def dados_video(path: Path) -> dict:
             # adiantada em relacao a imagem no arquivo final.
             "audio_inicio": round(float((a or {}).get("start_time") or 0), 6),
             "hdr": v.get("color_transfer") in ("arib-std-b67", "smpte2084"),
+            # HLG (iPhone) ou PQ: a exportacao usa a LUT so no HLG (grafo.py)
+            "transferencia": v.get("color_transfer"),
             "tamanho_mb": round(int(fmt.get("size", 0) or 0) / 1048576, 1)}
 
 
@@ -2050,6 +2052,8 @@ def exportar(pid: str, opcoes: dict | None = None):
                 q, tr, d / "captions" / "legenda_premium.webm", larg, alt, blocos, seg_saida,
                 licenca=cofre.chave_remotion(),
                 progresso=lambda f: t.progresso_na_etapa(f, "legenda premium %d%%" % round(f * 100)))
+        if q["video"].get("hdr") and not q["video"].get("transferencia"):
+            q["video"]["transferencia"] = motor.transferencia(src)   # projeto de antes do campo
         entradas, vf, _compondo = grafo.montar(
             q, ass, marca_png, blocos, larg, alt, caminho_matte,
             caminho_fundo, cenas_ok, ganho_cm,
@@ -2109,10 +2113,18 @@ def exportar(pid: str, opcoes: dict | None = None):
                                     text=True, env=ENV, cwd=str(d / "captions"),
         creationflags=caminhos.SEM_JANELA)
             pedido_em = None
+            # contador da tela: segundos ja renderizados, total e o que falta
+            # (pela velocidade medida neste render). Antes a tela ficava em
+            # "renderizando" sem nada mudar ate o 1o quadro sair (12/10/2026).
+            t0_render = time.time()
+            t.publicar(render_inicio=t0_render, render_total_s=round(total, 1), render_feito_s=0.0, eta_s=None)
             for linha in proc.stdout:
                 m2 = re.match(r"out_time_us=(\d+)", linha.strip())
                 if m2 and total > 0:
                     seg = int(m2.group(1)) / 1e6
+                    gasto = time.time() - t0_render
+                    eta = (gasto / seg) * (total - seg) if seg > 0.5 else None
+                    t.publicar(render_feito_s=round(seg, 1), eta_s=None if eta is None else round(eta))
                     t.progresso_na_etapa(seg / total,
                                          "%.1fs de %.1fs" % (seg, total))
                 # Cancelar um render de 30 minutos no meio: pede ao ffmpeg

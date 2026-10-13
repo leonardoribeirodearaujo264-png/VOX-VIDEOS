@@ -159,6 +159,34 @@ export function ModalExportar({ projeto, capacidades, versao, duracaoVersao, aoF
   );
 }
 
+function mmss(s) {
+  const n = Math.max(0, Math.round(Number(s) || 0));
+  return `${String(Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}`;
+}
+
+/** Contador da exportação: tempo correndo, quanto do vídeo já saiu e quanto
+ *  falta (pela velocidade medida no próprio render). `agora` em segundos.
+ *  Antes a tela ficava parada em "renderizando" sem nada mudar (12/10/2026). */
+export function textoContador(tarefa, agora) {
+  if (!tarefa) return null;
+  const inicio = tarefa.render_inicio
+    || (tarefa.inicio ? new Date(tarefa.inicio).getTime() / 1000 : null);
+  if (!inicio) return null;
+  const partes = [`⏱ ${mmss(agora - inicio)}`];
+  const total = Number(tarefa.render_total_s);
+  if (tarefa.render_inicio && total > 0) {
+    const feito = Number(tarefa.render_feito_s) || 0;
+    partes.push(`${feito.toFixed(1).replace(".", ",")} s de ${total.toFixed(1).replace(".", ",")} s do vídeo`);
+    if (tarefa.eta_s != null) {
+      const eta = Number(tarefa.eta_s);
+      partes.push(eta < 60 ? "falta menos de 1 min" : `faltam ~${Math.ceil(eta / 60)} min`);
+    } else {
+      partes.push("calculando quanto falta…");
+    }
+  }
+  return partes.join(" · ");
+}
+
 export function ModalProgresso({ tarefa, projeto, versao, aoFechar, aoAbrirPasta, aoNova }) {
   // o anti-cache e fixado quando o render termina: calculado no corpo do
   // render, mudaria a cada repintura e o <video> recarregaria sem parar
@@ -169,6 +197,14 @@ export function ModalProgresso({ tarefa, projeto, versao, aoFechar, aoAbrirPasta
   const pronto = tarefa?.estado === "ok";
   const erro = tarefa?.estado === "erro";
   const pct = Math.round((tarefa?.progresso || 0) * 100);
+  const [agora, setAgora] = useState(() => Date.now() / 1000);
+  const rodando = tarefa?.estado === "rodando";
+  useEffect(() => {
+    if (!rodando) return undefined;
+    const id = setInterval(() => setAgora(Date.now() / 1000), 1000);
+    return () => clearInterval(id);
+  }, [rodando]);
+  const contador = rodando ? textoContador(tarefa, agora) : null;
   const [salvando, setSalvando] = useState(false);
   const [erroSalvar, setErroSalvar] = useState(null);
   const urlVideo = pronto ? urlExportado(tarefa.resultado, projeto, selo) : null;
@@ -226,6 +262,9 @@ export function ModalProgresso({ tarefa, projeto, versao, aoFechar, aoAbrirPasta
             <p className="mt-1.5 flex justify-between font-mono text-[11px] text-zinc-500">
               <span>{tarefa?.mensagem}</span><span>{pct}%</span>
             </p>
+            {contador && (
+              <p className="mt-1 font-mono text-[11px] text-emerald-300/90" data-contador-exportar>{contador}</p>
+            )}
           </div>
         )}
 

@@ -32,6 +32,9 @@ TONEMAP = ("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
            "zscale=t=bt709:m=bt709:p=bt709:r=tv,format=yuv420p")
 SETPARAMS = ("setparams=color_primaries=bt709:color_trc=bt709:"
              "colorspace=bt709:range=tv")
+# Saida em no maximo 60 fps: o iPhone a 120 fps dobrava o trabalho de cada
+# filtro e do encoder sem diferenca visivel no celular (12/10/2026)
+FPS_MAX_SAIDA = 60.0
 
 
 def _enquadrar(larg: int, alt: int, escala: float = 1.0) -> str:
@@ -208,7 +211,8 @@ def montar(q: dict, ass: Path | None, marca: Path | None,
     """Devolve (entradas_extra, filter_complex_video, esta_compondo)."""
     v = q["video"]
     auto = q.get("auto") or {}
-    fps = v.get("fps") or 30
+    fps_fonte = v.get("fps") or 30
+    fps = min(float(fps_fonte), FPS_MAX_SAIDA) if float(fps_fonte) > FPS_MAX_SAIDA else fps_fonte
     dur_fonte = float(v.get("duracao") or 0)
     fundo = {**C.FUNDO_PADRAO, **(q.get("fundo") or {})}
 
@@ -252,14 +256,22 @@ def montar(q: dict, ass: Path | None, marca: Path | None,
         # Em QUADRO, nao em tempo: `between(t,...)` compara float com PTS e o
         # quadro da borda entra ou sai conforme o arredondamento. Ver
         # tempo.select_por_quadro() -- o erro medido foi de 3 quadros.
-        sel = T.select_por_quadro(blocos, v.get("duracao") or 0, fps)
+        sel = T.select_por_quadro(blocos, v.get("duracao") or 0, fps_fonte)
 
     # ---------- pessoa: corte, tonemap, enquadramento, zoom ----------
     base = []
     if sel:
         base.append("select='%s',setpts=N/FRAME_RATE/TB" % sel)
+    if float(fps_fonte) > FPS_MAX_SAIDA:
+        base.append("fps=%g" % FPS_MAX_SAIDA)
+    if int(v.get("largura") or 0) * int(v.get("altura") or 0) > 1.5 * larg * alt:
+        # reduz ANTES do ajuste de cor: o 4K do iPhone tem 4x os pixels da
+        # saida. Cobrir mantem a geometria (o enquadramento abaixo recorta
+        # igual, so que de uma imagem menor).
+        base.append("scale=%d:%d:force_original_aspect_ratio=increase:force_divisible_by=2" % (larg, alt))
     if v.get("hdr"):
-        base.append(TONEMAP)
+        # HLG (iPhone): o mesmo ajuste numa LUT 3D; PQ/desconhecido: TONEMAP
+        base.append(MT.filtro_hdr_sdr(v))
     enq = _como_enquadrar(v, larg, alt, compondo)
     base.append(enq)
 
@@ -351,8 +363,12 @@ def montar(q: dict, ass: Path | None, marca: Path | None,
             d = ["[0:v]"]
             if sel:
                 d.append("select='%s',setpts=N/FRAME_RATE/TB," % sel)
+            if float(fps_fonte) > FPS_MAX_SAIDA:
+                d.append("fps=%g," % FPS_MAX_SAIDA)
+            if int(v.get("largura") or 0) * int(v.get("altura") or 0) > 1.5 * larg * alt:
+                d.append("scale=%d:%d:force_original_aspect_ratio=increase:force_divisible_by=2," % (larg, alt))
             if v.get("hdr"):
-                d.append(TONEMAP + ",")
+                d.append(MT.filtro_hdr_sdr(v) + ",")
             d.append(_enquadrar(larg, alt, 1.12))
             d.append(",gblur=sigma=%.1f[bg0]" % sigma)
             partes.append("".join(d))
