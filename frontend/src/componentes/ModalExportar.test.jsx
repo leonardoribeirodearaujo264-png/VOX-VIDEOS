@@ -100,8 +100,25 @@ describe("opções de exportação", () => {
     expect(opcoesFps({ video: { fps: 59.94 } }).map((o) => o.v)).toContain("60");
     expect(modal({ projeto: { ...PROJ, video: { fps: 30 } } })).not.toContain('value="60"');
     const h60 = modal({ projeto: { ...PROJ, video: { fps: 60 } } });
-    expect(h60).toContain("Original (60)");
+    expect(h60).toContain("30 (recomendado para Reels)");
     expect(h60).toContain('value="60"');
+  });
+
+  it("acima de 30 fps (iPhone 120) o padrão é 30, com 60 como opção", () => {
+    const o = opcoesFps({ video: { fps: 120 } });
+    expect(o[0]).toEqual({ v: "30", r: "30 (recomendado para Reels)" });
+    expect(o.map((x) => x.v)).toContain("60");
+    expect(opcoesFps({ video: { fps: 30 } })[0].v).toBe("");          // até 30: o original
+  });
+
+  it("Salvar como... pede ao VOX a janela do Windows e copia o vídeo", async () => {
+    const { salvarNoComputador } = await import("./ModalExportar.jsx");
+    const buscar = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true, caminho: "C:/x/Ok.mp4" }) });
+    expect(await salvarNoComputador("p1", "v3", "Ok-v3.mp4", buscar)).toEqual({ caminho: "C:/x/Ok.mp4" });
+    expect(buscar.mock.calls[0][0]).toBe("/api/projetos/p1/salvar-como");
+    expect(JSON.parse(buscar.mock.calls[0][1].body)).toEqual({ versao: "v3", nome: "Ok-v3.mp4" });
+    const cancelou = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: false, cancelado: true }) });
+    expect(await salvarNoComputador("p1", null, "a.mp4", cancelou)).toEqual({ cancelado: true });
   });
 
   it("estimativa antes de exportar", () => {
@@ -134,8 +151,8 @@ describe("salvar como", () => {
     const rodape = h.slice(h.indexOf("data-rodape-exportar"));
     expect(rodape).toContain("Salvar como...");
     expect(rodape.indexOf("Abrir pasta")).toBeLessThan(rodape.indexOf("Salvar como..."));
-    expect(rodape).toMatch(/download="Meu vídeo-v3.mp4"/);
-    expect(rodape).toContain("versoes/v3/final.mp4");
+    // um botão de verdade (a janela do VOX não tem o download do navegador)
+    expect(rodape).toMatch(/<button[^>]*data-salvar-como/);
   });
 
   it("usa a janela de salvar quando existe e grava o MP4", async () => {

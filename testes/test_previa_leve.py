@@ -80,3 +80,30 @@ def test_montar_previa_le_a_leve_e_exportacao_le_o_original():
     assert '"fonte": pj.get("fonte_usada") or pj["fonte"]' in txt
     app = (RAIZ / "backend" / "app.py").read_text(encoding="utf-8")
     assert 'da_leve = "video_leve" in str(ed.get("fonte") or "")' in app
+
+
+def test_dica_de_gravacao_so_uma_vez_e_so_para_video_pesado(tmp_path, monkeypatch):
+    import app
+    import locais
+    monkeypatch.setattr(locais, "DADOS", tmp_path)
+    assert app._video_pesado({"largura": 2160, "altura": 3840, "fps": 30})
+    assert app._video_pesado({"largura": 1080, "altura": 1920, "fps": 60})
+    assert app._video_pesado({"largura": 1080, "altura": 1920, "fps": 30, "hdr": True})
+    assert not app._video_pesado({"largura": 1080, "altura": 1920, "fps": 30, "hdr": False})
+    assert not app._dica_vista()
+    app._marcar_dica_vista()
+    assert app._dica_vista()
+    assert "1080p a 30 qps" in app.DICA_GRAVACAO and "Mais Compatível" in app.DICA_GRAVACAO
+
+
+def test_exportacao_sai_a_30_fps_de_video_120_salvo_pedido():
+    import grafo
+    base = {"video": {"duracao": 5.0, "largura": 1080, "altura": 1920, "fps": 120.0, "hdr": False},
+            "formato": "9:16"}
+    _, vf, _ = grafo.montar({**base, "render": {}}, None, None, None, 1080, 1920, None, None, {}, None)
+    assert "fps=30" in vf
+    _, vf60, _ = grafo.montar({**base, "render": {"fps": 60}}, None, None, None, 1080, 1920, None, None, {}, None)
+    assert "fps=60" in vf60
+    _, vf30, _ = grafo.montar({**base, "video": {**base["video"], "fps": 30.0}}, None, None, None,
+                              1080, 1920, None, None, {}, None)
+    assert "fps=" not in vf30.split("[pessoa_src]")[0]

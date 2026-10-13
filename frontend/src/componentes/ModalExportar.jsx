@@ -36,15 +36,23 @@ export const QUALIDADES = [
 
 const AVISO_PADRAO = "Este computador vai usar o processador para gerar o vídeo. Pode levar alguns minutos.";
 
-/** FPS: o padrão é o original; 60 só aparece quando o original já tem ~60. */
+/** FPS. Vídeo acima de 30 fps (60, 120 do iPhone): o padrão é 30, o que o
+ *  Reels mostra -- 120 fps custava 4x o tempo de exportação sem diferença no
+ *  celular (13/10/2026); 60 continua como opção. Até 30: o original. */
 export function opcoesFps(projeto) {
   const bruto = Number(projeto?.video?.fps) || 30;
   const orig = Math.round(bruto);
+  if (bruto > 30.5) {
+    return [
+      { v: "30", r: "30 (recomendado para Reels)" },
+      { v: "60", r: "60" },
+      { v: "24", r: "24" },
+    ];
+  }
   return [
     { v: "", r: `Original (${orig})` },
     { v: "24", r: "24" },
     { v: "30", r: "30" },
-    ...(bruto >= 59 ? [{ v: "60", r: "60" }] : []),
   ];
 }
 
@@ -101,12 +109,25 @@ export async function salvarComo(url, nome, janela = globalThis.window) {
   return "baixado";
 }
 
+/** "Salvar como..." de verdade: o VOX abre a janela "Salvar como" do Windows
+ *  e copia o vídeo para onde a pessoa escolher. Na janela do VOX o download
+ *  do navegador não existe -- o botão antigo não fazia nada (13/10/2026). */
+export async function salvarNoComputador(pid, versao, nome, buscar = globalThis.fetch) {
+  const r = await buscar(`/api/projetos/${pid}/salvar-como`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ versao: versao || null, nome }),
+  });
+  if (!r.ok) throw new Error("não foi possível salvar");
+  const d = await r.json();
+  return d.cancelado ? { cancelado: true } : { caminho: d.caminho };
+}
+
 export function ModalExportar({ projeto, capacidades, versao, duracaoVersao, aoFechar, aoExportar }) {
   const salva = projeto?.render?.qualidade;
   const [qualidade, setQualidade] = useState(QUALIDADES.some((q) => q.v === salva) ? salva : "alta");
   const opcFps = opcoesFps(projeto);
   const fpsSalvo = String(projeto?.render?.fps || "");
-  const [fps, setFps] = useState(opcFps.some((o) => o.v === fpsSalvo) ? fpsSalvo : "");
+  const [fps, setFps] = useState(opcFps.some((o) => o.v === fpsSalvo) ? fpsSalvo : opcFps[0].v);
 
   const dim = { "9:16": "1080 × 1920", "16:9": "1920 × 1080", "1:1": "1080 × 1080" };
   const duracao = versao
@@ -209,11 +230,13 @@ export function ModalProgresso({ tarefa, projeto, versao, aoFechar, aoAbrirPasta
   const [erroSalvar, setErroSalvar] = useState(null);
   const urlVideo = pronto ? urlExportado(tarefa.resultado, projeto, selo) : null;
   const nomeArquivo = pronto ? nomeArquivoExportado(tarefa.resultado, projeto) : "";
-  const temJanelaSalvar = typeof globalThis.window?.showSaveFilePicker === "function";
+  const [salvoEm, setSalvoEm] = useState(null);
   const salvar = async () => {
-    setSalvando(true); setErroSalvar(null);
-    try { await salvarComo(urlVideo, nomeArquivo); }
-    catch { setErroSalvar("Não foi possível salvar o vídeo. Tente de novo ou use \"Abrir pasta\"."); }
+    setSalvando(true); setErroSalvar(null); setSalvoEm(null);
+    try {
+      const r = await salvarNoComputador(projeto.id, tarefa?.resultado?.versao, nomeArquivo);
+      if (r.caminho) setSalvoEm(r.caminho);
+    } catch { setErroSalvar("Não foi possível salvar o vídeo. Tente de novo ou use \"Abrir pasta\"."); }
     finally { setSalvando(false); }
   };
 
@@ -292,6 +315,9 @@ export function ModalProgresso({ tarefa, projeto, versao, aoFechar, aoAbrirPasta
               {tarefa.resultado?.duracao}s · {tarefa.resultado?.tamanho_mb} MB ·{" "}
               {tarefa.resultado?.encoder}
             </p>
+            {salvoEm && (
+              <p className="mt-2 break-all text-[11px] text-emerald-300" data-salvo-em>Salvo em {salvoEm}</p>
+            )}
             {erroSalvar && (
               <p className="mt-2 text-[11px] text-red-300" data-erro-salvar>{erroSalvar}</p>
             )}
@@ -314,17 +340,9 @@ export function ModalProgresso({ tarefa, projeto, versao, aoFechar, aoAbrirPasta
           <Botao variante="fantasma" icone={Ic.Pasta} onClick={aoAbrirPasta}>
             Abrir pasta
           </Botao>
-          {temJanelaSalvar ? (
-            <Botao variante="fantasma" onClick={salvar} disabled={salvando} data-salvar-como>
-              {salvando ? "Salvando…" : "Salvar como..."}
-            </Botao>
-          ) : (
-            <a href={urlVideo} download={nomeArquivo} data-salvar-como
-              className="inline-flex items-center gap-1.5 rounded-md border border-transparent px-2.5 py-1.5 text-[12px] transition
-                bg-transparent text-zinc-300 hover:bg-zinc-800">
-              Salvar como...
-            </a>
-          )}
+          <Botao variante="fantasma" onClick={salvar} disabled={salvando} data-salvar-como>
+            {salvando ? "Escolha onde salvar…" : "Salvar como..."}
+          </Botao>
           <Botao variante="normal" onClick={aoNova}>Nova versão</Botao>
           <Botao variante="forte" onClick={aoFechar}>Concluir</Botao>
         </div>

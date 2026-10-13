@@ -725,9 +725,45 @@ async def criar(file: UploadFile = File(...)):
         p["etapas"]["proxy"] = True
     (d / "project.json").write_text(json.dumps(p, indent=2, ensure_ascii=False),
                                     encoding="utf-8")
+    extra = {}
+    if _video_pesado(info) and not _dica_vista():
+        extra["dica_gravacao"] = DICA_GRAVACAO
+        _marcar_dica_vista()
     if str(info.get("codec") or "").lower() == "hevc":
-        return {**p, "aviso_iphone": AVISO_IPHONE}
-    return p
+        return {**p, "aviso_iphone": AVISO_IPHONE, **extra}
+    return {**p, **extra}
+
+
+# Dica mostrada UMA vez (por base) ao importar video pesado: 4K, acima de
+# 30 fps ou HDR. Ok.MOV (4K 120 fps HDR, 13/10/2026): ~14 s de CPU so para
+# ler cada segundo de video nesta maquina; 1080p 30 fps SDR e ~8x mais leve.
+DICA_GRAVACAO = ("Para editar mais rápido, grave no iPhone em 1080p a 30 qps, com Vídeo HDR desligado "
+                 "e formato Mais Compatível (Ajustes > Câmera).")
+
+
+def _video_pesado(info: dict) -> bool:
+    w, h = int(info.get("largura") or 0), int(info.get("altura") or 0)
+    return w * h > 1920 * 1080 * 1.1 or float(info.get("fps") or 0) > 30.5 or bool(info.get("hdr"))
+
+
+def _arq_dicas() -> Path:
+    return Path(locais.DADOS) / "dicas.json"
+
+
+def _dica_vista() -> bool:
+    try:
+        return bool(json.loads(_arq_dicas().read_text(encoding="utf-8")).get("gravacao"))
+    except (OSError, ValueError):
+        return False
+
+
+def _marcar_dica_vista() -> None:
+    try:
+        f = _arq_dicas()
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({"gravacao": datetime.now().isoformat(timespec="seconds")}), encoding="utf-8")
+    except OSError:
+        pass
 
 
 AVISO_IPHONE = "Preparando o vídeo para edição. Você já pode começar."
@@ -3597,6 +3633,62 @@ def abrir_pasta(pid: str):
     subprocess.Popen(["explorer", str(d)],
         creationflags=caminhos.SEM_JANELA)
     return {"ok": True, "pasta": str(d)}
+
+
+def _janela_salvar(nome: str) -> str | None:
+    """A janela "Salvar como" do Windows. Na janela do VOX (pywebview) o
+    "baixar" do navegador nao existe -- o botao Salvar como... nao fazia nada
+    (13/10/2026). Fora dela (navegador), a do tkinter. None = cancelou."""
+    filtro = ("Vídeo MP4 (*.mp4)",)
+    try:
+        import webview
+        if webview.windows:
+            tipo = getattr(getattr(webview, "FileDialog", None), "SAVE", None) or webview.SAVE_DIALOG
+            r = webview.windows[0].create_file_dialog(tipo, save_filename=nome, file_types=filtro)
+            if not r:
+                return None
+            return r if isinstance(r, str) else r[0]
+    except Exception:  # noqa: BLE001 -- sem a janela do VOX: tkinter abaixo
+        pass
+    import tkinter as tk
+    from tkinter import filedialog
+    raiz = tk.Tk()
+    raiz.withdraw()
+    raiz.attributes("-topmost", True)
+    try:
+        r = filedialog.asksaveasfilename(parent=raiz, initialfile=nome, defaultextension=".mp4",
+                                         filetypes=[("Vídeo MP4", "*.mp4")], title="Salvar vídeo")
+    finally:
+        raiz.destroy()
+    return r or None
+
+
+@app.post("/api/projetos/{pid}/salvar-como")
+def salvar_como(pid: str, corpo: dict | None = None):
+    """Copia o video exportado (ou o final.mp4 de uma versao do agente) para
+    onde a pessoa escolher na janela "Salvar como"."""
+    corpo = corpo or {}
+    versao = str(corpo.get("versao") or "").strip()
+    if versao:
+        if not re.fullmatch(r"v\d{1,4}", versao):
+            raise HTTPException(400, "versão inválida")
+        origem = agente_trabalho.pasta(proj_dir(_pid_agente(pid))) / "versoes" / versao / "final.mp4"
+    else:
+        origem = proj_dir(pid) / "renders" / "final.mp4"
+    if not origem.is_file():
+        raise HTTPException(404, "o vídeo exportado não foi encontrado")
+    nome = re.sub(r'[\\/:*?"<>|]+', "", str(corpo.get("nome") or "video.mp4")).strip() or "video.mp4"
+    if not nome.lower().endswith(".mp4"):
+        nome += ".mp4"
+    destino = _janela_salvar(nome)
+    if not destino:
+        return {"ok": False, "cancelado": True}
+    destino = Path(destino)
+    if destino.suffix.lower() != ".mp4":
+        destino = destino.with_suffix(".mp4")
+    if destino.resolve() != origem.resolve():
+        shutil.copy2(origem, destino)
+    return {"ok": True, "caminho": str(destino)}
 
 
 # ---------------------------------------------------------------- tarefas ----

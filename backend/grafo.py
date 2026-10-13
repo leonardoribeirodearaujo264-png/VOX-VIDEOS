@@ -32,9 +32,10 @@ TONEMAP = ("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
            "zscale=t=bt709:m=bt709:p=bt709:r=tv,format=yuv420p")
 SETPARAMS = ("setparams=color_primaries=bt709:color_trc=bt709:"
              "colorspace=bt709:range=tv")
-# Saida em no maximo 60 fps: o iPhone a 120 fps dobrava o trabalho de cada
-# filtro e do encoder sem diferenca visivel no celular (12/10/2026)
-FPS_MAX_SAIDA = 60.0
+# Video acima de 30 fps (60, 120 do iPhone) sai a 30, o que o Reels mostra,
+# salvo pedido explicito (render.fps = 60): 120 fps quadruplicava o trabalho
+# de cada filtro e do encoder sem diferenca no celular (12-13/10/2026)
+FPS_PADRAO_ALTO = 30.0
 
 
 def _enquadrar(larg: int, alt: int, escala: float = 1.0) -> str:
@@ -212,7 +213,14 @@ def montar(q: dict, ass: Path | None, marca: Path | None,
     v = q["video"]
     auto = q.get("auto") or {}
     fps_fonte = v.get("fps") or 30
-    fps = min(float(fps_fonte), FPS_MAX_SAIDA) if float(fps_fonte) > FPS_MAX_SAIDA else fps_fonte
+    pedido_fps = float((q.get("render") or {}).get("fps") or 0)
+    if pedido_fps and pedido_fps < float(fps_fonte):
+        fps = pedido_fps
+    elif not pedido_fps and float(fps_fonte) > FPS_PADRAO_ALTO + 0.5:
+        fps = FPS_PADRAO_ALTO
+    else:
+        fps = fps_fonte
+    reduz_fps = float(fps) < float(fps_fonte) - 0.01
     dur_fonte = float(v.get("duracao") or 0)
     fundo = {**C.FUNDO_PADRAO, **(q.get("fundo") or {})}
 
@@ -262,8 +270,8 @@ def montar(q: dict, ass: Path | None, marca: Path | None,
     base = []
     if sel:
         base.append("select='%s',setpts=N/FRAME_RATE/TB" % sel)
-    if float(fps_fonte) > FPS_MAX_SAIDA:
-        base.append("fps=%g" % FPS_MAX_SAIDA)
+    if reduz_fps:
+        base.append("fps=%g" % float(fps))
     if int(v.get("largura") or 0) * int(v.get("altura") or 0) > 1.5 * larg * alt:
         # reduz ANTES do ajuste de cor: o 4K do iPhone tem 4x os pixels da
         # saida. Cobrir mantem a geometria (o enquadramento abaixo recorta
@@ -363,8 +371,8 @@ def montar(q: dict, ass: Path | None, marca: Path | None,
             d = ["[0:v]"]
             if sel:
                 d.append("select='%s',setpts=N/FRAME_RATE/TB," % sel)
-            if float(fps_fonte) > FPS_MAX_SAIDA:
-                d.append("fps=%g," % FPS_MAX_SAIDA)
+            if reduz_fps:
+                d.append("fps=%g," % float(fps))
             if int(v.get("largura") or 0) * int(v.get("altura") or 0) > 1.5 * larg * alt:
                 d.append("scale=%d:%d:force_original_aspect_ratio=increase:force_divisible_by=2," % (larg, alt))
             if v.get("hdr"):

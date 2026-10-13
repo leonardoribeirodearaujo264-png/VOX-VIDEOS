@@ -126,6 +126,8 @@ export default function App() {
   const [sujo, setSujo] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [ocupado, setOcupado] = useState(null);
+  // dica de gravacao (video 4K / acima de 30 fps / HDR), uma vez: o servidor decide
+  const [dicaGravacao, setDicaGravacao] = useState(null);
   const [silencios, setSilencios] = useState(null);
   const [modal, setModal] = useState(null);
   const [tarefa, setTarefa] = useState(null);
@@ -415,6 +417,7 @@ export default function App() {
       setLista(await api.projetos());
       await abrir(p.id);
       if (p.aviso_iphone) avisar(p.aviso_iphone);
+      if (p.dica_gravacao) setDicaGravacao(p.dica_gravacao);
       // Servidor antigo: a conversão do iPhone vinha numa tarefa à parte.
       // Ainda é acompanhada; a do próprio preparo já segue em prepararCopia.
       const tid = typeof p.tarefa === "string" ? p.tarefa : p.tarefa?.id;
@@ -1586,6 +1589,20 @@ export default function App() {
           duracaoVersao={versoesIA.find((v) => v.versao === versaoIA)?.duracao ?? edicaoIA?.duracao_saida}
           aoFechar={() => setModal(null)}
           aoExportar={(opc) => exportar(opc)} />
+      )}
+      {dicaGravacao && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/60" data-dica-gravacao>
+          <div className="w-[420px] max-w-[92vw] rounded-xl border border-zinc-700 bg-zinc-900 p-5 shadow-2xl">
+            <p className="text-[13px] font-semibold text-zinc-100">Dica para editar mais rápido</p>
+            <p className="mt-2 text-[12px] leading-relaxed text-zinc-300">{dicaGravacao}</p>
+            <div className="mt-4 flex justify-end">
+              <button type="button" onClick={() => setDicaGravacao(null)}
+                className="rounded-md bg-emerald-500 px-3 py-1.5 text-[12px] font-medium text-zinc-950 hover:bg-emerald-400">
+                Entendi
+              </button>
+            </div>
+          </div>
+        </div>
       )}
       {modal === "progresso" && (
         <ModalProgresso tarefa={tarefa} projeto={projeto} versao={versaoIA}

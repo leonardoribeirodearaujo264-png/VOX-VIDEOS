@@ -240,6 +240,8 @@ def montar(trab: Path, arquivo: Path, previa: bool = False, avisar=None, destino
                  "zoom_alternado": bool(zoom.get("alternado")),
                  "zoom_alternado_intensidade": float(zoom.get("intensidade") or 1.07)},
         "legenda": {"estilo": None, "ajustes": {}, "ativa": False},
+        # FPS pedido na exportacao (60): sem ele, video acima de 30 fps sai a 30 (grafo)
+        "render": {"fps": (codificacao or {}).get("fps")},
         "marca": {"ativa": False}, "cenas": [], "elementos": [], "elementos3d": [], "motion": [],
         "divisoes": [], "trilhas": {},
     }
