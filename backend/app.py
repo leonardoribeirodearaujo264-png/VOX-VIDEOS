@@ -44,6 +44,7 @@ import ia_edicao  # noqa: E402
 import remotion  # noqa: E402
 import layout  # noqa: E402
 import locais  # noqa: E402
+import copia_edicao  # noqa: E402
 import migracao  # noqa: E402
 import diario  # noqa: E402
 import licenca as lic  # noqa: E402
@@ -146,6 +147,13 @@ def _preparar() -> None:
     """
     diario.iniciar()
     locais.garantir()
+    try:
+        orfas = copia_edicao.descartar_orfas(
+            x.parent for x in Path(locais.CACHE).glob("projetos/*/proxy/*.parte.*"))
+        if orfas:
+            logging.getLogger("vox").info("copias pela metade descartadas: %d", orfas)
+    except OSError:
+        pass
     registro = logging.getLogger("vox")
     registro.info("pastas: %s", locais.resumo())
     # o tamanho da pasta do Remotion e medido ja, em segundo plano, para a
@@ -561,7 +569,9 @@ def conferir_etapas(p: dict) -> dict:
     d = PROJETOS / p["id"]
     p["etapas"] = {
         **p.get("etapas", {}),
-        "proxy": (derivados(d) / "proxy" / "preview.mp4").exists(),
+        # video compativel: o proprio original e a copia de edicao
+        "proxy": ((derivados(d) / "proxy" / "preview.mp4").exists()
+                  or (p.get("video") or {}).get("copia_edicao") == "original"),
         "transcricao": (d / "captions" / "transcript.json").exists(),
         "galeria": (derivados(d) / "thumbnails" / "frame_base.png").exists(),
         "render": (d / "renders" / "final.mp4").exists(),
@@ -676,22 +686,33 @@ async def criar(file: UploadFile = File(...)):
          "criado_em": datetime.now().isoformat(timespec="seconds"),
          "video": {"arquivo": nome, **info},
          **json.loads(json.dumps(PROJETO_BASE))}
+    # Sem conversao em qualidade cheia na importacao (37 min para 9:30 de
+    # iPhone nesta CPU). O original E o video do projeto -- a exportacao le
+    # dele. A unica copia e a leve de edicao (o proxy), feita quando a tela
+    # abre o projeto e pede /proxy. Video que o navegador ja toca nem isso.
+    if copia_edicao.compativel(copia_edicao.sondar(dst)):
+        p["video"]["copia_edicao"] = "original"
+        p["etapas"]["proxy"] = True
     (d / "project.json").write_text(json.dumps(p, indent=2, ensure_ascii=False),
                                     encoding="utf-8")
     if str(info.get("codec") or "").lower() == "hevc":
-        # iPhone grava em HEVC, que muito player nao abre: o original fica
-        # intacto e uma copia H.264 passa a ser o video do projeto
-        return {**p, "aviso_iphone": AVISO_IPHONE,
-                "tarefa": iniciar_conversao_hevc(pid)}
+        return {**p, "aviso_iphone": AVISO_IPHONE}
     return p
 
 
-AVISO_IPHONE = ("Vídeo do iPhone detectado: preparando uma cópia que "
-                "funciona em qualquer player.")
+AVISO_IPHONE = "Preparando o vídeo para edição. Você já pode começar."
+
+
+def fonte_da_fala(src: Path) -> Path:
+    """O que a transcricao le: o audio ja extraido pela copia de edicao
+    (segundos, sem decodificar o video HEVC) ou, sem ele, o proprio video."""
+    audio = derivados(src.parent.parent) / "proxy" / copia_edicao.NOME_AUDIO
+    return audio if audio.exists() else src
 
 
 def iniciar_conversao_hevc(pid: str) -> dict:
-    """Cria source/<nome>-h264.mp4 a partir do original HEVC e troca
+    """NAO e mais chamada na importacao (12/10/2026): fica para quem ainda
+    chama de fora. Cria source/<nome>-h264.mp4 a partir do original HEVC e troca
     `video.arquivo` para a copia (o original continua em source/).
 
     O proxy le `video.arquivo` na hora em que roda: gerado depois da troca,
@@ -774,7 +795,7 @@ def obter(pid: str):
     try:
         pend = motor.transcricao_pendente(
             d / "captions" / "transcript.json",
-            d / "source" / p["video"]["arquivo"])
+            fonte_da_fala(d / "source" / p["video"]["arquivo"]))
     except (KeyError, TypeError, OSError):
         pend = None
     p["transcricao_pendente"] = pend
@@ -889,51 +910,36 @@ def gerar_proxy_tarefa(pid: str, refazer: bool = False):
 
 
 def iniciar_proxy(pid: str, refazer: bool = False) -> dict:
-    """Copia leve do video para o navegador reproduzir.
+    """Copia leve de edicao (copia_edicao.py): o que a tela reproduz.
 
-    Existe por dois motivos reais: o navegador nao decodifica HEVC (o que o
-    iPhone grava) e arquivos 4K travam nesta CPU. NAO existe para economizar
-    qualidade -- o original fica intacto em source/ e e dele que o render le.
+    Uma passada so, a partir do ORIGINAL: audio primeiro (segundos, para a
+    transcricao nao esperar), depois o video em MP4 fragmentado que a tela
+    ja toca enquanto cresce (`pronto_ate`, `eta_s` na tarefa), e no fim um
+    remux para preview.mp4. O original fica intacto e a exportacao le dele.
 
-    O proxy antigo era fixo em 540x960 com CRF 30: 373 kbps, um dezoito avos
-    do bitrate da origem. Dava para editar, mas parecia que o app tinha
-    estragado o video. Agora acompanha a resolucao da origem ate 1080 de
-    largura; so acima disso reduz, que e o caso para o qual o proxy serve.
+    Pedido repetido com a copia em andamento DEVOLVE a mesma tarefa -- nunca
+    409. Era o "proxy falhou: ja existe proxy em andamento" de 12/10/2026.
     """
+    viva = tarefas.rodando_do_tipo(pid, "proxy")
+    if viva is not None:
+        return viva
+
     p = com_padroes(ler(pid))
     d = proj_dir(pid)
     src = d / "source" / p["video"]["arquivo"]
-    dst = derivados(d) / "proxy" / "preview.mp4"
-    # A resposta sai do MESMO lugar nos dois casos -- ja pronto ou recem
-    # feito -- porque os dois endpoints (o que espera e o que devolve a
-    # tarefa) tem de ter a mesma forma. Com um `return` aqui, o endpoint
-    # novo devolvia as vezes uma tarefa e as vezes um projeto.
-    ja_pronto = dst.exists() and not refazer
+    pasta = derivados(d) / "proxy"
+    dst = pasta / copia_edicao.NOME
+    parte = pasta / copia_edicao.NOME_PARTE
+    # Sem tarefa viva, qualquer copia pela metade e sobra de um app fechado
+    # no meio (o registro de tarefas e so memoria): descarta e recomeca.
+    copia_edicao.descartar_orfas([pasta])
+    original_serve = p["video"].get("copia_edicao") == "original"
+    ja_pronto = (dst.exists() or original_serve) and not refazer
 
-    # Tres niveis, medidos neste video (SSIM contra o original, 1080x1920):
-    #   480 CRF26 -> 0,956 | 1,4 MB  | decodificacao 1,0x
-    #   720 CRF22 -> 0,968 | 6,9 MB  | decodificacao 2,3x   <- padrao
-    #  1080 CRF20 -> 0,984 | 35,5 MB | decodificacao 5,1x
-    # O preview aparece em ~400px na tela: de 720 para 1080 o custo de
-    # decodificar DOBRA para ganhar 0,016 de SSIM que ninguem ve nesse
-    # tamanho. Numa CPU de 2012 isso era o bastante para engasgar.
-    NIVEIS = {"rapida": (480, "26"), "equilibrada": (720, "22"),
-              "alta": (1080, "20")}
-    q = (p.get("preview") or {}).get("qualidade") or "equilibrada"
-    lado, crf = NIVEIS.get(q, NIVEIS["equilibrada"])
-    v = p["video"]
-    larg, alt = int(v.get("largura") or 0), int(v.get("altura") or 0)
-    if larg and alt and max(larg, alt) <= (lado if larg < alt else lado * 16 // 9):
-        escala = "scale=trunc(iw/2)*2:trunc(ih/2)*2"   # ja cabe: so transcodifica
-    elif larg >= alt:
-        escala = "scale=%d:-2" % (lado * 16 // 9)
-    else:
-        escala = "scale=%d:-2" % lado
-
-    vf = escala
-    if v["hdr"]:
-        vf = motor.TONEMAP + "," + motor.SETPARAMS + "," + escala
-    dur = float(v.get("duracao") or 0)
+    # Lado curto da copia; "equilibrada" (720) e o padrao.
+    NIVEIS = {"rapida": 480, "equilibrada": 720, "alta": 1080}
+    nivel = (p.get("preview") or {}).get("qualidade") or "equilibrada"
+    lado = NIVEIS.get(nivel, copia_edicao.LADO_CURTO)
 
     def trabalho(t):
         if ja_pronto:
@@ -941,52 +947,95 @@ def iniciar_proxy(pid: str, refazer: bool = False) -> dict:
             q["etapas"]["proxy"] = True
             _tira_ao_fundo(pid)
             return gravar(pid, q)
-        t.etapa(0, "preparando a copia de edicao")
+        t.etapa(0, "preparando o vídeo para edição")
         t0 = time.time()
-        # Escreve num nome provisorio e so depois renomeia. Sem isto, fechar
-        # o app no meio deixava um preview.mp4 TRUNCADO -- e `dst.exists()`
-        # na proxima abertura dizia "proxy pronto". O cliente via um video
-        # que parava no meio e nenhuma forma de perceber por que.
-        parte = dst.with_suffix(".parte.mp4")
-        parte.parent.mkdir(parents=True, exist_ok=True)
-        parte.unlink(missing_ok=True)
-        r = motor.ff_ao_vivo(
-            ["-y", "-i", str(src), "-vf", vf, "-c:v", "libx264", "-preset",
-             "veryfast", "-crf", crf, "-pix_fmt", "yuv420p",
-             "-colorspace", "bt709", "-color_primaries", "bt709",
-             "-color_trc", "bt709", "-color_range", "tv",
-             "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
-             str(parte)],
-            duracao=dur,
-            aofracao=lambda f: t.progresso_na_etapa(
-                f, "copia de edicao: %s de %s" % (_mmss(f * dur), _mmss(dur))),
-            cancelado=cancelador(t), timeout=3600)
-        if r.returncode != 0 or not parte.exists():
-            parte.unlink(missing_ok=True)
-            raise RuntimeError("proxy falhou: " + (r.stderr or "")[-600:])
-        os.replace(parte, dst)
+        pasta.mkdir(parents=True, exist_ok=True)
+        ok = False
+        hw = None
+        dur = float(p["video"].get("duracao") or 0)
+        try:
+            info = copia_edicao.sondar(src)
+            dur = float(info.get("duracao") or dur)
+            t.publicar(pronto_ate=0.0, eta_s=None, duracao=dur)
+            if info.get("tem_audio"):
+                copia_edicao.extrair_audio(src, pasta / copia_edicao.NOME_AUDIO)
+            hw = copia_edicao.decodificador(src, info["codec"], info["bits"])
+            t_video = time.time()
 
+            def andou(f):
+                pronto = f * dur
+                gasto = time.time() - t_video
+                vel = pronto / gasto if gasto > 1 and pronto > 0 else 0
+                eta = round((dur - pronto) / vel) if vel else None
+                t.publicar(pronto_ate=round(pronto, 2), eta_s=eta)
+                t.progresso_na_etapa(f, "preparando: %s de %s"
+                                     % (_mmss(pronto), _mmss(dur)))
+
+            r = motor.ff_ao_vivo(copia_edicao.comando(src, parte, info, hw, lado),
+                                 duracao=dur, aofracao=andou,
+                                 cancelado=cancelador(t), timeout=7200)
+            if r.returncode != 0 or not parte.exists():
+                raise RuntimeError("cópia de edição falhou: "
+                                   + (r.stderr or "")[-600:])
+            copia_edicao.finalizar(parte, dst)
+            ok = True
+        finally:
+            # erro, cancelamento ou app fechando: nada pela metade fica
+            # parecendo pronto, e a tarefa termina (libera o proximo pedido)
+            if not ok:
+                copia_edicao.descartar_orfas([pasta])
+        t.publicar(pronto_ate=dur, eta_s=0)
         info = dados_video(dst)
         _tira_ao_fundo(pid)
         q = com_padroes(ler(pid))
         q["etapas"]["proxy"] = True
         q["proxy"] = {"arquivo": "preview.mp4",
                       "segundos": round(time.time() - t0, 1),
+                      "decodificacao": hw or "cpu",
                       "largura": info["largura"], "altura": info["altura"],
                       "tamanho_mb": info["tamanho_mb"]}
         return gravar(pid, q)
 
-    exigir_livre_do_tipo(pid, "proxy")
-    return tarefas.iniciar("proxy", ["Preparando a copia de edicao"],
+    return tarefas.iniciar("proxy", ["Preparando o vídeo para edição"],
                            trabalho, pid)
+
+
+@app.post("/api/projetos/{pid}/proxy/cancelar")
+def cancelar_proxy(pid: str):
+    """Para a copia de edicao em andamento e apaga o pedaco ja feito."""
+    d = proj_dir(pid)
+    viva = tarefas.rodando_do_tipo(pid, "proxy")
+    if viva is not None:
+        tarefas.pedir_cancelamento(viva["id"])
+        # o ffmpeg morre pelo cancelador; espera a tarefa fechar (o finally
+        # dela apaga o pedaco) por alguns segundos
+        fim = time.time() + 15
+        while time.time() < fim:
+            t = tarefas.ver(viva["id"])
+            if not t or t["estado"] != "rodando":
+                break
+            time.sleep(0.2)
+    else:
+        copia_edicao.descartar_orfas([derivados(d) / "proxy"])
+    return {"ok": True, "tarefa": viva["id"] if viva else None}
 
 
 @app.get("/api/projetos/{pid}/midia/{tipo}")
 def midia(pid: str, tipo: str):
     p = ler(pid)
     d = proj_dir(pid)
+    cabecalhos = {}
     if tipo == "proxy":
-        f = derivados(d) / "proxy" / "preview.mp4"
+        pasta = derivados(d) / "proxy"
+        f = pasta / copia_edicao.NOME
+        if not f.exists() and (p.get("video") or {}).get("copia_edicao") == "original":
+            f = d / "source" / p["video"]["arquivo"]
+        elif not f.exists() and (pasta / copia_edicao.NOME_PARTE).exists():
+            # copia ainda crescendo: a tela ja toca o que esta pronto
+            f = pasta / copia_edicao.NOME_PARTE
+            viva = tarefas.rodando_do_tipo(pid, "proxy")
+            cabecalhos["X-Pronto-Ate"] = str((viva or {}).get("pronto_ate") or 0)
+            cabecalhos["Cache-Control"] = "no-store"
     elif tipo == "original":
         f = d / "source" / p["video"]["arquivo"]
     elif tipo == "render":
@@ -995,7 +1044,7 @@ def midia(pid: str, tipo: str):
         raise HTTPException(404, "tipo invalido")
     if not f.exists():
         raise HTTPException(404, "midia ausente: %s" % tipo)
-    return FileResponse(f, media_type="video/mp4")
+    return FileResponse(f, media_type="video/mp4", headers=cabecalhos or None)
 
 
 @app.get("/api/projetos/{pid}/cartao")
@@ -1213,7 +1262,7 @@ def transcrever(pid: str, opcoes: dict | None = None):
     opcoes = opcoes or {}
     p = com_padroes(ler(pid))
     d = proj_dir(pid)
-    src = d / "source" / p["video"]["arquivo"]
+    src = fonte_da_fala(d / "source" / p["video"]["arquivo"])
     destino = d / "captions" / "transcript.json"
 
     pendente = motor.transcricao_pendente(destino, src)

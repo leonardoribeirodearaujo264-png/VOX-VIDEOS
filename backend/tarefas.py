@@ -63,6 +63,12 @@ class Tarefa:
             if msg:
                 self._d["mensagem"] = msg
 
+    def publicar(self, **campos) -> None:
+        """Campos extras que a tela le na tarefa (ex.: `pronto_ate`, `eta_s`
+        da copia de edicao)."""
+        with _LOCK:
+            self._d.update(campos)
+
     def concluir(self, resultado: dict | None = None) -> None:
         with _LOCK:
             for e in self._d["etapas"]:
@@ -101,6 +107,16 @@ def ver(tid: str) -> dict | None:
     with _LOCK:
         d = _TAREFAS.get(tid)
         return dict(d) if d else None
+
+
+def rodando_do_tipo(pid: str, tipo: str) -> dict | None:
+    """A tarefa desse tipo que ainda roda neste projeto, se houver."""
+    with _LOCK:
+        for d in _TAREFAS.values():
+            if (d.get("projeto") == pid and d["tipo"] == tipo
+                    and d["estado"] == "rodando"):
+                return dict(d)
+    return None
 
 
 def do_projeto(pid: str) -> list[dict]:
