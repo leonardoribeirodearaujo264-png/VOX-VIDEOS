@@ -250,10 +250,11 @@ def main() -> int:
             _, e = pedir(base + "/api/remotion/estado")
             diz("Remotion antes de ativar: pronto=%s faltam=%s" % (e["pronto"], e["faltam"]),
                 e["pronto"] is False and "node" in e["faltam"])
-            _, cat = pedir(base + "/api/projetos/%s/chat" % pid)
-            nomes = {f["nome"] for f in cat.get("ferramentas", [])}
-            diz("sem Remotion, o chat nao oferece adicionar_motion",
-                "adicionar_motion" not in nomes)
+            # o chat "Rapido" saiu com o agente independente: quem diz se o
+            # motion existe e o catalogo da biblioteca
+            _, cat = pedir(base + "/api/motion/tipos")
+            diz("sem Remotion, a biblioteca de motion diz indisponivel",
+                cat.get("disponivel") is False)
             try:
                 pedir(base + "/api/remotion/ativar", {"aceito": False}, metodo="POST")
                 diz("ativar sem aceite foi aceito (nao devia)", False)
@@ -321,9 +322,8 @@ def main() -> int:
 
         # --- motion graphics (Remotion): um titulo entra na fila e sai renderizado ---
         if a.remotion and remotion_ok:
-            _, cat = pedir(base + "/api/projetos/%s/chat" % pid)
-            nomes = {f["nome"] for f in cat.get("ferramentas", [])}
-            diz("com Remotion, o chat oferece adicionar_motion", "adicionar_motion" in nomes)
+            _, cat = pedir(base + "/api/motion/tipos")
+            diz("com Remotion, a biblioteca de motion fica disponivel", cat.get("disponivel") is True)
             st, m = pedir(base + "/api/projetos/%s/motion" % pid,
                           {"tipo": "titulo", "texto": "TESTE DE FUMACA", "subtexto": "VOX",
                            "t0": 0.5, "t1": 3.5, "entrada": "pop"}, metodo="POST")
@@ -465,9 +465,9 @@ def main() -> int:
             diz("Remotion desativado e removido: removido=%s pronto=%s"
                 % (e.get("removido"), e.get("pronto")),
                 e.get("removido") is True and e.get("pronto") is False)
-            _, cat = pedir(base + "/api/projetos/%s/chat" % pid)
-            diz("depois de remover, adicionar_motion some de novo",
-                "adicionar_motion" not in {f["nome"] for f in cat.get("ferramentas", [])})
+            _, cat = pedir(base + "/api/motion/tipos")
+            diz("depois de remover, a biblioteca de motion volta a indisponivel",
+                cat.get("disponivel") is False)
 
         if not a.manter:
             import shutil
