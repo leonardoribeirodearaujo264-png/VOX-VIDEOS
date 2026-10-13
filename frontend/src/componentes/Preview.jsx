@@ -69,6 +69,15 @@ export default function Preview({
     if (!v || prontoAteRef.current == null || retomar.current) return false;
     const p = Number(prontoAteRef.current) || 0;
     if (p <= prontoNaRecarga.current) return false;
+    // o navegador pediu o arquivo antes de ele ter um trecho inteiro (visto
+    // em 12/10/2026 ao reabrir o app no meio do preparo: erro 4 e o vídeo
+    // ficava preto para sempre): com mais segundos prontos, tenta de novo
+    if (v.error) {
+      prontoNaRecarga.current = p;
+      retomar.current = { t: ultimoT.current, tocar: false };
+      setRecarga((n) => n + 1);
+      return true;
+    }
     if (!deveRecarregar(v.currentTime, carregadoAte.current, p)) return false;
     prontoNaRecarga.current = p;
     retomar.current = { t: v.currentTime, tocar: forcarTocar || !v.paused || tocandoRef.current };

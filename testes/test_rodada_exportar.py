@@ -98,42 +98,28 @@ def test_aviso_de_processador_em_portugues(tmp_path, monkeypatch):
 
 
 # ------------------------------------------------------------- HEVC -------
-def test_hevc_do_iphone_vira_copia_h264(tmp_path, monkeypatch):
+def test_hevc_do_iphone_nao_converte_na_importacao(tmp_path, monkeypatch):
+    """Rodada de importacao (12/10/2026): nada de copia H.264 em qualidade
+    cheia (0,26x medido = 37 min para 9:30). O original HEVC continua sendo
+    o video do projeto (a exportacao le dele) e a unica copia e a leve de
+    edicao, feita pela tarefa de proxy."""
     import app as backend
-    import tarefas
     (tmp_path / "Projetos").mkdir()
     c = _cliente(tmp_path, monkeypatch)
     info = {"duracao": 1.0, "largura": 64, "altura": 64, "fps": 10, "rotacao": 0, "codec": "hevc",
             "tem_audio": True, "audio_inicio": 0, "hdr": False, "tamanho_mb": 0.1}
-    monkeypatch.setattr(backend, "dados_video", lambda path: {**info, "codec": "h264"}
-                        if path.name.endswith("-h264.mp4") else dict(info))
+    monkeypatch.setattr(backend, "dados_video", lambda path: dict(info))
     chamadas = []
-
-    def ff_falso(args, duracao, aofracao=None, cancelado=None, timeout=None):
-        chamadas.append(args)
-        Path(args[-1]).write_bytes(b"h264")
-        return type("R", (), {"returncode": 0, "stderr": ""})()
-    monkeypatch.setattr(backend.motor, "ff_ao_vivo", ff_falso)
+    monkeypatch.setattr(backend.motor, "ff_ao_vivo", lambda args, *a, **k: chamadas.append(args))
 
     r = c.post("/api/projetos", files={"file": ("IMG_0001.MOV", io.BytesIO(b"hevc" * 10), "video/quicktime")})
     assert r.status_code == 200, r.text
     q = r.json()
-    assert q["aviso_iphone"] == "Vídeo do iPhone detectado: preparando uma cópia que funciona em qualquer player."
-    assert q["tarefa"]["tipo"] == "converter"
-    fim = time.time() + 20
-    while tarefas.ver(q["tarefa"]["id"])["estado"] == "rodando" and time.time() < fim:
-        time.sleep(0.05)
-    assert tarefas.ver(q["tarefa"]["id"])["estado"] == "ok", tarefas.ver(q["tarefa"]["id"])
-    a = chamadas[0]
-    for par in (["-c:v", "libx264"], ["-crf", "16"], ["-preset", "veryfast"], ["-pix_fmt", "yuv420p"],
-                ["-c:a", "aac"], ["-ar", "48000"], ["-movflags", "+faststart"]):
-        assert a[a.index(par[0]) + 1] == par[1]
-    src = tmp_path / "Projetos" / q["id"] / "source"
-    assert (src / "IMG_0001.MOV").read_bytes() == b"hevc" * 10          # original intacto
+    assert q["aviso_iphone"] == "Preparando o vídeo para edição. Você já pode começar."
+    assert "tarefa" not in q and chamadas == []                        # nenhuma conversao
     p = json.loads((tmp_path / "Projetos" / q["id"] / "project.json").read_text(encoding="utf-8"))
-    assert p["video"]["arquivo"] == "IMG_0001-h264.mp4"
-    assert p["video"]["original"] == "IMG_0001.MOV" and p["video"]["convertido_de"] == "hevc"
-
+    assert p["video"]["arquivo"] == "IMG_0001.MOV"                      # o original, qualidade cheia
+    assert not (tmp_path / "Projetos" / q["id"] / "source" / "IMG_0001-h264.mp4").exists()
 
 def test_h264_nao_converte(tmp_path, monkeypatch):
     import app as backend
