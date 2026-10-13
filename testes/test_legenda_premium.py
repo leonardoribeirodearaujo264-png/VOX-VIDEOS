@@ -166,3 +166,22 @@ def test_fontes_css_declara_faixa_de_peso_das_variaveis(monkeypatch, tmp_path):
     assert "font-family:'Playfair Display';font-style:italic;font-weight:400 900;" in css
     assert "font-family:'Inter Tight';font-style:italic;font-weight:100 900;" in css
     assert "font-family:'Inter Tight';font-style:normal;font-weight:100 900;" in css
+
+
+def test_assinatura_do_site_ve_subpastas_e_fontes(tmp_path, monkeypatch):
+    """Mudar so src/legendas/estilos.ts ou uma fonte de public/ tem de
+    recompilar o site na maquina da pessoa."""
+    import remotion
+    (tmp_path / "src" / "legendas").mkdir(parents=True)
+    (tmp_path / "public" / "fontes").mkdir(parents=True)
+    (tmp_path / "src" / "Root.tsx").write_text("root", encoding="utf-8")
+    est = tmp_path / "src" / "legendas" / "estilos.ts"
+    est.write_text("a", encoding="utf-8")
+    fonte = tmp_path / "public" / "fontes" / "X.ttf"
+    fonte.write_bytes(b"1")
+    monkeypatch.setattr(remotion, "FONTE", tmp_path)
+    a = remotion.assinatura_fonte()
+    est.write_text("b", encoding="utf-8")
+    b = remotion.assinatura_fonte()
+    fonte.write_bytes(b"2")
+    assert len({a, b, remotion.assinatura_fonte()}) == 3

@@ -169,9 +169,13 @@ def assinatura_fonte() -> str:
     pelo zod e o render sairia diferente do preview. A assinatura gravada
     junto do site diz se ele ainda vale."""
     h = hashlib.sha256()
-    for a in sorted((FONTE / "src").glob("*")):
-        if a.is_file():
-            h.update(a.name.encode()); h.update(a.read_bytes())
+    # RECURSIVO e com public/: antes so os arquivos soltos de src/ contavam,
+    # e uma mudanca so em src/legendas/estilos.ts ou numa fonte de
+    # public/fontes deixava o site velho na maquina da pessoa (12/10/2026)
+    for pasta in ("src", "public"):
+        for a in sorted((FONTE / pasta).rglob("*")):
+            if a.is_file():
+                h.update(a.relative_to(FONTE).as_posix().encode()); h.update(a.read_bytes())
     for a in ("remotion.config.ts", "package.json"):
         if (FONTE / a).exists():
             h.update((FONTE / a).read_bytes())
