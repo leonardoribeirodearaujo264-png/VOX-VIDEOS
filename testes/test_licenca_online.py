@@ -298,3 +298,18 @@ def test_rotas_da_licenca(mundo, cliente):
     r = cliente.post("/api/licenca/comprar")
     assert r.status_code == 200
     assert r.json() == {"aberto": True, "url": s.url + "/comprar", "preco": "R$ 470,00"}
+
+
+# ------------------------------------------------------------ sem site ----
+def test_sem_site_configurado_vale_a_conferencia_offline(mundo, monkeypatch):
+    """14/10/2026: o padrao antigo (vox-site.vercel.app) nao era nosso. Sem
+    site, a chave ativa so pela conferencia offline e nada vai para a rede;
+    comprar e reenviar respondem indisponivel e a tela esconde os dois."""
+    monkeypatch.delenv("VOX_SITE_URL")
+    assert lo.site_url() == "" and not lo.tem_site()
+    r = lo.ativar(mundo["chave"])
+    assert r["mensagem"] == lo.MSG_ATIVADA and mundo["cofre"]["k"] == mundo["chave"]
+    assert mundo["site"].pedidos == []
+    assert lo.url_comprar() == ""
+    assert lo.comprar()["http"] == 503 and mundo["abertos"] == []
+    assert lo.reenviar("a@b.com")["http"] == 503

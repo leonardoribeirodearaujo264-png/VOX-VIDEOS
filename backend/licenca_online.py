@@ -43,7 +43,12 @@ import licenca as lic  # noqa: E402
 import locais  # noqa: E402
 import versao  # noqa: E402
 
-SITE_PADRAO = "https://vox-site.vercel.app"
+# Sem site padrao (14/10/2026): vox-site.vercel.app NAO e nosso (responde
+# uma pagina de outro projeto) e o site com pagamento esta em pausa. Sem
+# site configurado: a chave vale so pela conferencia offline, e comprar /
+# reenviar ficam escondidos na tela. Para ligar: VOX_SITE_URL ou site_url
+# no config.json.
+SITE_PADRAO = ""
 TIMEOUT = 8.0
 DIAS_REVALIDAR = 7
 PRECO = "R$ 470,00"
@@ -89,6 +94,10 @@ def site_url() -> str:
     return v.rstrip("/")
 
 
+def tem_site() -> bool:
+    return bool(site_url())
+
+
 def _post(caminho: str, corpo: dict) -> tuple[int | None, dict]:
     """POST JSON no site. (status, corpo). status None = sem internet."""
     url = site_url() + caminho
@@ -123,6 +132,9 @@ def validar_online(chave: str) -> dict:
     quem comprou.
     """
     chave = (chave or "").strip().upper().replace(" ", "")
+    if not tem_site():
+        # sem site: so a conferencia offline (que ja passou) decide
+        return {"status": "ok", "mensagem": MSG_ATIVADA, "local": True}
     status, d = _post("/api/licenca/validar", {
         "chave": chave, "maquina": lic.impressao_da_maquina(),
         "versao_app": versao.VERSAO})
@@ -248,6 +260,8 @@ def reenviar(email: str) -> dict:
     email = (email or "").strip()
     if not _EMAIL.match(email) or len(email) > 254:
         return {"ok": False, "mensagem": MSG_EMAIL_INVALIDO, "http": 400}
+    if not tem_site():
+        return {"ok": False, "mensagem": MSG_SITE_FORA, "http": 503}
     status, _ = _post("/api/licenca/reenviar", {"email": email})
     if status is None:
         return {"ok": False, "mensagem": MSG_SEM_INTERNET, "http": 503}
@@ -261,6 +275,8 @@ def reenviar(email: str) -> dict:
 
 
 def url_comprar(email: str | None = None) -> str:
+    if not tem_site():
+        return ""
     url = site_url() + "/comprar"
     email = (email or "").strip()
     if email:
@@ -281,5 +297,7 @@ def comprar(email: str | None = None) -> dict:
     if email and not _EMAIL.match(email):
         return {"ok": False, "mensagem": MSG_EMAIL_INVALIDO, "http": 400}
     url = url_comprar(email)
+    if not url:
+        return {"ok": False, "mensagem": MSG_SITE_FORA, "http": 503}
     aberto = abrir_no_navegador(url)
     return {"ok": aberto, "url": url, "http": 200}

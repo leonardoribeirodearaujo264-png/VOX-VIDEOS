@@ -171,7 +171,7 @@ export default function AtivarLicenca({ api, lic, aoAtivar, reenvioAberto = fals
             </Botao>
           </div>
 
-          {!naAtivacao && (
+          {!naAtivacao && lic?.url_comprar && (
             <div className="mt-3 rounded-lg border border-zinc-800 bg-zinc-950/60 p-3">
               <p className="mb-2 text-[12px] text-zinc-400">Ainda não tem a chave?</p>
               <Botao variante="normal" onClick={comprar}
@@ -191,7 +191,7 @@ export default function AtivarLicenca({ api, lic, aoAtivar, reenvioAberto = fals
             </div>
           )}
 
-          {reenvio ? (
+          {!lic?.url_comprar ? null : reenvio ? (
             <div className="mt-3">
               <p className="mb-1.5 text-[12px] text-zinc-400">
                 Comprou e não achou a chave? Mandamos de novo para o e-mail da compra.
