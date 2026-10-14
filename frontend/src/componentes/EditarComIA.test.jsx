@@ -37,3 +37,29 @@ describe("Pergunta do agente", () => {
     expect(html).toContain("Qual data?");
   });
 });
+
+describe("recado no meio da edição", () => {
+  it("o recado que volta do servidor vira fala da pessoa (uma vez só)", async () => {
+    const { mensagemDoEvento } = await import("./EditarComIA.jsx");
+    expect(mensagemDoEvento({ tipo: "recado", texto: "legenda amarela" }))
+      .toEqual({ papel: "eu", texto: "legenda amarela", noMeio: true });
+  });
+
+  it("api.agenteMensagem manda o texto para a rota do recado", async () => {
+    const { api } = await import("../api.js");
+    const chamadas = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = async (url, opc) => {
+      chamadas.push([url, opc]);
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    try {
+      await api.agenteMensagem("p1", "troca a música");
+    } finally {
+      globalThis.fetch = original;
+    }
+    expect(chamadas[0][0]).toBe("/api/projetos/p1/agente/mensagem");
+    expect(chamadas[0][1].method).toBe("POST");
+    expect(JSON.parse(chamadas[0][1].body)).toEqual({ texto: "troca a música" });
+  });
+});

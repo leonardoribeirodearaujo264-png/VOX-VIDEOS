@@ -171,6 +171,11 @@ export const api = {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ respostas }),
   }),
+  // recado com a rodada rodando: entra no próximo passo do editor (409 = acabou)
+  agenteMensagem: (id, texto) => j(`/api/projetos/${id}/agente/mensagem`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ texto }),
+  }),
   agenteVersoes: (id) => j(`/api/projetos/${id}/agente/versoes`),
   agenteVersao: (id, v) => j(`/api/projetos/${id}/agente/versao/${v}`),
   agenteArquivo: (id, caminho) => `/api/projetos/${id}/agente/arquivo/${caminho.split("/").map(encodeURIComponent).join("/")}`,

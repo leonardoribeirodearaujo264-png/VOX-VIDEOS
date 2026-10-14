@@ -3418,6 +3418,20 @@ async def agente_ao_vivo(pid: str):
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
+@app.post("/api/projetos/{pid}/agente/mensagem")
+def agente_mensagem(pid: str, corpo: dict):
+    """Recado com a rodada rodando: entra no proximo passo do editor, sem
+    parar o que ele esta fazendo. 409 = nao ha rodada (a tela manda como
+    pedido normal)."""
+    pid = _pid_agente(pid)
+    texto = str((corpo or {}).get("texto") or "").strip()[:4000]
+    if not texto:
+        raise HTTPException(400, "sem texto")
+    if not agente_sessao.mandar(pid, texto):
+        raise HTTPException(409, "não há edição rodando agora")
+    return {"ok": True, "mensagem": "Recado anotado: o editor lê assim que terminar o passo atual."}
+
+
 @app.post("/api/projetos/{pid}/agente/cancelar")
 async def agente_cancelar(pid: str):
     pid = _pid_agente(pid)

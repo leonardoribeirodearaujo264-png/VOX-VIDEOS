@@ -43,6 +43,9 @@ export function mensagemDoEvento(ev) {
     case "aviso": return { papel: "aviso", texto: ev.texto };
     case "erro": return { papel: "erro", texto: ev.texto, acao: ev.acao, continuar: !!ev.continuar };
     case "cancelado": return { papel: "aviso", texto: ev.texto || "Parado. As versões já entregues ficaram." };
+    // recado mandado no meio da rodada: aparece como fala da pessoa (vem do
+    // servidor, não é desenhado antes, para não sair duplicado)
+    case "recado": return { papel: "eu", texto: ev.texto, noMeio: true };
     default: return null;
   }
 }
@@ -88,7 +91,8 @@ export default function EditarComIA({ projeto, api, aoConfigurar, pedidoInicial,
         setDono(d.projeto_agente && d.projeto_agente !== pid ? (d.nome_projeto_agente || d.projeto_agente) : null);
         if (d.ativa) {
           // a rodada em andamento vem inteira pelo /ao-vivo: mostra so o que veio antes dela
-          const ultimoPedido = ms.map((m) => m.papel).lastIndexOf("eu");
+          // o pedido que ABRIU a rodada (recado no meio não conta: ele volta pelo /ao-vivo)
+          const ultimoPedido = ms.map((m) => (m.papel === "eu" && !m.no_meio ? "eu" : "")).lastIndexOf("eu");
           setMsgs(paraTela(ultimoPedido >= 0 ? ms.slice(0, ultimoPedido + 1) : ms));
           reconectar();
         } else {
@@ -274,6 +278,21 @@ export default function EditarComIA({ projeto, api, aoConfigurar, pedidoInicial,
     enviar(pedidoInicial.texto);
   }, [pedidoInicial, carregou, rodando, enviar]);
 
+  // recado com o editor trabalhando: não para nada, entra no próximo passo
+  const mandarRecado = useCallback(async () => {
+    const t = texto.trim();
+    if (!t || !projetoRef.current?.id) return;
+    setTexto("");
+    try {
+      await api.agenteMensagem(projetoRef.current.id, t);
+    } catch (e) {
+      setTexto(t);
+      setMsgs((m) => m.concat({ papel: "aviso", texto: e.message.includes("não há edição")
+        ? "A edição acabou de terminar. Clique em enviar para mandar o pedido."
+        : "Não consegui mandar o recado: " + e.message }));
+    }
+  }, [api, texto]);
+
   const parar = useCallback(async () => {
     const r = rodada.current;
     if (!r || parando) return;
@@ -433,9 +452,19 @@ export default function EditarComIA({ projeto, api, aoConfigurar, pedidoInicial,
               const fs = Array.from(e.clipboardData?.files || []).filter((f) => f.type.startsWith("image/"));
               if (fs.length) { e.preventDefault(); receberArquivos(fs); }
             }}
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); enviar(); } }}
-            rows={2} placeholder="o que você quer no vídeo?" readOnly={rodando}
-            className={`min-h-0 flex-1 resize-none rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-[12px] text-zinc-200 outline-none placeholder:text-zinc-600 focus:border-emerald-700 ${rodando ? "opacity-50" : ""}`} />
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (rodando) mandarRecado(); else enviar(); }
+            }}
+            rows={2}
+            placeholder={rodando ? "mande um recado: o editor lê no próximo passo, sem parar" : "o que você quer no vídeo?"}
+            className="min-h-0 flex-1 resize-none rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-[12px] text-zinc-200 outline-none placeholder:text-zinc-600 focus:border-emerald-700" />
+          {rodando && texto.trim() && (
+            <button onClick={mandarRecado} aria-label="Mandar recado ao editor" data-recado
+              title="Manda agora, sem parar a edição: o editor lê no próximo passo."
+              className="shrink-0 self-end rounded-lg bg-emerald-700 px-3 py-2 text-[12px] font-medium text-white hover:bg-emerald-600">
+              <Ic.Faisca className="h-4 w-4" />
+            </button>
+          )}
           {rodando ? (
             <button onClick={parar} disabled={parando} data-parar
               title="Para o editor e tudo o que ele estiver rodando. As versões já entregues ficam."

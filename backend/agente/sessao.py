@@ -343,6 +343,16 @@ class Rodada:
         self.inicio = time.time()
         self.trab: Path | None = None
         self.pids: list[int] = []
+        # pids que NAO entraram no Job Object: so estes precisam de taskkill
+        # (o Job mata o resto, netos inclusive). Medido em 14/10/2026: taskkill
+        # leva ~0,2 s por pid, mesmo morto; um por um, e duas vezes, o Parar
+        # demorava dezenas de segundos numa rodada longa.
+        self.pids_fora: list[int] = []
+        self._pids_mortos: set[int] = set()
+        # recados que a pessoa mandou NO MEIO da rodada: entram no proximo
+        # passo (hook PostToolUse) ou, se a rodada acabar antes, viram a
+        # proxima mensagem da mesma conversa
+        self.pendentes: list[str] = []
         self.registro: list[dict] = []
         self.versoes_novas: list[str] = []
         self._nome_da_chamada: dict[str, str] = {}
@@ -461,7 +471,9 @@ class Rodada:
             disallowed_tools=BLOQUEADAS,
             permission_mode="default",
             can_use_tool=self._pode_usar,
-            hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[hook])]},
+            hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[hook])],
+                   "PostToolUse": [HookMatcher(matcher=None, hooks=[self._entregar_recados])],
+                   "PostToolUseFailure": [HookMatcher(matcher=None, hooks=[self._entregar_recados])]},
             cwd=self.trab,
             setting_sources=["project"],
             skills="all",
@@ -577,6 +589,16 @@ class Rodada:
                 except (asyncio.TimeoutError, StopAsyncIteration):
                     resultado = resultado or vazio
                 resultado = resultado or vazio
+            # recado que chegou depois do ultimo passo: vira a proxima
+            # mensagem da MESMA conversa (o editor sabe tudo o que ja fez)
+            while self.pendentes and not self.cancelada:
+                textos, self.pendentes = self.pendentes, []
+                self.emitir({"tipo": "pensando", "rotulo": "lendo o seu recado"})
+                await self.client.query(texto_recado(textos, no_fim=True))
+                async for m in self.client.receive_response():
+                    resultado = self._traduzir(m) or resultado
+                    if self.cancelada:
+                        break
         except asyncio.CancelledError:
             if not self.cancelada:
                 raise
@@ -659,7 +681,8 @@ class Rodada:
     async def _fechar(self, resultado) -> None:
         try:
             if self.client is not None:
-                await asyncio.wait_for(self.client.disconnect(), 10)
+                # parado: o processo ja foi morto, nao ha o que esperar
+                await asyncio.wait_for(self.client.disconnect(), 2 if self.cancelada else 10)
         except Exception as e:  # o processo ja morreu ou nao respondeu: a arvore e morta abaixo
             self.registro.append({"fechar": type(e).__name__})
         await self._matar_tudo()                             # nada fica rodando depois da rodada
@@ -735,15 +758,38 @@ class Rodada:
 
     def _ao_abrir(self, pid: int) -> None:
         self.pids.append(pid)
-        if self.grupo is not None and not self.grupo.prender(pid):
-            self.registro.append({"grupo": "nao prendi o processo %s" % pid})
+        if self.grupo is None or not self.grupo.prender(pid):
+            self.pids_fora.append(pid)
+            if self.grupo is not None:
+                self.registro.append({"grupo": "nao prendi o processo %s" % pid})
 
     async def _matar_tudo(self) -> None:
-        """Job Object (pega ate neto orfao) e, por garantia, a arvore."""
+        """Job Object (pega ate neto orfao) e taskkill so no que ficou fora
+        dele -- em paralelo, e cada pid uma vez so."""
         if self.grupo is not None:
             await asyncio.to_thread(self.grupo.matar)
-        for pid in list(self.pids):
-            await asyncio.to_thread(matar_arvore, pid)
+        alvos = [p for p in self.pids_fora if p not in self._pids_mortos]
+        self._pids_mortos.update(alvos)
+        if alvos:
+            await asyncio.gather(*(asyncio.to_thread(matar_arvore, p) for p in alvos))
+
+    # ------------------------------------------------------------ recados --
+    def mandar(self, texto: str) -> None:
+        """A pessoa mandou uma mensagem com a rodada rodando."""
+        self.pendentes.append(texto)
+        self.emitir({"tipo": "recado", "texto": texto})
+
+    async def _entregar_recados(self, input_data, tool_use_id, context):
+        """Hook PostToolUse: entrega os recados ao editor entre um passo e
+        outro, sem interromper o que ele esta fazendo. So na conversa
+        principal (nunca dentro do pesquisador)."""
+        if not self.pendentes or self.cancelada or input_data.get("agent_id"):
+            return {}
+        textos, self.pendentes = self.pendentes, []
+        self.emitir({"tipo": "passo", "texto": "recado entregue ao editor"})
+        return {"hookSpecificOutput": {
+            "hookEventName": input_data.get("hook_event_name", "PostToolUse"),
+            "additionalContext": texto_recado(textos)}}
 
     # ------------------------------------------------------------ cancelar --
     async def cancelar(self, motivo: str | None = None) -> None:
@@ -801,6 +847,18 @@ TEXTO_INTERROMPIDA = "A edição parou no meio. Clique em Continuar para retomar
 PEDIDO_CONTINUAR = ("Continue de onde parou. Antes, confira o que já está pronto (assets/, previas/, "
                     "versoes/ e scripts/plano.json) e refaça só o passo que não terminou; não refaça "
                     "o que já existe.")
+
+
+def texto_recado(textos: list[str], no_fim: bool = False) -> str:
+    """Como o recado chega ao editor."""
+    corpo = "\n".join("- " + t for t in textos)
+    if no_fim:
+        return ("A pessoa mandou isto enquanto voce trabalhava (chegou depois do ultimo passo):\n"
+                + corpo + "\nFaca o que ela pediu, partindo do que voce ja entregou nesta conversa.")
+    return ("MENSAGEM NOVA DA PESSOA, enviada agora, no meio da edicao:\n" + corpo +
+            "\nLeve em conta a partir deste ponto. Se muda o que voce esta fazendo, ajuste o rumo "
+            "(sem refazer o que ja serve); se e um pedido a mais, inclua antes de terminar. "
+            "Diga em uma frase curta que recebeu.")
 
 
 def eh_continuar(pedido: str) -> bool:
@@ -930,6 +988,16 @@ async def acompanhar(pid: str):
     yield _sse("reconectado", pedido=r.pedido, desde=round(time.time() - r.inicio, 1))
     async for linha in _ouvir(r, desde_o_comeco=True):
         yield linha
+
+
+def mandar(pid: str, texto: str) -> bool:
+    """Recado no meio da rodada. False = nao ha rodada rodando."""
+    r = _ATIVAS.get(pid)
+    if r is None or r.cancelada:
+        return False
+    historico_add(r.pasta, {"papel": "eu", "texto": texto, "no_meio": True})
+    r.mandar(texto)
+    return True
 
 
 async def cancelar(pid: str) -> bool:
