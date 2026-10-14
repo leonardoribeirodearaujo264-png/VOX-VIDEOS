@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Botao, Secao } from "../ui.jsx";
 import { acompanhar } from "../api.js";
 import { ProgressoInstalacao } from "./PrimeiraAbertura.jsx";
+import AtivarLicenca from "./AtivarLicenca.jsx";
 import * as Ic from "../icones.jsx";
 
 /**
@@ -26,8 +27,6 @@ export default function PainelConfig({ api, aoFechar, aoMudar }) {
   const [vendo, setVendo] = useState(false);
   const [ocupado, setOcupado] = useState("");
   const [recado, setRecado] = useState(null);
-  const [chaveLic, setChaveLic] = useState("");
-  const [recadoLic, setRecadoLic] = useState(null);
   const [atu, setAtu] = useState(null);          // resposta de /api/atualizacao
   const [tarefaAtu, setTarefaAtu] = useState(null);
 
@@ -59,26 +58,6 @@ export default function PainelConfig({ api, aoFechar, aoMudar }) {
       });
     } catch (e) {
       setRecado({ tipo: "erro", texto: e.message });
-    } finally {
-      setOcupado("");
-    }
-  }
-
-  async function ativarLicenca() {
-    if (!chaveLic.trim()) return;
-    setOcupado("licenca");
-    setRecadoLic(null);
-    try {
-      const d = await api.ativarLicenca(chaveLic.trim());
-      setChaveLic("");
-      await carregar();
-      setRecadoLic({
-        tipo: "ok",
-        texto: `Licença ativada para ${d.cliente}`
-          + (d.vence_em ? `, válida até ${d.vence_em}.` : ", sem prazo de validade."),
-      });
-    } catch (e) {
-      setRecadoLic({ tipo: "erro", texto: e.message });
     } finally {
       setOcupado("");
     }
@@ -170,59 +149,7 @@ export default function PainelConfig({ api, aoFechar, aoMudar }) {
         )}
 
         <Secao titulo="Licença">
-          <p className="mb-3 text-[12px] leading-relaxed text-zinc-400">
-            Cole a chave que você recebeu na compra. Sem ela o editor abre e
-            edita normalmente, mas <strong className="text-zinc-300">não
-            exporta</strong>. A conferência é feita neste computador, sem
-            internet.
-          </p>
-
-          {lic?.ativa ? (
-            <div className="flex items-center gap-2 rounded-lg border border-emerald-900/60
-              bg-emerald-950/30 px-3 py-2">
-              <Ic.Ok className="h-4 w-4 shrink-0 text-emerald-400" />
-              <span className="text-[12px] text-emerald-300">
-                Licenciado para <strong>{lic.cliente}</strong>
-                {lic.vence_em ? ` · até ${lic.vence_em}` : " · sem prazo"}
-              </span>
-            </div>
-          ) : (
-            <>
-              <div className="mb-2 flex items-center gap-2 rounded-lg border
-                border-red-900/60 bg-red-950/30 px-3 py-2">
-                <Ic.Erro className="h-4 w-4 shrink-0 text-red-400" />
-                <span className="text-[12px] text-red-300">
-                  Sem licença — a exportação está bloqueada.
-                </span>
-              </div>
-              <div className="flex gap-2">
-                <input
-                  value={chaveLic}
-                  onChange={(e) => setChaveLic(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && ativarLicenca()}
-                  placeholder="VOX-..."
-                  spellCheck={false}
-                  autoComplete="off"
-                  className="flex-1 rounded-lg border border-zinc-700 bg-zinc-950
-                    px-3 py-2 font-mono text-[12px] uppercase text-zinc-200
-                    outline-none placeholder:text-zinc-600 focus:border-emerald-700"
-                />
-                <Botao variante="forte" onClick={ativarLicenca}
-                  disabled={!chaveLic.trim() || ocupado === "licenca"}>
-                  {ocupado === "licenca" ? "conferindo…" : "Ativar"}
-                </Botao>
-              </div>
-            </>
-          )}
-
-          {recadoLic && (
-            <p className={`mt-3 rounded-lg border p-3 text-[12px] leading-relaxed ${
-              recadoLic.tipo === "ok"
-                ? "border-emerald-900/60 bg-emerald-950/30 text-emerald-300"
-                : "border-red-900/60 bg-red-950/40 text-red-300"}`}>
-              {recadoLic.texto}
-            </p>
-          )}
+          <AtivarLicenca api={api} lic={lic} aoAtivar={carregar} />
         </Secao>
 
         <Secao titulo="Chave de API">

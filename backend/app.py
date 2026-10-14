@@ -49,6 +49,7 @@ import copia_edicao  # noqa: E402
 import migracao  # noqa: E402
 import diario  # noqa: E402
 import licenca as lic  # noqa: E402
+import licenca_online as lic_online  # noqa: E402
 import matte  # noqa: E402
 import emendas  # noqa: E402
 import motor  # noqa: E402
@@ -172,6 +173,19 @@ def _preparar() -> None:
     # o tamanho da pasta do Remotion e medido ja, em segundo plano, para a
     # Configuracao abrir com o numero pronto (remotion.tamanho_mb_em_cache)
     remotion.tamanho_mb_em_cache()
+
+    # Licenca: confere no site de novo a cada 7 dias (ou se ficou pendente
+    # por falta de internet). Em segundo plano e sem nunca levantar: site
+    # fora do ar nao pode atrasar nem impedir a abertura do editor. Fica
+    # antes do `return` abaixo -- vale mesmo sem pasta de projetos escolhida.
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        def _revalidar_licenca() -> None:
+            r = lic_online.revalidar_se_preciso()
+            if r.get("feito") not in ("nada", None):
+                registro.info("licenca no site: %s", r)
+
+        threading.Thread(target=_revalidar_licenca, daemon=True,
+                         name="licenca-site").start()
 
     # A migracao NAO roda aqui dentro. Medido em 09/10/2026: copiando os
     # projetos de verdade ela segurou o `startup` por minutos e o editor
@@ -2606,31 +2620,67 @@ def elemento_png(icone: str, cor: str = "FFFFFF", tamanho: int = 180,
 # ===========================================================================
 # Licenca.
 #
-# Conferida offline (ver licenca.py). O ponto de controle e a EXPORTACAO, nao
-# a abertura: assim a pessoa consegue abrir, importar e ver o editor
-# funcionando antes de ativar -- e quem nao tem licenca nao produz arquivo.
-# Bloquear a abertura so geraria "nao abre" como primeiro contato.
+# Conferida offline (ver licenca.py) e, depois, no site (licenca_online.py):
+# offline primeiro, porque o editor tem de funcionar sem internet; o site so
+# recusa chave revogada, inexistente ou acima do limite de maquinas. O ponto
+# de controle e a EXPORTACAO, nao a abertura: assim a pessoa consegue abrir,
+# importar e ver o editor funcionando antes de ativar -- e quem nao tem
+# licenca nao produz arquivo. Bloquear a abertura so geraria "nao abre" como
+# primeiro contato.
 # ===========================================================================
+def _estado_licenca() -> dict:
+    """lic.estado() + o que a tela de ativacao precisa (preco, validacao)."""
+    return {**lic.estado(), "validacao": lic_online.resumo_validacao(),
+            "preco": lic_online.PRECO, "url_comprar": lic_online.url_comprar()}
+
+
 @app.get("/api/licenca")
 def ver_licenca():
-    return lic.estado()
+    return _estado_licenca()
 
 
 @app.post("/api/licenca")
 def ativar_licenca(corpo: dict):
     try:
-        return {"ok": True, **lic.ativar(corpo.get("chave") or "")}
+        return {"ok": True, **lic_online.ativar((corpo or {}).get("chave") or "")}
     except lic.LicencaInvalida as e:
         raise HTTPException(400, "%s %s" % (e, e.acao))
+    except lic_online.Recusada as e:
+        raise HTTPException(403, {"mensagem": str(e), "motivo": e.motivo})
     except cofre.CofreIndisponivel as e:
         raise HTTPException(500, str(e))
+
+
+@app.post("/api/licenca/reenviar")
+def reenviar_licenca(corpo: dict):
+    """Pede ao site que mande a chave de novo para o e-mail da compra.
+
+    A resposta e a mesma exista ou nao a compra: a tela nao pode virar um
+    jeito de descobrir quem comprou o VOX."""
+    r = lic_online.reenviar((corpo or {}).get("email") or "")
+    if not r["ok"]:
+        raise HTTPException(r["http"], r["mensagem"])
+    return {"ok": True, "mensagem": r["mensagem"]}
+
+
+@app.post("/api/licenca/comprar")
+def comprar_licenca(corpo: dict | None = None):
+    """Abre a pagina de compra no navegador do sistema.
+
+    Pelo backend, e nao com <a target=_blank>: dentro da janela do app um
+    link externo abriria dentro da propria janela (ou em lugar nenhum). A
+    URL volta para a tela mostrar caso o navegador nao abra."""
+    r = lic_online.comprar((corpo or {}).get("email"))
+    if r.get("http") != 200:
+        raise HTTPException(r["http"], r["mensagem"])
+    return {"aberto": r["ok"], "url": r["url"], "preco": lic_online.PRECO}
 
 
 @app.get("/api/config")
 def config():
     e = cofre.estado()
     return {**e, "modelo": ia.MODELO_PADRAO, "provedor": ia.Anthropic.nome,
-            "consumo": ia.consumo(), "licenca": lic.estado(),
+            "consumo": ia.consumo(), "licenca": _estado_licenca(),
             "remotion": remotion.estado(),
             "versao": versao.VERSAO}
 

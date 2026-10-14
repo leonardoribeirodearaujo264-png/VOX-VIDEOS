@@ -90,6 +90,11 @@ export const api = {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ chave }),
   }),
+  reenviarLicenca: (email) => j("/api/licenca/reenviar", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email }),
+  }),
+  comprarLicenca: () => j("/api/licenca/comprar", { method: "POST" }),
   salvarChave: (chave) => j("/api/config/chave", {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ chave }),

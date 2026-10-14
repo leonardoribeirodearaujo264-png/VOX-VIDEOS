@@ -205,7 +205,12 @@ def main() -> int:
          "import uvicorn;from app import app as a;"
          "uvicorn.run(a,host='127.0.0.1',port=%d,log_level='warning')"
          % (app / "backend", app / "motor", app, porta)],
-        cwd=str(app))
+        cwd=str(app),
+        # a chave de teste do CI nao existe no site de vendas: aponta a
+        # validacao online para um endereco morto, e a ativacao entra como
+        # "pendente" (o caminho sem internet), sem depender do site no ar
+        env={**os.environ,
+             "VOX_SITE_URL": os.environ.get("VOX_SITE_URL") or "http://127.0.0.1:9"})
     try:
         fim = time.time() + 90
         vivo = False
