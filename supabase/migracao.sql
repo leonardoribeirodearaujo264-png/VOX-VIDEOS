@@ -1,8 +1,12 @@
 -- VOX Videos: ativacao por e-mail.
 -- Cole TUDO no Supabase: SQL Editor > New query > Run. Pode rodar de novo
 -- sem estragar nada (tudo e "se nao existir").
+--
+-- O nome e vox_licencas (e nao licencas) de proposito: este projeto do
+-- Supabase e o mesmo do site, que ja tem uma tabela "licencas" das compras.
+-- Nada aqui mexe nas tabelas do site.
 
-create table if not exists public.licencas (
+create table if not exists public.vox_licencas (
   id            uuid primary key default gen_random_uuid(),
   user_id       uuid unique references auth.users(id) on delete set null,
   email         text not null unique check (email = lower(email)),
@@ -30,11 +34,11 @@ insert into public.vox_config (chave, valor) values ('APROVACAO', 'manual')
 -- RLS: cada usuario so LE a propria linha. Ninguem grava pela API publica:
 -- toda mudanca passa pela Edge Function vox-licenca (chave de servico, que
 -- fica so no servidor), onde o admin e conferido.
-alter table public.licencas enable row level security;
+alter table public.vox_licencas enable row level security;
 alter table public.vox_config enable row level security;
 
-drop policy if exists "le a propria licenca" on public.licencas;
-create policy "le a propria licenca" on public.licencas
+drop policy if exists "le a propria ativacao" on public.vox_licencas;
+create policy "le a propria ativacao" on public.vox_licencas
   for select to authenticated using (user_id = auth.uid());
 
 -- vox_config: sem politica nenhuma = so o servidor le e grava.

@@ -16,27 +16,27 @@ const db = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), {
 
 const repo: Repo = {
   async porUsuario(id) {
-    const { data, error } = await db.from("licencas").select("*").eq("user_id", id).maybeSingle();
+    const { data, error } = await db.from("vox_licencas").select("*").eq("user_id", id).maybeSingle();
     if (error) throw error;
     return data as Linha | null;
   },
   async porEmail(email) {
-    const { data, error } = await db.from("licencas").select("*").eq("email", email).maybeSingle();
+    const { data, error } = await db.from("vox_licencas").select("*").eq("email", email).maybeSingle();
     if (error) throw error;
     return data as Linha | null;
   },
   async inserir(l) {
-    const { data, error } = await db.from("licencas").insert(l).select("*").single();
+    const { data, error } = await db.from("vox_licencas").insert(l).select("*").single();
     if (error) throw error;
     return data as Linha;
   },
   async atualizar(email, campos) {
-    const { data, error } = await db.from("licencas").update(campos).eq("email", email).select("*").maybeSingle();
+    const { data, error } = await db.from("vox_licencas").update(campos).eq("email", email).select("*").maybeSingle();
     if (error) throw error;
     return data as Linha | null;
   },
   async listar(busca: string, status: Status | "") {
-    let q = db.from("licencas").select("*").order("criado_em", { ascending: false }).limit(500);
+    let q = db.from("vox_licencas").select("*").order("criado_em", { ascending: false }).limit(500);
     if (busca) q = q.ilike("email", `%${busca.replace(/[%_\\]/g, (c) => "\\" + c)}%`);
     if (status) q = q.eq("status", status);
     const { data, error } = await q;
