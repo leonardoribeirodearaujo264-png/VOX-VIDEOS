@@ -155,7 +155,8 @@ async function status(ctx: Ctx, u: Usuario, corpo: Record<string, unknown>): Pro
 async function adminAcao(ctx: Ctx, corpo: Record<string, unknown>): Promise<Resposta> {
   const email = normalizarEmail(corpo.email);
   const acao = corpo.operacao; // aprovar | bloquear | desbloquear | reenviar
-  const l = await ctx.repo.porEmail(email);
+  // so e-mail de verdade: a linha '#config' da tabela nao e um usuario
+  const l = EMAIL_OK.test(email) ? await ctx.repo.porEmail(email) : null;
   if (!l) return { http: 404, corpo: { ok: false, mensagem: "Esse e-mail não está na lista." } };
   const agora = (ctx.agora ?? (() => new Date()))().toISOString();
 

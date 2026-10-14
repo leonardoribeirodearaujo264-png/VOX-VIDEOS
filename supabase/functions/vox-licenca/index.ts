@@ -9,6 +9,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { type Linha, type Repo, type Status, tratar, type Usuario } from "./logica.ts";
 
+const CONFIG = "#config"; // linha de configuracao na tabela unica
 const env = (k: string) => (Deno.env.get(k) ?? "").trim();
 const db = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), {
   auth: { persistSession: false, autoRefreshToken: false },
@@ -36,20 +37,22 @@ const repo: Repo = {
     return data as Linha | null;
   },
   async listar(busca: string, status: Status | "") {
-    let q = db.from("vox_licencas").select("*").order("criado_em", { ascending: false }).limit(500);
+    let q = db.from("vox_licencas").select("*").neq("email", CONFIG).order("criado_em", { ascending: false }).limit(500);
     if (busca) q = q.ilike("email", `%${busca.replace(/[%_\\]/g, (c) => "\\" + c)}%`);
     if (status) q = q.eq("status", status);
     const { data, error } = await q;
     if (error) throw error;
     return (data ?? []) as Linha[];
   },
-  async config(chave) {
-    const { data, error } = await db.from("vox_config").select("valor").eq("chave", chave).maybeSingle();
+  // configuracao = a linha especial '#config' (so existe APROVACAO)
+  async config(_chave) {
+    const { data, error } = await db.from("vox_licencas").select("observacao").eq("email", CONFIG).maybeSingle();
     if (error) throw error;
-    return (data?.valor as string | undefined) ?? null;
+    return (data?.observacao as string | undefined) ?? null;
   },
-  async definirConfig(chave, valor) {
-    const { error } = await db.from("vox_config").upsert({ chave, valor });
+  async definirConfig(_chave, valor) {
+    const { error } = await db.from("vox_licencas")
+      .upsert({ email: CONFIG, status: "bloqueado", observacao: valor, origem: "admin" }, { onConflict: "email" });
     if (error) throw error;
   },
 };

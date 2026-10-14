@@ -24,21 +24,22 @@ create table if not exists public.vox_licencas (
   pagamento_ref text unique
 );
 
-create table if not exists public.vox_config (
-  chave text primary key,
-  valor text not null
-);
-insert into public.vox_config (chave, valor) values ('APROVACAO', 'manual')
-  on conflict (chave) do nothing;
+-- Tabela UNICA. A configuracao mora numa linha especial, email '#config'
+-- (nao e e-mail, entao nunca colide com cliente; status 'bloqueado' para
+-- nunca ativar nada). APROVACAO fica na coluna observacao: manual|automatica.
+insert into public.vox_licencas (email, status, observacao, origem)
+  values ('#config', 'bloqueado', 'manual', 'admin')
+  on conflict (email) do nothing;
+
+-- se uma versao anterior deste script criou vox_config, ela sai (so nossa)
+drop table if exists public.vox_config;
 
 -- RLS: cada usuario so LE a propria linha. Ninguem grava pela API publica:
 -- toda mudanca passa pela Edge Function vox-licenca (chave de servico, que
 -- fica so no servidor), onde o admin e conferido.
 alter table public.vox_licencas enable row level security;
-alter table public.vox_config enable row level security;
 
 drop policy if exists "le a propria ativacao" on public.vox_licencas;
 create policy "le a propria ativacao" on public.vox_licencas
   for select to authenticated using (user_id = auth.uid());
 
--- vox_config: sem politica nenhuma = so o servidor le e grava.
