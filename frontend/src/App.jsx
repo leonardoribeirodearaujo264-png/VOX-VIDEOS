@@ -25,6 +25,7 @@ import EdicaoIA from "./componentes/EdicaoIA.jsx";
 import PrimeiraAbertura from "./componentes/PrimeiraAbertura.jsx";
 import BloqueioRemotion from "./componentes/BloqueioRemotion.jsx";
 import PainelConfig from "./componentes/PainelConfig.jsx";
+import AtivarVox, { precisaAtivar } from "./componentes/AtivarVox.jsx";
 import TelaInicio from "./componentes/TelaInicio.jsx";
 import Trilho, { BIBLIOTECAS } from "./componentes/Trilho.jsx";
 import BibliotecaMotion, { useCatalogoMotion } from "./componentes/BibliotecaMotion.jsx";
@@ -163,6 +164,23 @@ export default function App() {
     catch { /* modo privado: segue com o padrao */ }
   }, [alturaTimeline]);
   const [comparando, setComparando] = useState(false);
+  // ativação por e-mail (GET /api/ativacao). null = ainda carregando: nada
+  // aparece até a resposta, para a tela de ativação não piscar para quem já
+  // está liberado. Com configurado && !licenciado, só a tela "Ativar o VOX".
+  const [ativacao, setAtivacao] = useState(null);
+  useEffect(() => {
+    let vivo = true;
+    const consultar = (primeira) => api.ativacao()
+      .then((a) => { if (vivo) setAtivacao(a); })
+      // backend sem a rota (ou fora do ar) na abertura: segue como antes.
+      // Numa reconsulta que falha, fica o estado que já estava.
+      .catch(() => { if (vivo && primeira) setAtivacao({ configurado: false }); });
+    consultar(true);
+    // reconsulta de hora em hora com o app aberto: um bloqueio feito pelo
+    // administrador chega sem precisar fechar o VOX (quem decide é o backend)
+    const h = setInterval(() => consultar(false), 60 * 60 * 1000);
+    return () => { vivo = false; clearInterval(h); };
+  }, []);
 
   const historico = useRef({ pilha: [], pos: -1 });
   const timerSalvar = useRef(null);
@@ -1226,6 +1244,13 @@ export default function App() {
     ? { ...projeto, legenda: { ...(projeto.legenda || {}), ativa: false } } : projeto;
   const bib = BIBLIOTECAS.find((b) => b.id === biblioteca);
 
+  // portão da ativação: depois de TODOS os hooks (um return antes deles
+  // quebraria a ordem dos hooks quando a ativação mudar)
+  if (ativacao === null) return <div className="h-screen bg-vox-fundo" />;
+  if (precisaAtivar(ativacao)) {
+    return <AtivarVox api={api} ativacao={ativacao} aoLiberar={setAtivacao} />;
+  }
+
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-vox-fundo text-zinc-200" data-modo={projeto ? "editor" : "inicio"}>
       <Cabecalho {...{
@@ -1581,7 +1606,8 @@ export default function App() {
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4"
           onClick={(e) => e.target === e.currentTarget && setModal(null)}>
           <PainelConfig api={api} aoFechar={() => setModal(null)}
-            aoMudar={setConfigIA} />
+            aoMudar={setConfigIA}
+            aoAtivacao={(a) => { setModal(null); setAtivacao(a); }} />
         </div>
       )}
       {modal === "exportar" && (

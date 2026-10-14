@@ -3,6 +3,7 @@ import { Botao, Secao } from "../ui.jsx";
 import { acompanhar } from "../api.js";
 import { ProgressoInstalacao } from "./PrimeiraAbertura.jsx";
 import AtivarLicenca from "./AtivarLicenca.jsx";
+import PainelAdmin from "./PainelAdmin.jsx";
 import * as Ic from "../icones.jsx";
 
 /**
@@ -21,8 +22,11 @@ import * as Ic from "../icones.jsx";
  * 3. O campo é type="password" com botão de ver. Pessoas configuram isso com
  *    alguém olhando a tela, ou gravando o próprio tutorial.
  */
-export default function PainelConfig({ api, aoFechar, aoMudar }) {
+export default function PainelConfig({ api, aoFechar, aoMudar, aoAtivacao }) {
   const [cfg, setCfg] = useState(null);
+  // GET /api/ativacao: e-mail da ativação e se esta pessoa é administradora.
+  // Backend antigo (sem a rota) ou falha: a tela segue sem essas partes.
+  const [ativacao, setAtivacao] = useState(null);
   const [chave, setChave] = useState("");
   const [vendo, setVendo] = useState(false);
   const [ocupado, setOcupado] = useState("");
@@ -41,6 +45,11 @@ export default function PainelConfig({ api, aoFechar, aoMudar }) {
   }, [api, aoMudar]);
 
   useEffect(() => { carregar(); }, [carregar]);
+  useEffect(() => {
+    let vivo = true;
+    api.ativacao?.().then((a) => { if (vivo) setAtivacao(a); }).catch(() => {});
+    return () => { vivo = false; };
+  }, [api]);
 
   async function salvar() {
     if (!chave.trim()) return;
@@ -149,8 +158,15 @@ export default function PainelConfig({ api, aoFechar, aoMudar }) {
         )}
 
         <Secao titulo="Licença">
-          <AtivarLicenca api={api} lic={lic} aoAtivar={carregar} />
+          {ativacao?.via === "email" ? (
+            <AtivadoPorEmail api={api} ativacao={ativacao}
+              aoSair={(a) => { setAtivacao(a); aoAtivacao?.(a); }} />
+          ) : (
+            <AtivarLicenca api={api} lic={lic} aoAtivar={carregar} />
+          )}
         </Secao>
+
+        <PainelAdmin api={api} ativacao={ativacao} />
 
         <Secao titulo="Chave de API">
           <p className="mb-3 text-[12px] leading-relaxed text-zinc-400">
@@ -381,6 +397,63 @@ export default function PainelConfig({ api, aoFechar, aoMudar }) {
 
         <DetalhesTecnicos api={api} />
       </div>
+    </div>
+  );
+}
+
+
+/**
+ * Licença ativada por e-mail: mostra com qual e-mail e deixa trocar.
+ * "Usar outro e-mail" (POST /api/ativacao/sair) desativa este computador,
+ * então pede confirmação; depois o App volta para a tela "Ativar o VOX".
+ */
+export function AtivadoPorEmail({ api, ativacao, aoSair, confirmando = false }) {
+  const [confirmar, setConfirmar] = useState(confirmando);
+  const [ocupado, setOcupado] = useState(false);
+  const [erro, setErro] = useState("");
+
+  async function sair() {
+    setOcupado(true);
+    setErro("");
+    try {
+      await api.ativacaoSair();
+      let a = null;
+      try { a = await api.ativacao(); } catch { /* segue com o estado montado abaixo */ }
+      aoSair?.(a || { ...ativacao, licenciado: false, via: null, email: null, status: "sem" });
+    } catch (e) {
+      setErro(e.message);
+    } finally {
+      setOcupado(false);
+      setConfirmar(false);
+    }
+  }
+
+  return (
+    <div className="space-y-2" data-ativado-email>
+      <div className="flex items-center gap-2 rounded-lg border border-emerald-900/60
+        bg-emerald-950/30 px-3 py-2">
+        <Ic.Ok className="h-4 w-4 shrink-0 text-emerald-400" />
+        <span className="text-[12px] text-emerald-300">
+          Ativado com <strong>{ativacao.email}</strong>
+        </span>
+      </div>
+      {confirmar ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-900/60
+          bg-amber-950/30 p-2.5">
+          <span className="text-[12px] text-amber-200">
+            O VOX fica bloqueado neste computador até você ativar com outro e-mail.
+          </span>
+          <Botao variante="perigo" onClick={sair} disabled={ocupado}>
+            {ocupado ? "saindo…" : "Sim, trocar de e-mail"}
+          </Botao>
+          <Botao variante="fantasma" onClick={() => setConfirmar(false)} disabled={ocupado}>
+            Cancelar
+          </Botao>
+        </div>
+      ) : (
+        <Botao onClick={() => setConfirmar(true)}>Usar outro e-mail</Botao>
+      )}
+      {erro && <p className="text-[12px] text-red-300">{erro}</p>}
     </div>
   );
 }

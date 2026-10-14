@@ -140,6 +140,35 @@ def remover_licenca() -> bool:
     return _remover(CONTA_LICENCA)
 
 
+# ---------------------------------------------- ativacao por e-mail ----
+# Duas contas separadas (o cofre do Windows aceita textos curtos): a sessao
+# do Supabase (refresh token) e a licenca assinada que o servidor devolveu.
+CONTA_ATIV_SESSAO = "ativacao_sessao"
+CONTA_ATIV_LICENCA = "ativacao_licenca"
+
+
+def ativacao_sessao() -> str | None:
+    return _ler(CONTA_ATIV_SESSAO)
+
+
+def guardar_ativacao_sessao(valor: str) -> None:
+    _gravar(CONTA_ATIV_SESSAO, valor)
+
+
+def ativacao_licenca() -> str | None:
+    return _ler(CONTA_ATIV_LICENCA)
+
+
+def guardar_ativacao_licenca(valor: str) -> None:
+    _gravar(CONTA_ATIV_LICENCA, valor)
+
+
+def remover_ativacao(so_licenca: bool = False) -> None:
+    _remover(CONTA_ATIV_LICENCA)
+    if not so_licenca:
+        _remover(CONTA_ATIV_SESSAO)
+
+
 # ---------------------------------------------------------------- estado ---
 def estado() -> dict:
     """Resumo para a tela de configuracao. NUNCA inclui a chave."""

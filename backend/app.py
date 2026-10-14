@@ -50,6 +50,7 @@ import migracao  # noqa: E402
 import diario  # noqa: E402
 import licenca as lic  # noqa: E402
 import licenca_online as lic_online  # noqa: E402
+import ativacao  # noqa: E402
 import matte  # noqa: E402
 import emendas  # noqa: E402
 import motor  # noqa: E402
@@ -186,6 +187,19 @@ def _preparar() -> None:
 
         threading.Thread(target=_revalidar_licenca, daemon=True,
                          name="licenca-site").start()
+
+        # Ativacao por e-mail: confere o status no servidor uma vez por dia
+        # (o laco acorda de hora em hora; checar_se_preciso decide). Nunca
+        # levanta: sem internet a licenca vale ate 7 dias.
+        def _checar_ativacao() -> None:
+            while True:
+                r = ativacao.checar_se_preciso()
+                if r.get("feito") != "nada":
+                    registro.info("ativacao: %s", r)
+                time.sleep(3600)
+
+        threading.Thread(target=_checar_ativacao, daemon=True,
+                         name="ativacao").start()
 
     # A migracao NAO roda aqui dentro. Medido em 09/10/2026: copiando os
     # projetos de verdade ela segurou o `startup` por minutos e o editor
@@ -1931,10 +1945,8 @@ def aplicar_trilhas_na_exportacao(q: dict) -> dict:
 
 @app.post("/api/projetos/{pid}/exportar")
 def exportar(pid: str, opcoes: dict | None = None):
-    if not lic.ativa():
-        raise HTTPException(
-            402, "Para exportar é preciso ativar a licença. Abra a "
-                 "engrenagem e cole a chave que você recebeu na compra.")
+    if not _licenciado():
+        raise HTTPException(402, _MSG_SEM_LICENCA)
     exigir_livre(pid)
     opcoes = opcoes or {}
     d = proj_dir(pid)
@@ -2632,6 +2644,98 @@ def _estado_licenca() -> dict:
     """lic.estado() + o que a tela de ativacao precisa (preco, validacao)."""
     return {**lic.estado(), "validacao": lic_online.resumo_validacao(),
             "preco": lic_online.PRECO, "url_comprar": lic_online.url_comprar()}
+
+
+_MSG_SEM_LICENCA = ("Para exportar é preciso ativar o VOX. Abra a engrenagem "
+                    "e ative com o seu e-mail ou com a sua chave de licença.")
+
+
+def _licenciado() -> bool:
+    """Chave antiga VOX-... valida OU licenca por e-mail valida."""
+    return lic.ativa() or ativacao.ativa()
+
+
+def _estado_ativacao() -> dict:
+    via = "chave" if lic.ativa() else ("email" if ativacao.ativa() else None)
+    return {**ativacao.estado(), "licenciado": via is not None, "via": via}
+
+
+def _falha_ativacao(e: "ativacao.Falha"):
+    raise HTTPException(e.http, str(e))
+
+
+@app.get("/api/ativacao")
+def ver_ativacao():
+    return _estado_ativacao()
+
+
+@app.post("/api/ativacao/codigo")
+def ativacao_codigo(corpo: dict):
+    try:
+        return ativacao.pedir_codigo((corpo or {}).get("email") or "")
+    except ativacao.Falha as e:
+        _falha_ativacao(e)
+
+
+@app.post("/api/ativacao/confirmar")
+def ativacao_confirmar(corpo: dict):
+    corpo = corpo or {}
+    try:
+        r = ativacao.confirmar(corpo.get("email") or "", str(corpo.get("codigo") or ""))
+    except ativacao.Falha as e:
+        _falha_ativacao(e)
+    return {**_estado_ativacao(), "mensagem": r.get("mensagem")}
+
+
+@app.post("/api/ativacao/verificar")
+def ativacao_verificar():
+    try:
+        r = ativacao.consultar()
+    except ativacao.Falha as e:
+        _falha_ativacao(e)
+    return {**_estado_ativacao(), "mensagem": r.get("mensagem")}
+
+
+@app.post("/api/ativacao/sair")
+def ativacao_sair():
+    return ativacao.sair()
+
+
+@app.get("/api/ativacao/admin/usuarios")
+def ativacao_admin_usuarios(busca: str = "", status: str = ""):
+    try:
+        d = ativacao.admin("admin_listar", busca=busca, status=status)
+    except ativacao.Falha as e:
+        _falha_ativacao(e)
+    return {"usuarios": d.get("usuarios") or [], "aprovacao": d.get("aprovacao") or "manual"}
+
+
+@app.post("/api/ativacao/admin/acao")
+def ativacao_admin_acao(corpo: dict):
+    corpo = corpo or {}
+    try:
+        d = ativacao.admin("admin_acao", operacao=corpo.get("acao"), email=corpo.get("email"))
+    except ativacao.Falha as e:
+        _falha_ativacao(e)
+    return {"ok": True, "mensagem": d.get("mensagem")}
+
+
+@app.post("/api/ativacao/admin/liberar")
+def ativacao_admin_liberar(corpo: dict):
+    try:
+        d = ativacao.admin("admin_liberar", email=(corpo or {}).get("email"))
+    except ativacao.Falha as e:
+        _falha_ativacao(e)
+    return {"ok": True, "mensagem": d.get("mensagem")}
+
+
+@app.post("/api/ativacao/admin/aprovacao")
+def ativacao_admin_aprovacao(corpo: dict):
+    try:
+        d = ativacao.admin("admin_aprovacao", modo=(corpo or {}).get("modo"))
+    except ativacao.Falha as e:
+        _falha_ativacao(e)
+    return {"ok": True, "aprovacao": d.get("aprovacao")}
 
 
 @app.get("/api/licenca")
@@ -3568,10 +3672,8 @@ def agente_exportar_versao(pid: str, corpo: dict):
     - versao a mao sem render: a exportacao do projeto no modo a mao (o
       project.json com os campos da versao, da fonte, numa passada).
     Devolve a tarefa no MESMO formato da exportacao normal (+ "versao")."""
-    if not lic.ativa():
-        raise HTTPException(
-            402, "Para exportar é preciso ativar a licença. Abra a "
-                 "engrenagem e cole a chave que você recebeu na compra.")
+    if not _licenciado():
+        raise HTTPException(402, _MSG_SEM_LICENCA)
     pid = _pid_agente(pid)
     versao = str((corpo or {}).get("versao") or "")
     if not re.fullmatch(r"v\d{1,4}", versao):

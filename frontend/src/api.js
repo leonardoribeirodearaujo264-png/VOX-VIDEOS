@@ -95,6 +95,35 @@ export const api = {
     body: JSON.stringify({ email }),
   }),
   comprarLicenca: () => j("/api/licenca/comprar", { method: "POST" }),
+  // --- ativação por e-mail ---
+  // Os erros (e-mail inválido, código errado/expirado, muitos pedidos, sem
+  // internet) chegam do backend com a mensagem pronta em `detail`.
+  ativacao: () => j("/api/ativacao"),
+  ativacaoCodigo: (email) => j("/api/ativacao/codigo", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email }),
+  }),
+  ativacaoConfirmar: (email, codigo) => j("/api/ativacao/confirmar", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email, codigo }),
+  }),
+  ativacaoVerificar: () => j("/api/ativacao/verificar", { method: "POST" }),
+  ativacaoSair: () => j("/api/ativacao/sair", { method: "POST" }),
+  // administrador (o servidor confere de novo: 403 para quem não é)
+  adminUsuarios: (busca = "", status = "") =>
+    j(`/api/ativacao/admin/usuarios?busca=${encodeURIComponent(busca)}&status=${encodeURIComponent(status)}`),
+  adminAcao: (acao, email) => j("/api/ativacao/admin/acao", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ acao, email }),
+  }),
+  adminLiberar: (email) => j("/api/ativacao/admin/liberar", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email }),
+  }),
+  adminAprovacao: (modo) => j("/api/ativacao/admin/aprovacao", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ modo }),
+  }),
   salvarChave: (chave) => j("/api/config/chave", {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ chave }),

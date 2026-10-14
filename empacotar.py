@@ -266,7 +266,11 @@ def conferir(destino: Path, permitir_exemplo: bool = False) -> None:
         r"(?<![A-Za-z0-9])sk-ant-[A-Za-z0-9_\-]{20,}"
         r"|(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}(?![A-Za-z0-9])"
         r"|(?<![A-Za-z0-9])gh[pousr]_[A-Za-z0-9]{36}(?![A-Za-z0-9])"
-        r"|(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{50,}")
+        r"|(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{50,}"
+        # ativacao por e-mail: a chave de servico do Supabase e a PRIVADA
+        # Ed25519 (prefixo DER pkcs8) nunca podem viajar no app
+        r"|(?<![A-Za-z0-9])sb_secret_[A-Za-z0-9_\-]{20,}"
+        r"|MC4CAQAwBQYDK2VwBCIEI")
     for f in destino.rglob("*"):
         if f.suffix in {".py", ".js", ".json", ".bat", ".md", ".txt"}:
             try:

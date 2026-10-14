@@ -43,8 +43,12 @@ export function EstadoValidacao({ validacao }) {
  *   para descobrir quem comprou o VOX.
  *
  * `reenvioAberto` só existe para o teste renderizar o formulário de reenvio.
+ *
+ * `naAtivacao`: usada dentro da tela "Ativar o VOX" (ativação por e-mail).
+ * Lá só cabe colar a chave: sem o texto de "não exporta", sem o aviso
+ * vermelho e sem botão de comprar (o pagamento está desligado).
  */
-export default function AtivarLicenca({ api, lic, aoAtivar, reenvioAberto = false }) {
+export default function AtivarLicenca({ api, lic, aoAtivar, reenvioAberto = false, naAtivacao = false }) {
   const [chave, setChave] = useState("");
   const [email, setEmail] = useState("");
   const [ocupado, setOcupado] = useState("");
@@ -108,13 +112,19 @@ export default function AtivarLicenca({ api, lic, aoAtivar, reenvioAberto = fals
 
   return (
     <>
-      <p className="mb-3 text-[12px] leading-relaxed text-zinc-400">
-        Cole a chave que você recebeu na compra. Sem ela o editor abre e
-        edita normalmente, mas <strong className="text-zinc-300">não
-        exporta</strong>. A chave é conferida neste computador e no site do
-        VOX; sem internet ela ativa assim mesmo e a confirmação fica para
-        depois.
-      </p>
+      {naAtivacao ? (
+        <p className="mb-3 text-[12px] leading-relaxed text-zinc-400">
+          Cole a chave de licença que você recebeu (começa com VOX-).
+        </p>
+      ) : (
+        <p className="mb-3 text-[12px] leading-relaxed text-zinc-400">
+          Cole a chave que você recebeu na compra. Sem ela o editor abre e
+          edita normalmente, mas <strong className="text-zinc-300">não
+          exporta</strong>. A chave é conferida neste computador e no site do
+          VOX; sem internet ela ativa assim mesmo e a confirmação fica para
+          depois.
+        </p>
+      )}
 
       {lic?.ativa ? (
         <div className="space-y-1.5">
@@ -130,13 +140,18 @@ export default function AtivarLicenca({ api, lic, aoAtivar, reenvioAberto = fals
         </div>
       ) : (
         <>
-          <div className="mb-2 flex items-center gap-2 rounded-lg border
-            border-red-900/60 bg-red-950/30 px-3 py-2">
-            <Ic.Erro className="h-4 w-4 shrink-0 text-red-400" />
-            <span className="text-[12px] text-red-300">
-              {recusa ? lic.validacao.mensagem : "Sem licença — a exportação está bloqueada."}
-            </span>
-          </div>
+          {!naAtivacao && (
+            <div className="mb-2 flex items-center gap-2 rounded-lg border
+              border-red-900/60 bg-red-950/30 px-3 py-2">
+              <Ic.Erro className="h-4 w-4 shrink-0 text-red-400" />
+              <span className="text-[12px] text-red-300">
+                {recusa ? lic.validacao.mensagem : "Sem licença — a exportação está bloqueada."}
+              </span>
+            </div>
+          )}
+          {naAtivacao && recusa && (
+            <p className="mb-2 text-[12px] text-red-300">{lic.validacao.mensagem}</p>
+          )}
           <div className="flex gap-2">
             <input
               value={chave}
@@ -156,23 +171,25 @@ export default function AtivarLicenca({ api, lic, aoAtivar, reenvioAberto = fals
             </Botao>
           </div>
 
-          <div className="mt-3 rounded-lg border border-zinc-800 bg-zinc-950/60 p-3">
-            <p className="mb-2 text-[12px] text-zinc-400">Ainda não tem a chave?</p>
-            <Botao variante="normal" onClick={comprar}
-              disabled={ocupado === "comprar"}
-              className="w-full justify-center py-2 text-[13px]">
-              {`Comprar Vox — ${preco}`}
-            </Botao>
-            {urlCompra && (
-              <p className="mt-2 break-all text-[11px] text-zinc-500">
-                Não conseguimos abrir o navegador. Acesse: <span
-                  className="select-all text-zinc-300">{urlCompra}</span>
+          {!naAtivacao && (
+            <div className="mt-3 rounded-lg border border-zinc-800 bg-zinc-950/60 p-3">
+              <p className="mb-2 text-[12px] text-zinc-400">Ainda não tem a chave?</p>
+              <Botao variante="normal" onClick={comprar}
+                disabled={ocupado === "comprar"}
+                className="w-full justify-center py-2 text-[13px]">
+                {`Comprar Vox — ${preco}`}
+              </Botao>
+              {urlCompra && (
+                <p className="mt-2 break-all text-[11px] text-zinc-500">
+                  Não conseguimos abrir o navegador. Acesse: <span
+                    className="select-all text-zinc-300">{urlCompra}</span>
+                </p>
+              )}
+              <p className="mt-2 text-[11px] text-zinc-500">
+                A chave chega no e-mail usado na compra.
               </p>
-            )}
-            <p className="mt-2 text-[11px] text-zinc-500">
-              A chave chega no e-mail usado na compra.
-            </p>
-          </div>
+            </div>
+          )}
 
           {reenvio ? (
             <div className="mt-3">
