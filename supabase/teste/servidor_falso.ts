@@ -109,7 +109,7 @@ const servidor = http.createServer(async (req, res) => {
     tokens.delete(String(corpo.refresh_token));
     return enviar(200, sessao(email));
   }
-  if (url.pathname === "/functions/v1/vox-licenca") {
+  if (url.pathname === "/functions/v1/vox-licenca" || url.pathname === "/functions/v1/smart-action") {
     const email = tokens.get(String(req.headers["authorization"] ?? "").replace(/^Bearer\s+/i, ""));
     const u = email ? usuarios.get(email)! : null;
     const r = await tratar(ctx, u ? { id: u.id, email: u.email, confirmado: true } : null, corpo);

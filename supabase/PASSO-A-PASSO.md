@@ -65,7 +65,7 @@ npx supabase@latest login
 Abre o navegador. Autorize e volte para o PowerShell.
 
 ```
-npx supabase@latest functions deploy vox-licenca --project-ref kowvirpomwjkusskahag --no-verify-jwt --use-api
+npx supabase@latest functions deploy smart-action --project-ref kowvirpomwjkusskahag --no-verify-jwt --use-api
 ```
 
 O "no-verify-jwt" é de propósito: a função confere o login sozinha, por dentro.

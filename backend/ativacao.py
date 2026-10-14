@@ -43,7 +43,7 @@ import versao  # noqa: E402
 
 SUPABASE_URL = "https://kowvirpomwjkusskahag.supabase.co"
 SUPABASE_CHAVE_PUBLICA = "sb_publishable_Ec733Lvau5H9TJk_Qw7rKQ_aIcrg2QE"
-FUNCAO = "/functions/v1/vox-licenca"
+FUNCAO = "/functions/v1/smart-action"  # nome que o painel do Supabase deu (slug nao muda)
 # preenchido por _ferramentas/gerar_chave_ativacao.py (so a PUBLICA)
 ARQ_CHAVE_PUBLICA = Path(__file__).resolve().parent / "ativacao_chave_publica.txt"
 
