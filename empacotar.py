@@ -481,8 +481,14 @@ def injetar_segredo(destino: Path, permitir_exemplo: bool) -> None:
         raise SystemExit(
             "licenca.py mudou a definicao de _EXEMPLO e nao reconheci onde "
             "apagar o texto de exemplo -- corrija o empacotador")
+    if '_PACOTE = ""' not in texto:
+        raise SystemExit(
+            "licenca.py mudou a linha _PACOTE e nao reconheci onde embutir o "
+            "segredo -- corrija o empacotador")
     texto = texto.replace(velho,
                           'os.environ.get("VOX_SEGREDO_LICENCA", %r)' % segredo)
+    # o embutido ganha da variavel do Windows (ver licenca.py)
+    texto = texto.replace('_PACOTE = ""', "_PACOTE = %r" % segredo, 1)
     texto = texto.replace(definicao, '_EXEMPLO = "(exemplo removido no pacote)"')
     alvo.write_text(texto, encoding="utf-8")
     print("      ok (%d caracteres)" % len(segredo))

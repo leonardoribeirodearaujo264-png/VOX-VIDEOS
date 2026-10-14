@@ -3,6 +3,7 @@ import { Botao, Secao } from "../ui.jsx";
 import { acompanhar } from "../api.js";
 import { ProgressoInstalacao } from "./PrimeiraAbertura.jsx";
 import AtivarLicenca from "./AtivarLicenca.jsx";
+import GerarChave from "./GerarChave.jsx";
 import PainelAdmin from "./PainelAdmin.jsx";
 import * as Ic from "../icones.jsx";
 
@@ -165,6 +166,8 @@ export default function PainelConfig({ api, aoFechar, aoMudar, aoAtivacao }) {
             <AtivarLicenca api={api} lic={lic} aoAtivar={carregar} />
           )}
         </Secao>
+
+        {cfg.gerador_chaves && <GerarChave api={api} />}
 
         <PainelAdmin api={api} ativacao={ativacao} />
 

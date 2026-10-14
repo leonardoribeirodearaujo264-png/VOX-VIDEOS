@@ -2755,6 +2755,25 @@ def ativar_licenca(corpo: dict):
         raise HTTPException(500, str(e))
 
 
+@app.post("/api/licenca/gerar")
+def gerar_licenca(corpo: dict):
+    """Gera uma chave VOX-... para um cliente novo. So no computador de quem
+    vende (lic.gerador_disponivel); no do cliente responde 403."""
+    if not lic.gerador_disponivel():
+        raise HTTPException(403, "Este computador não pode gerar chaves.")
+    corpo = corpo or {}
+    cliente = " ".join(str(corpo.get("cliente") or "").split())[:120]
+    if not cliente:
+        raise HTTPException(400, "Digite o e-mail ou o nome do cliente.")
+    try:
+        maquinas = max(1, min(10, int(corpo.get("maquinas") or 2)))
+    except (TypeError, ValueError):
+        maquinas = 2
+    chave = lic.emitir(cliente, maquinas)
+    LOG.info("chave gerada para %s (%d computadores)", cliente, maquinas)
+    return {"chave": chave, "cliente": cliente, "maquinas": maquinas}
+
+
 @app.post("/api/licenca/reenviar")
 def reenviar_licenca(corpo: dict):
     """Pede ao site que mande a chave de novo para o e-mail da compra.
@@ -2785,6 +2804,7 @@ def config():
     e = cofre.estado()
     return {**e, "modelo": ia.MODELO_PADRAO, "provedor": ia.Anthropic.nome,
             "consumo": ia.consumo(), "licenca": _estado_licenca(),
+            "gerador_chaves": lic.gerador_disponivel(),
             "remotion": remotion.estado(),
             "versao": versao.VERSAO}
 

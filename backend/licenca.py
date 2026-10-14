@@ -69,12 +69,25 @@ _EXEMPLO = "troque-este-segredo-antes-de-vender-vox-videos-2026"
 # Por isso o valor vai embutido NO PACOTE, e nao no repositorio: quem injeta
 # e o empacotar.py, lendo VOX_SEGREDO_LICENCA na hora de montar o ZIP. Aqui
 # fica o valor de exemplo, que a trava de `emitir()` recusa.
-SEGREDO = os.environ.get("VOX_SEGREDO_LICENCA", _EXEMPLO).encode("utf-8")
+#
+# No PACOTE o segredo embutido (_PACOTE, posto pelo empacotar.py) GANHA da
+# variavel do Windows: assim o VOX instalado no computador de quem vende
+# confere e GERA chaves com o mesmo segredo dos clientes, mesmo que a
+# variavel de la seja outra (medido em 14/10/2026: eram diferentes).
+_PACOTE = ""
+SEGREDO = (_PACOTE or os.environ.get("VOX_SEGREDO_LICENCA", _EXEMPLO)).encode("utf-8")
 
 
 def usando_exemplo() -> bool:
     """O segredo ainda e o publicado no codigo? Entao nao vale nada."""
     return SEGREDO.decode("utf-8", "replace") == _EXEMPLO
+
+
+def gerador_disponivel() -> bool:
+    """Este computador pode GERAR chaves? So o de quem vende: ele tem
+    VOX_SEGREDO_LICENCA definido no Windows. O do cliente nao tem (o segredo
+    dele vem embutido no pacote), entao a tela de gerar nao aparece la."""
+    return bool(os.environ.get("VOX_SEGREDO_LICENCA", "").strip()) and not usando_exemplo()
 
 PREFIXO = "VOX"
 

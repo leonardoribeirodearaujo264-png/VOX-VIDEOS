@@ -95,6 +95,10 @@ export const api = {
     body: JSON.stringify({ email }),
   }),
   comprarLicenca: () => j("/api/licenca/comprar", { method: "POST" }),
+  gerarChave: (cliente, maquinas) => j("/api/licenca/gerar", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ cliente, maquinas }),
+  }),
   // --- ativação por e-mail ---
   // Os erros (e-mail inválido, código errado/expirado, muitos pedidos, sem
   // internet) chegam do backend com a mensagem pronta em `detail`.

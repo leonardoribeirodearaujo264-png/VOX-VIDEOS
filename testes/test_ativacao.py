@@ -36,7 +36,23 @@ import locais  # noqa: E402
 
 ADMIN = "dono@vox.teste"
 NODE = shutil.which("node")
-pytestmark = pytest.mark.skipif(not NODE, reason="precisa do node para o Supabase falso")
+
+
+def _node_roda_ts() -> bool:
+    """O Supabase falso e .ts: precisa de node que tire os tipos sozinho
+    (22.18+/23.6+). O CI do instalador usa node 20 -> pula, nao falha."""
+    if not NODE:
+        return False
+    try:
+        r = subprocess.run([NODE, "-p", "process.features.typescript"],
+                           capture_output=True, text=True, timeout=20)
+        return r.stdout.strip() in ("strip", "transform")
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+NODE_TS = _node_roda_ts()
+precisa_node = pytest.mark.skipif(not NODE_TS, reason="precisa de node com TypeScript (22.18+)")
 
 
 def _par():
@@ -110,6 +126,7 @@ def _entrar(f: Falso, email: str) -> dict:
 
 
 # ------------------------------------------------------------ cliente ----
+@precisa_node
 def test_manual_pedido_fica_pendente_e_avisa_o_admin(mundo):
     f = mundo["falso"]
     r = _entrar(f, "cliente@vox.teste")
@@ -118,6 +135,7 @@ def test_manual_pedido_fica_pendente_e_avisa_o_admin(mundo):
     assert "cliente@vox.teste" in f.caixa(ADMIN)[-1]["texto"]
 
 
+@precisa_node
 def test_fluxo_manual_completo_admin_aprova_e_cliente_ativa(mundo):
     f = mundo["falso"]
     _entrar(f, "cliente@vox.teste")                       # pedido
@@ -137,6 +155,7 @@ def test_fluxo_manual_completo_admin_aprova_e_cliente_ativa(mundo):
     assert at.conferir_licenca(mundo["cofre"][cofre.CONTA_ATIV_LICENCA], "cliente@vox.teste")
 
 
+@precisa_node
 def test_aprovacao_automatica_libera_na_hora(mundo):
     f = mundo["falso"]
     _entrar(f, ADMIN)
@@ -145,6 +164,7 @@ def test_aprovacao_automatica_libera_na_hora(mundo):
     assert r["status"] == "ativo" and at.ativa()
 
 
+@precisa_node
 def test_liberar_novo_usuario_pelo_admin(mundo):
     f = mundo["falso"]
     _entrar(f, ADMIN)
@@ -155,6 +175,7 @@ def test_liberar_novo_usuario_pelo_admin(mundo):
     assert r["status"] == "ativo" and at.ativa()
 
 
+@precisa_node
 def test_bloqueio_vale_na_proxima_checagem(mundo, monkeypatch):
     f = mundo["falso"]
     _entrar(f, ADMIN)
@@ -179,6 +200,7 @@ def test_bloqueio_vale_na_proxima_checagem(mundo, monkeypatch):
     assert e["status"] == "bloqueado" and e["mensagem"] == "Seu acesso foi suspenso. Fale com o suporte."
 
 
+@precisa_node
 def test_quem_nao_e_admin_leva_403(mundo):
     f = mundo["falso"]
     _entrar(f, ADMIN)
@@ -192,6 +214,7 @@ def test_quem_nao_e_admin_leva_403(mundo):
 
 
 # ------------------------------------------------------------- codigo ----
+@precisa_node
 def test_codigo_errado_e_expirado_tem_mensagens_diferentes(mundo, monkeypatch):
     f = mundo["falso"]
     at.pedir_codigo("c@vox.teste")
@@ -209,6 +232,7 @@ def test_codigo_errado_e_expirado_tem_mensagens_diferentes(mundo, monkeypatch):
     assert e.value.http == 400
 
 
+@precisa_node
 def test_limite_de_pedidos_de_codigo(mundo, monkeypatch):
     monkeypatch.setattr(at, "INTERVALO_CODIGO_S", 60)
     at.pedir_codigo("d@vox.teste")
@@ -220,6 +244,7 @@ def test_limite_de_pedidos_de_codigo(mundo, monkeypatch):
     assert e.value.http == 400
 
 
+@precisa_node
 def test_limite_do_servidor_vira_mensagem_clara(monkeypatch, mundo):
     mundo["falso"].fechar()
     f = Falso(mundo["privada"], intervalo_ms=60_000)
@@ -235,6 +260,7 @@ def test_limite_do_servidor_vira_mensagem_clara(monkeypatch, mundo):
 
 
 # ----------------------------------------------------- offline e fraude ----
+@precisa_node
 def test_sem_internet_vale_ate_7_dias(mundo, monkeypatch):
     f = mundo["falso"]
     _entrar(f, ADMIN)
@@ -257,6 +283,7 @@ def test_sem_internet_vale_ate_7_dias(mundo, monkeypatch):
     assert str(e.value) == "Sem internet. Confira a conexão e tente de novo."
 
 
+@precisa_node
 def test_licenca_assinada_por_outra_chave_nao_vale(mundo):
     _, _, outra = _par()
     dados = json.dumps({"v": 1, "email": "f@vox.teste", "status": "ativo",
@@ -270,6 +297,7 @@ def test_licenca_assinada_por_outra_chave_nao_vale(mundo):
     assert not at.ativa()
 
 
+@precisa_node
 def test_sem_chave_publica_a_ativacao_fica_desligada(mundo, monkeypatch, tmp_path):
     monkeypatch.setattr(at, "ARQ_CHAVE_PUBLICA", tmp_path / "nao-existe.txt")
     assert not at.configurado()
@@ -278,6 +306,7 @@ def test_sem_chave_publica_a_ativacao_fica_desligada(mundo, monkeypatch, tmp_pat
     assert at.checar_se_preciso() == {"feito": "nada"}
 
 
+@precisa_node
 def test_rotas_do_app_e_trava_de_exportar(mundo, monkeypatch):
     from fastapi.testclient import TestClient
     import app as backend
@@ -292,3 +321,26 @@ def test_rotas_do_app_e_trava_de_exportar(mundo, monkeypatch):
     r = c.get("/api/ativacao/admin/usuarios")
     assert r.status_code == 401
     assert backend._licenciado() is False
+
+
+# ------------------------------------------- gerar chave (quem vende) ----
+def test_gerar_chave_so_no_computador_de_quem_vende(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    import app as backend
+    import licenca as lic
+    c = TestClient(backend.app)
+    monkeypatch.delenv("VOX_SEGREDO_LICENCA", raising=False)
+    assert lic.gerador_disponivel() is False
+    r = c.post("/api/licenca/gerar", json={"cliente": "x@y.com"})
+    assert r.status_code == 403
+
+    monkeypatch.setenv("VOX_SEGREDO_LICENCA", "segredo-so-do-teste")
+    monkeypatch.setattr(lic, "SEGREDO", b"segredo-so-do-teste")
+    assert lic.gerador_disponivel() is True
+    assert c.post("/api/licenca/gerar", json={"cliente": "  "}).status_code == 400
+    r = c.post("/api/licenca/gerar", json={"cliente": "Cliente  Novo@vox.teste", "maquinas": 3})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["cliente"] == "Cliente Novo@vox.teste" and d["maquinas"] == 3
+    info = lic.conferir(d["chave"])        # a chave gerada passa na conferencia do app
+    assert info["cliente"] == "Cliente Novo@vox.teste"
