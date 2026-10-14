@@ -11,7 +11,17 @@ import { type Linha, type Repo, type Status, tratar, type Usuario } from "./logi
 
 const CONFIG = "#config"; // linha de configuracao na tabela unica
 const env = (k: string) => (Deno.env.get(k) ?? "").trim();
-const db = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), {
+// chave de servico: a antiga (SUPABASE_SERVICE_ROLE_KEY) ou, em projeto que
+// so tem as novas, a primeira de SUPABASE_SECRET_KEYS (JSON {nome: chave})
+function chaveServico(): string {
+  if (env("SUPABASE_SERVICE_ROLE_KEY")) return env("SUPABASE_SERVICE_ROLE_KEY");
+  try {
+    return String(Object.values(JSON.parse(env("SUPABASE_SECRET_KEYS") || "{}"))[0] ?? "");
+  } catch {
+    return "";
+  }
+}
+const db = createClient(env("SUPABASE_URL"), chaveServico(), {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
