@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as Ic from "../icones.jsx";
+import BotaoDitado from "./BotaoDitado.jsx";
 import { fatiarSSE, linhaDeStatus } from "../aovivo.js";
 import { fatiar, linhas } from "../markdown.js";
 
@@ -447,6 +448,9 @@ export default function EditarComIA({ projeto, api, aoConfigurar, pedidoInicial,
               onChange={(e) => { receberArquivos(e.target.files); e.target.value = ""; }} />
             <Ic.Midia t={16} />
           </label>
+          <BotaoDitado
+            aoTexto={(t) => setTexto((atual) => (atual.trim() ? atual.trimEnd() + " " : "") + t)}
+            aoErro={(m) => setMsgs((ms) => ms.concat({ papel: "aviso", texto: m }))} />
           <textarea value={texto} onChange={(e) => setTexto(e.target.value)}
             onPaste={(e) => {
               const fs = Array.from(e.clipboardData?.files || []).filter((f) => f.type.startsWith("image/"));

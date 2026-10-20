@@ -455,6 +455,13 @@ def main() -> int:
             width=LARG, height=ALT,
             min_size=(LARG_MIN, ALT_MIN), background_color="#0d0d12")
         janela.events.closing += lambda: parar_backend()
+        # pedido por audio: libera SO o microfone para a tela do VOX (sem
+        # isto o WebView2 pergunta e a gravacao fica parada esperando)
+        try:
+            import microfone
+            microfone.liberar_na_janela()
+        except Exception:  # noqa: BLE001 - sem microfone o resto do app segue
+            pass
         webview.start()
         parar_backend()
         return 0

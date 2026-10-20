@@ -11,6 +11,7 @@ project.json e so se materializa em renders/.
 from __future__ import annotations
 
 import json
+import asyncio
 import math
 import logging
 import threading
@@ -3421,6 +3422,38 @@ async def agente_ao_vivo(pid: str):
     from fastapi.responses import StreamingResponse
     return StreamingResponse(agente_sessao.acompanhar(pid), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.post("/api/ditado/preparar")
+def ditado_preparar():
+    """O microfone comecou a gravar: ja carrega o modelo de transcricao."""
+    import ditado
+    ditado.preparar()
+    return {"ok": True}
+
+
+@app.post("/api/ditado")
+async def ditar(file: UploadFile = File(...)):
+    """Pedido por audio (botao do microfone no Editar com IA): grava no
+    navegador, transcreve aqui (local, sem internet) e devolve o texto para
+    a caixa do pedido. A gravacao e apagada logo depois."""
+    import tempfile
+    import ditado
+    pasta = Path(tempfile.mkdtemp(prefix="vox_ditado_"))
+    dst = pasta / "fala.bin"
+    total = 0
+    with dst.open("wb") as f:
+        while chunk := await file.read(1 << 20):
+            total += len(chunk)
+            if total > 40 * 1024 * 1024:
+                raise HTTPException(413, "A gravação ficou grande demais. Mande o pedido em partes.")
+            f.write(chunk)
+    try:
+        return await asyncio.to_thread(ditado.transcrever, dst)
+    except ditado.ErroDitado as e:
+        raise HTTPException(400, str(e))
+    finally:
+        shutil.rmtree(pasta, ignore_errors=True)
 
 
 @app.post("/api/projetos/{pid}/agente/mensagem")
