@@ -2900,16 +2900,21 @@ def salvar_chave(corpo: dict):
     a tela diz "salvo", e o erro so aparece dez minutos depois, no meio de
     uma edicao. O teste gasta poucos tokens (max_tokens=1).
     """
-    valor = (corpo.get("chave") or "").strip()
+    valor = ia.limpar_chave((corpo or {}).get("chave") or "")
     if not valor:
         raise HTTPException(400, "Cole a chave no campo antes de salvar.")
     try:
+        ia.conferir_formato(valor)
         r = ia.testar(valor)
         cofre.guardar_chave(valor)
     except ia.ErroIA as e:
         raise HTTPException(400, "%s %s" % (e, e.acao))
     except cofre.CofreIndisponivel as e:
         raise HTTPException(500, str(e))
+    except Exception as e:  # nunca "Internal Server Error" sem explicacao
+        LOG.exception("salvar chave de API")
+        raise HTTPException(500, "Nao consegui salvar a chave (%s). Feche e abra o VOX e tente de "
+                                 "novo; se repetir, fale com o suporte." % type(e).__name__)
     return {"ok": True, "testado_com": r["modelo"],
             "segundos": r["segundos"], **cofre.estado()}
 

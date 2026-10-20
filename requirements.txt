@@ -55,6 +55,7 @@ pycairo==1.29.2
 
 # --- cofre de credenciais do sistema (chave de API do cliente) ---
 keyring==25.7.0
+httpx==0.28.1                 # testa a chave de API (backend/ia.py); nao depender de vir por tabela
 cryptography==50.0.2         # confere a licenca da ativacao por e-mail (Ed25519)
 
 # --- Editar com IA (agente) ---

@@ -22,6 +22,7 @@ interface mostra os tokens e deixa o dinheiro em branco.
 from __future__ import annotations
 
 import json
+import re
 import sys
 import time
 from datetime import datetime
@@ -135,6 +136,18 @@ class Anthropic(Provedor):
                 "A IA demorou demais para responder.",
                 acao="Tente de novo. Se repetir, o servico pode estar lento.",
                 codigo="timeout") from e
+        except (UnicodeError, httpx.LocalProtocolError) as e:
+            # caractere escondido na chave (quebra de linha, espaco invisivel,
+            # aspas curvas): virava "Internal Server Error" (20/10/2026)
+            raise ErroIA(
+                "A chave tem um caractere que nao faz parte dela.",
+                acao="Copie a chave de novo direto do console.anthropic.com e cole aqui.",
+                codigo="chave_suja") from e
+        except httpx.HTTPError as e:
+            raise ErroIA(
+                "Nao consegui falar com o servidor da IA.",
+                acao="Confira sua conexao com a internet e tente de novo.",
+                codigo=type(e).__name__) from e
 
         segundos = time.monotonic() - t0
         if r.status_code != 200:
@@ -221,6 +234,28 @@ def responder(pedido: str, *, sistema: str = "", modelo: str = "",
                      codigo="sem_chave")
     return p.responder(pedido, sistema=sistema, modelo=modelo,
                        max_tokens=max_tokens)
+
+
+# o que aparece grudado numa chave copiada do WhatsApp, e-mail ou PDF
+_SUJEIRA = re.compile(r"[\s\u00a0\u200b-\u200f\u2028\u2029\u2060\ufeff\"'\u201c\u201d\u2018\u2019`<>]")
+_FORMATO = re.compile(r"^sk-ant-[A-Za-z0-9_\-]{20,}$")
+
+
+def limpar_chave(valor: str) -> str:
+    """Tira espaco, quebra de linha, caractere invisivel e aspas."""
+    return _SUJEIRA.sub("", valor or "")
+
+
+def conferir_formato(chave: str) -> None:
+    """Antes de gastar uma chamada: o formato tem de ser o da Anthropic."""
+    if chave.upper().startswith("VOX-"):
+        raise ErroIA("Essa e a chave de LICENCA do VOX, nao a da IA.",
+                     acao="Cole-a em Licenca (no alto desta tela). Aqui vai a chave "
+                          "da Anthropic, que comeca com sk-ant-.", codigo="chave_licenca")
+    if not _FORMATO.match(chave):
+        raise ErroIA("Isso nao parece uma chave de API da Anthropic.",
+                     acao="Ela comeca com sk-ant-. Copie de novo no console.anthropic.com "
+                          "(API Keys) e cole aqui.", codigo="formato")
 
 
 def testar(chave_crua: str | None = None) -> dict:
