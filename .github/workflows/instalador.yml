@@ -307,13 +307,17 @@ jobs:
           "$h  $($exe.Name)" | Set-Content "$($exe.FullName).sha256"
           Write-Host "$h  $($exe.Name)"
 
+      # copia de conferencia no Actions: NAO pode barrar a publicacao. Em
+      # 20/10/2026 a 1.2.5 parou aqui com a cota de armazenamento cheia
+      # (683 MB por instalador x 14 dias). A release publica nao depende dela.
       - uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: instalador-${{ steps.v.outputs.versao }}
           path: |
             _pacote/VOX-Videos-Setup-*.exe
             _pacote/VOX-Videos-Setup-*.exe.sha256
-          retention-days: 14
+          retention-days: 1
 
       # ------------------------------------------- diagnostico do token ---
       # Mostra o que o token ENXERGA e o que o endpoint EXIGE, sem nunca
