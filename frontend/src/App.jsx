@@ -1267,6 +1267,7 @@ export default function App() {
         {!projeto ? (
           <TelaInicio lista={lista} carregando={carregandoLista} erro={erroLista}
             aoAbrir={abrir} aoImportar={importar} importando={ocupado === "importar"}
+            atualizacao={atualizacao}
             urlCapa={(p) => (p.etapas?.galeria ? api.arquivo(p.id, "thumbnails", "frame_base.png") : null)}
             aoApagar={async (p) => {
               if (!confirm(`Apagar o projeto "${p.nome}"? O vídeo original vai junto.`)) return;
