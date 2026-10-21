@@ -252,3 +252,31 @@ describe("contador da exportação", () => {
     expect(textoContador(null, 0)).toBeNull();
   });
 });
+
+describe("exportar uma parte", () => {
+  const COM_SERIE = { ...PROJ, video: { duracao: 35.36, fps: 30 }, cortes: [], serie: { pontos: [14.3] } };
+  const modal = (extra = {}) => renderToStaticMarkup(
+    <ModalExportar projeto={COM_SERIE} capacidades={{}} aoFechar={() => {}} aoExportar={() => {}} {...extra} />);
+
+  it("com 2 partes o modal oferece vídeo inteiro e cada parte com a duração", () => {
+    const h = modal();
+    expect(h).toContain("data-exportar-partes");
+    expect(h).toContain("Vídeo inteiro");
+    expect(h).toContain("PARTE 1 · 0:14");
+    expect(h).toContain("PARTE 2 · 0:21");
+    expect(h).toContain("FINALIZAR E GERAR VÍDEO");           // o padrão continua sendo o vídeo inteiro
+  });
+
+  it("sem série, ou exportando uma versão da IA, a escolha não aparece", () => {
+    expect(modal({ projeto: { ...COM_SERIE, serie: {} } })).not.toContain("data-exportar-partes");
+    expect(modal({ versao: "v2", duracaoVersao: 20 })).not.toContain("data-exportar-partes");
+  });
+
+  it("o resultado de uma parte: rótulo, endereço do arquivo e nome para salvar", () => {
+    const r = { ...RESULTADO, parte: 2 };
+    expect(rotuloExportado(r, PROJ)).toBe("Exportado: Meu vídeo, parte 2");
+    expect(urlExportado(r, PROJ, 5)).toBe("/api/projetos/p1/midia/render?parte=2&t=5");
+    expect(nomeArquivoExportado(r, PROJ)).toBe("Meu vídeo-parte-2.mp4");
+    expect(nomeArquivoExportado(RESULTADO, PROJ)).toBe("Meu vídeo-final.mp4");
+  });
+});

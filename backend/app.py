@@ -44,6 +44,7 @@ import ia  # noqa: E402
 import ia_edicao  # noqa: E402
 import remotion  # noqa: E402
 import selos  # noqa: E402
+import partes  # noqa: E402
 import layout  # noqa: E402
 import legenda_premium  # noqa: E402
 import locais  # noqa: E402
@@ -1118,7 +1119,7 @@ def cancelar_proxy(pid: str):
 
 
 @app.get("/api/projetos/{pid}/midia/{tipo}")
-def midia(pid: str, tipo: str):
+def midia(pid: str, tipo: str, parte: int | None = None):
     p = ler(pid)
     d = proj_dir(pid)
     cabecalhos = {}
@@ -1136,7 +1137,8 @@ def midia(pid: str, tipo: str):
     elif tipo == "original":
         f = d / "source" / p["video"]["arquivo"]
     elif tipo == "render":
-        f = d / "renders" / "final.mp4"
+        # ?parte=N: o arquivo da parte N (<projeto>-parte-N.mp4); sem ele, o final.mp4
+        f = d / "renders" / (partes.nome_arquivo(com_padroes(p), parte) if parte else "final.mp4")
     else:
         raise HTTPException(404, "tipo invalido")
     if not f.exists():
@@ -1956,7 +1958,14 @@ def exportar(pid: str, opcoes: dict | None = None):
     p = com_padroes(ler(pid))
     src = d / "source" / p["video"]["arquivo"]
     tr = d / "captions" / "transcript.json"
-    saida = d / "renders" / "final.mp4"
+    # "parte": exporta so a parte N da serie como <projeto>-parte-N.mp4 (o final.mp4 nao muda)
+    parte = opcoes.get("parte")
+    if parte is not None:
+        try:
+            parte = partes.validar(p, parte)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+    saida = d / "renders" / (partes.nome_arquivo(p, parte) if parte else "final.mp4")
     saida.parent.mkdir(parents=True, exist_ok=True)
 
     etapas = ETAPAS_EXPORTAR
@@ -1979,7 +1988,7 @@ def exportar(pid: str, opcoes: dict | None = None):
             antes = {}
         if antes.get("chave") == chave and saida.is_file() and not motor.problemas_mp4(saida):
             t.etapa(6, "nada mudou desde a última exportação: usando o vídeo pronto")
-            return {**(antes.get("resultado") or {"arquivo": "final.mp4", "pasta": str(saida.parent)}),
+            return {**(antes.get("resultado") or {"arquivo": saida.name, "pasta": str(saida.parent)}),
                     "reaproveitado": True}
         guardado.unlink(missing_ok=True)
 
@@ -2018,6 +2027,14 @@ def exportar(pid: str, opcoes: dict | None = None):
                                       float(a["silencio_minimo"]))
             blocos = motor.manter(float(q["video"]["duracao"]), trechos,
                                   float(a["silencio_margem"]))
+
+        # exportar so uma parte: o motor recebe apenas os trechos dela e as camadas
+        # que ficam inteiras em outra parte saem da conta. `q_cru` e o projeto de
+        # verdade: o que for gravado daqui para a frente nunca pode ser o filtrado.
+        q_cru, blocos_cheio = q, blocos
+        if parte:
+            blocos = partes.blocos_da_parte(blocos_cheio, q.get("serie"), float(q["video"]["duracao"]), parte)
+            q = partes.so_da_parte(q_cru, blocos)
 
         t.etapa(3, "escrevendo a legenda palavra a palavra")
         ass = motor.ass_do_projeto(q, tr, d / "captions" / "legenda.ass",
@@ -2125,7 +2142,8 @@ def exportar(pid: str, opcoes: dict | None = None):
         if (q.get("serie") or {}).get("pontos"):
             t.etapa(4, "desenhando os selos das partes")
             selos_prontos, selos_cam, selos_av = selos.preparar(
-                q, d, remotion.renderizar, licenca=cofre.chave_remotion(), cortes=blocos or [])
+                q, d, remotion.renderizar, licenca=cofre.chave_remotion(),
+                cortes=blocos_cheio or [], parte=parte)
             caminhos_motion.update(selos_cam)
             avisos = [*avisos, *selos_av]
             q_grafo = {**q, "motion": [*(q.get("motion") or []), *selos_prontos]}
@@ -2159,7 +2177,7 @@ def exportar(pid: str, opcoes: dict | None = None):
             try:
                 q["video"]["audio_inicio"] = dados_video(src).get(
                     "audio_inicio", 0.0)
-                gravar(pid, q)
+                gravar(pid, q_cru)      # `video` e o mesmo dicionario nos dois
             except Exception:
                 q["video"]["audio_inicio"] = 0.0
         af = motor.filtro_audio(
@@ -2254,12 +2272,16 @@ def exportar(pid: str, opcoes: dict | None = None):
         for c in conferencia:
             print("[exportar] conferencia: %s" % c, file=sys.stderr, flush=True)
         q = com_padroes(ler(pid))
-        q["etapas"]["render"] = True
-        q["ultimo_render"] = {"arquivo": "final.mp4", **info,
-                              "encoder": escolhido,
-                              "em": datetime.now().isoformat(timespec="seconds")}
+        feito = {"arquivo": saida.name, **info, "encoder": escolhido,
+                 "em": datetime.now().isoformat(timespec="seconds")}
+        if parte:
+            # uma parte nao e "o render do projeto": final.mp4 e etapas.render ficam como estao
+            q["ultimo_render_partes"] = {**(q.get("ultimo_render_partes") or {}), str(parte): feito}
+        else:
+            q["etapas"]["render"] = True
+            q["ultimo_render"] = feito
         gravar(pid, q)
-        if q.get("modo_mao"):
+        if q.get("modo_mao") and not parte:
             # versao a mao: o render vira o final.mp4 da versao salva
             # (CONTRATO-VERSAO-MAO.md). Falhar aqui nao desfaz a exportacao.
             try:
@@ -2270,10 +2292,12 @@ def exportar(pid: str, opcoes: dict | None = None):
                     agente_versao_mao.ligar_render(d, saida)
             except Exception as e:  # noqa: BLE001 -- o arquivo exportado ja esta pronto
                 avisos.append("a versão à mão não recebeu o render: %s" % e)
-        r = {"arquivo": "final.mp4", **info, "encoder": escolhido,
+        r = {"arquivo": saida.name, **info, "encoder": escolhido,
              "pasta": str(saida.parent), "avisos": avisos, "conferencia": conferencia}
         if opcoes.get("_versao"):
             r["versao"] = opcoes["_versao"]
+        if parte:
+            r["parte"] = parte
         if not avisos and not conferencia:
             # so guarda para reaproveitar quando saiu completo (sem motion faltando)
             # e conferido: arquivo com ressalva nao e devolvido "na hora" da proxima vez
@@ -2285,7 +2309,7 @@ def exportar(pid: str, opcoes: dict | None = None):
 
 # o que NAO muda o video exportado (contadores, estado de tela, cache)
 _EXPORT_IGNORAR = {"revisao", "atualizado_em", "criado_em", "etapas", "proxy", "preview", "transcricao",
-                   "ultimo_render", "nome", "id", "analise", "galeria"}
+                   "ultimo_render", "ultimo_render_partes", "nome", "id", "analise", "galeria"}
 _MOTION_VOLATIL = {"estado", "progresso", "render_s", "erro", "fila_em", "situacao"}
 
 
@@ -2298,7 +2322,7 @@ def _chave_exportacao(q: dict, d: Path, src: Path, tr: Path, opcoes: dict) -> st
     limpo = {k: v for k, v in q.items() if k not in _EXPORT_IGNORAR}
     limpo["motion"] = [{k: v for k, v in m.items() if k not in _MOTION_VOLATIL}
                        for m in (q.get("motion") or []) if isinstance(m, dict)]
-    limpo["_opcoes"] = {k: v for k, v in (opcoes or {}).items() if k in ("qualidade", "fps", "hardware", "_versao")}
+    limpo["_opcoes"] = {k: v for k, v in (opcoes or {}).items() if k in ("qualidade", "fps", "hardware", "_versao", "parte")}
     h.update(json.dumps(limpo, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8"))
     arquivos = [src, tr]
     if (d / "midia").is_dir():
@@ -3969,6 +3993,12 @@ def salvar_como(pid: str, corpo: dict | None = None):
         if not re.fullmatch(r"v\d{1,4}", versao):
             raise HTTPException(400, "versão inválida")
         origem = agente_trabalho.pasta(proj_dir(_pid_agente(pid))) / "versoes" / versao / "final.mp4"
+    elif corpo.get("parte") is not None:
+        try:
+            n = partes.validar(com_padroes(ler(pid)), corpo["parte"])
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        origem = proj_dir(pid) / "renders" / partes.nome_arquivo(com_padroes(ler(pid)), n)
     else:
         origem = proj_dir(pid) / "renders" / "final.mp4"
     if not origem.is_file():

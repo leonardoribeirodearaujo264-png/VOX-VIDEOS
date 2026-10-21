@@ -17,6 +17,7 @@ import tempo as T
 
 DURACAO_SELO_S = 3.0          # "PARTE n" no comeco da parte
 DURACAO_CONTINUA_S = 2.5      # "Continua na parte n+1" no fim da parte
+FOLGA_FIM_S = 0.05            # o WebM do "Continua" acaba um instante antes do fim da parte
 SELO_PADRAO = {"formato": "parte", "continua": True}
 Y_SELO = 0.14                 # "PARTE n": faixa de cima, longe da legenda
 Y_CONTINUA = 0.07
@@ -79,25 +80,32 @@ def janelas(serie, cortes, dur: float) -> list[dict]:
         d = min(DURACAO_SELO_S, p["saida"])
         saida.append({"id": "selo-parte-%d" % p["n"], "tipo_selo": "parte", "n": p["n"],
                       "t0": _arred(p["trechos"][0][0]), "t1": _fonte_em(p["trechos"], d, True),
-                      "segundos": _arred(d), "texto": "*PARTE* %s" % rotulo(p["n"], total, selo["formato"]).split(" ", 1)[1]})
+                      "segundos": _arred(d), "da_parte": p["n"], "texto": "*PARTE* %s" % rotulo(p["n"], total, selo["formato"]).split(" ", 1)[1]})
         if selo.get("continua") and p["n"] < total:
             c = min(DURACAO_CONTINUA_S, p["saida"])
             saida.append({"id": "selo-continua-%d" % p["n"], "tipo_selo": "continua", "n": p["n"] + 1,
                           "t0": _fonte_em(p["trechos"], p["saida"] - c, False),
-                          "t1": _arred(p["trechos"][-1][1]), "segundos": _arred(c),
+                          "t1": _arred(p["trechos"][-1][1]), "da_parte": p["n"],
+                          # o WebM termina um pouco ANTES do fim da parte: o overlay segue ate o fim do
+                          # maior dos dois, e um selo que chegasse ao ultimo quadro (parte exportada
+                          # sozinha) acrescentava um quadro ao arquivo
+                          "segundos": _arred(c - FOLGA_FIM_S),
                           "texto": "Continua na *parte* %d" % (p["n"] + 1)})
     return saida
 
 
-def itens(q: dict, cortes=None) -> list[dict]:
+def itens(q: dict, cortes=None, parte=None) -> list[dict]:
     """Os selos como itens `motion` (sem arquivo ainda, sem gravar no projeto).
-    `cortes`: os trechos mantidos que o export usa (`blocos`); sem eles, os do projeto."""
+    `cortes`: os trechos mantidos que o export usa (`blocos`); sem eles, os do projeto.
+    `parte`: so os selos que ficam nessa parte (exportar uma parte so)."""
     import motion_lib
     dur = float((q.get("video") or {}).get("duracao") or 0)
     if dur <= 0:
         return []
     fora = []
     for j in janelas(q.get("serie"), q.get("cortes") or [] if cortes is None else cortes, dur):
+        if parte is not None and j["da_parte"] != parte:
+            continue
         continua = j["tipo_selo"] == "continua"
         props = motion_lib.validar("titulo", {
             "texto": j["texto"], "segundos": j["segundos"],
@@ -107,11 +115,11 @@ def itens(q: dict, cortes=None) -> list[dict]:
         }, q)
         fora.append({"id": j["id"], "tipo": "titulo", "t0": j["t0"], "t1": j["t1"], "props": props,
                      "x": props["x"], "y": props["y"], "escala": props["escala"],
-                     "estado": "fila", "origem": "serie", "erro": None})
+                     "estado": "fila", "origem": "serie", "da_parte": j["da_parte"], "erro": None})
     return fora
 
 
-def preparar(q: dict, pasta, renderizar, licenca=None, cortes=None) -> tuple[list[dict], dict, list[str]]:
+def preparar(q: dict, pasta, renderizar, licenca=None, cortes=None, parte=None) -> tuple[list[dict], dict, list[str]]:
     """Renderiza (ou pega do cache) o WebM de cada selo. Devolve (itens com
     arquivo, {id: caminho}, avisos). Nada levanta: se o Remotion falhar o VOX
     exporta sem os selos e diz isso, como com qualquer motion."""
@@ -119,7 +127,7 @@ def preparar(q: dict, pasta, renderizar, licenca=None, cortes=None) -> tuple[lis
     import remotion
     pasta = Path(pasta)
     try:
-        itens_ = itens(q, cortes)
+        itens_ = itens(q, cortes, parte)
     except ValueError as e:
         return [], {}, ["selos da serie ficaram de fora: %s" % e]
     if not itens_:

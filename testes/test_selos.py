@@ -166,3 +166,11 @@ def test_preparar_sem_serie_nao_toca_no_remotion(tmp_path, monkeypatch):
     import remotion
     monkeypatch.setattr(remotion, "disponivel", lambda: pytest.fail("nao deveria consultar"))
     assert selos.preparar(projeto(serie={}), tmp_path, lambda *a, **k: None) == ([], {}, [])
+
+
+def test_continua_termina_antes_do_fim_da_parte():
+    # o WebM nao pode chegar ao ultimo quadro: com a parte exportada sozinha ele acrescentava um quadro
+    j = por_id(selos.janelas({"pontos": [14.3]}, [], DUR))
+    assert j["selo-continua-1"]["segundos"] == pytest.approx(selos.DURACAO_CONTINUA_S - selos.FOLGA_FIM_S)
+    assert j["selo-continua-1"]["t1"] == pytest.approx(14.3)           # a janela (enable) continua indo ate o fim
+    assert j["selo-parte-2"]["segundos"] == 3.0

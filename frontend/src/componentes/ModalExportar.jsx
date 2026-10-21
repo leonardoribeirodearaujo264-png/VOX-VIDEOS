@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import * as Ic from "../icones.jsx";
 import { Botao, Linha, Selecao } from "../ui.jsx";
 import * as T from "../tempo.js";
+import { partesDaSerie, rotuloDaParte } from "../serie.js";
+import { formatarDuracao } from "../resumoProjeto.js";
 
 /** O que o botão "Exportar" gera: a versão escolhida na barra de versões
  *  (vira o vídeo dela) ou, sem versão tocando, o editor -- que no modo à mão
@@ -14,6 +16,7 @@ export function escolherExportacao({ versaoIA, modoMao } = {}) {
 /** A linha "Exportado: …" do vídeo pronto. */
 export function rotuloExportado(resultado, projeto) {
   if (resultado?.versao) return `Exportado: ${resultado.versao}`;
+  if (resultado?.parte) return `Exportado: ${projeto?.nome || "projeto"}, ${rotuloDaParte(resultado.parte, resultado.parte).toLowerCase()}`;
   if (projeto?.modo_mao) return "Exportado: edição à mão";
   return `Exportado: ${projeto?.nome || "projeto"}`;
 }
@@ -23,6 +26,7 @@ export function urlExportado(resultado, projeto, selo = 0) {
   if (resultado?.versao) {
     return `/api/projetos/${projeto.id}/agente/arquivo/versoes/${encodeURIComponent(resultado.versao)}/final.mp4?t=${selo}`;
   }
+  if (resultado?.parte) return `/api/projetos/${projeto.id}/midia/render?parte=${resultado.parte}&t=${selo}`;
   return `/api/projetos/${projeto.id}/midia/render?t=${selo}`;
 }
 
@@ -77,6 +81,7 @@ export function tituloExportando(versao, projeto) {
 export function nomeArquivoExportado(resultado, projeto) {
   const limpar = (t) => String(t || "").replace(/[\\/:*?"<>|]+/g, "").replace(/\s+/g, " ").trim();
   const base = limpar(projeto?.nome) || "video";
+  if (resultado?.parte) return `${base}-parte-${resultado.parte}.mp4`;
   const versao = limpar(resultado?.versao) || (projeto?.modo_mao ? "edicao-a-mao" : "final");
   return `${base}-${versao}.mp4`;
 }
@@ -112,10 +117,10 @@ export async function salvarComo(url, nome, janela = globalThis.window) {
 /** "Salvar como..." de verdade: o VOX abre a janela "Salvar como" do Windows
  *  e copia o vídeo para onde a pessoa escolher. Na janela do VOX o download
  *  do navegador não existe -- o botão antigo não fazia nada (13/10/2026). */
-export async function salvarNoComputador(pid, versao, nome, buscar = globalThis.fetch) {
+export async function salvarNoComputador(pid, versao, nome, buscar = globalThis.fetch, parte = null) {
   const r = await buscar(`/api/projetos/${pid}/salvar-como`, {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ versao: versao || null, nome }),
+    body: JSON.stringify({ versao: versao || null, nome, ...(parte ? { parte } : {}) }),
   });
   if (!r.ok) throw new Error("não foi possível salvar");
   const d = await r.json();
@@ -129,10 +134,17 @@ export function ModalExportar({ projeto, capacidades, versao, duracaoVersao, aoF
   const fpsSalvo = String(projeto?.render?.fps || "");
   const [fps, setFps] = useState(opcFps.some((o) => o.v === fpsSalvo) ? fpsSalvo : opcFps[0].v);
 
+  // so o editor (nao uma versao da IA) exporta por partes
+  const partes = versao ? [] : partesDaSerie({ serie: projeto?.serie, cortes: projeto?.cortes || [], dur: projeto?.video?.duracao || 0 });
+  const temPartes = partes.length > 1;
+  const [parte, setParte] = useState("");           // "" = o video inteiro
+
   const dim = { "9:16": "1080 × 1920", "16:9": "1920 × 1080", "1:1": "1080 × 1080" };
   const duracao = versao
     ? Number(duracaoVersao) || 0
-    : T.duracaoSaida(projeto?.cortes || [], projeto?.video?.duracao || 0) || projeto?.video?.duracao || 0;
+    : temPartes && parte
+      ? partes[Number(parte) - 1]?.saida || 0
+      : T.duracaoSaida(projeto?.cortes || [], projeto?.video?.duracao || 0) || projeto?.video?.duracao || 0;
 
   return (
     <Fundo aoFechar={aoFechar}>
@@ -144,6 +156,22 @@ export function ModalExportar({ projeto, capacidades, versao, duracaoVersao, aoF
         <p className="mb-3 text-[12px] text-zinc-400" data-exportar-o-que>
           {versao ? `Vai exportar a ${versao}` : projeto?.modo_mao ? "Vai exportar a edição à mão" : "Vai exportar o editor"}
         </p>
+        {temPartes && (
+          <fieldset className="mb-3" data-exportar-partes>
+            <legend className="mb-1 text-[11px] text-zinc-500">O que gerar</legend>
+            <div role="radiogroup" className="flex flex-wrap gap-1.5">
+              {[{ v: "", r: "Vídeo inteiro" }, ...partes.map((p) => ({ v: String(p.n), r: `${rotuloDaParte(p.n, partes.length)} · ${formatarDuracao(p.saida)}` }))].map((o) => (
+                <button key={o.v} type="button" role="radio" aria-checked={parte === o.v} onClick={() => setParte(o.v)}
+                  className={`rounded-full border px-3 py-1 text-[11px] transition ${parte === o.v
+                    ? "border-emerald-500 bg-emerald-500/15 text-emerald-200"
+                    : "border-zinc-700 text-zinc-300 hover:bg-zinc-800"}`}>{o.r}</button>
+              ))}
+            </div>
+            {parte && (
+              <p className="mt-1 text-[11px] text-zinc-500">Gera só esta parte, em um arquivo próprio ({projeto?.nome || "projeto"}-parte-{parte}.mp4). O vídeo inteiro não muda.</p>
+            )}
+          </fieldset>
+        )}
         <div className="space-y-3">
           <Linha rotulo="Resolução">
             <span className="font-mono text-[11px] text-zinc-300">
@@ -174,7 +202,8 @@ export function ModalExportar({ projeto, capacidades, versao, duracaoVersao, aoF
         <Botao variante="forte" icone={Ic.Exportar}
           onClick={() => aoExportar({
             qualidade, hardware: projeto?.render?.hardware || "auto", fps: fps ? parseInt(fps, 10) : null,
-          })}>FINALIZAR E GERAR VÍDEO</Botao>
+            ...(temPartes && parte ? { parte: Number(parte) } : {}),
+          })}>{temPartes && parte ? `GERAR ${rotuloDaParte(Number(parte), Number(parte))}` : "FINALIZAR E GERAR VÍDEO"}</Botao>
       </div>
     </Fundo>
   );
@@ -234,7 +263,7 @@ export function ModalProgresso({ tarefa, projeto, versao, aoFechar, aoAbrirPasta
   const salvar = async () => {
     setSalvando(true); setErroSalvar(null); setSalvoEm(null);
     try {
-      const r = await salvarNoComputador(projeto.id, tarefa?.resultado?.versao, nomeArquivo);
+      const r = await salvarNoComputador(projeto.id, tarefa?.resultado?.versao, nomeArquivo, undefined, tarefa?.resultado?.parte);
       if (r.caminho) setSalvoEm(r.caminho);
     } catch { setErroSalvar("Não foi possível salvar o vídeo. Tente de novo ou use \"Abrir pasta\"."); }
     finally { setSalvando(false); }
