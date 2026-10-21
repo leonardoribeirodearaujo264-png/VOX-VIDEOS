@@ -1,7 +1,8 @@
 import { useState } from "react";
 import * as Ic from "../icones.jsx";
 import { EASES, ROTULOS, ROTULOS_EASE, TIPOS, normalizar } from "../animacao.js";
-import { Estado, SeletorCor, Slider } from "../ui.jsx";
+import { SeletorCor, Slider } from "../ui.jsx";
+import ResumoProjeto from "./ResumoProjeto.jsx";
 
 /**
  * Painel de propriedades (coluna da direita): tudo o que uma camada
@@ -27,15 +28,18 @@ const FONTES = ["Inter", "Montserrat ExtraBold", "Poppins ExtraBold", "Anton", "
 const ESTILOS_MARCA = [["pilula", "Pílula"], ["caixa", "Caixa"], ["barra", "Barra"], ["selo", "Selo"], ["texto", "Só texto"], ["logo", "Logo"]];
 
 export default function PainelPropriedades({ camada, aoMudar, aoFechar, aoApagar, aoDuplicar, formato, aoFormato, formatos,
-  aoAbrirBiblioteca }) {
+  aoAbrirBiblioteca, resumo, aoTranscrever, transcrevendo, bloqueado }) {
   if (!camada) {
     return (
       <div className="flex h-full flex-col" data-painel="propriedades-vazio">
         <Cabecalho titulo="Propriedades" sub="nada selecionado" />
-        <div className="space-y-3 p-3">
-          <Estado tipo="vazio" titulo="Selecione algo">
-            Clique num card, título, ícone, no @ ou na legenda, no vídeo ou na timeline, para ver e mudar tamanho, posição, cor, tempo e animação aqui.
-          </Estado>
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+          {/* sem camada selecionada o painel vira o resumo do projeto: o que ja
+              existe e o que falta, em vez de uma caixa vazia */}
+          <ResumoProjeto resumo={resumo} aoTranscrever={aoTranscrever} transcrevendo={transcrevendo} bloqueado={bloqueado} />
+          <p className="text-[11px] leading-relaxed text-zinc-500">
+            Clique num card, título, ícone, no @ ou na legenda, no vídeo ou na timeline para mudar tamanho, posição, cor, tempo e animação aqui.
+          </p>
           {aoFormato && (
             <Secao titulo="Formato de saída">
               <div className="grid grid-cols-3 gap-1.5">
@@ -53,6 +57,7 @@ export default function PainelPropriedades({ camada, aoMudar, aoFechar, aoApagar
               <li><kbd className="rounded border border-zinc-700 px-1">Espaço</kbd> tocar / pausar</li>
               <li><kbd className="rounded border border-zinc-700 px-1">S</kbd> dividir no cursor · <kbd className="rounded border border-zinc-700 px-1">Delete</kbd> apagar</li>
               <li><kbd className="rounded border border-zinc-700 px-1">I</kbd> início aqui · <kbd className="rounded border border-zinc-700 px-1">O</kbd> fim aqui · <kbd className="rounded border border-zinc-700 px-1">R</kbd> ripple</li>
+              <li><kbd className="rounded border border-zinc-700 px-1">+</kbd> <kbd className="rounded border border-zinc-700 px-1">−</kbd> zoom da timeline (Ctrl + roda também)</li>
               <li><kbd className="rounded border border-zinc-700 px-1">Esc</kbd> fecha o que estiver aberto</li>
             </ul>
           </Secao>

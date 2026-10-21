@@ -32,6 +32,7 @@ import BibliotecaMotion, { useCatalogoMotion } from "./componentes/BibliotecaMot
 import GavetaIA from "./componentes/GavetaIA.jsx";
 import { BarraModoMao, BarraVersoes, PlayerVersao, TimelineVersao, prepararModoMao, sairDoModoMao } from "./componentes/VersaoIA.jsx";
 import PainelPropriedades from "./componentes/PainelPropriedades.jsx";
+import { resumirProjeto } from "./resumoProjeto.js";
 import { caixaLegenda, encaixar as encaixarCamada, uniao as uniaoRosto } from "./arranjo.js";
 import { ModalExportar, ModalProgresso, escolherExportacao } from "./componentes/ModalExportar.jsx";
 import { AvisoProjetoAntigo } from "./componentes/AvisoProjetoAntigo.jsx";
@@ -921,6 +922,9 @@ export default function App() {
   }, [projeto?.video?.duracao, projeto?.cortes, projeto?.elementos, projeto?.elementos3d, projeto?.motion,
       selecao, tempoAtual, mudar, avisar]);
 
+  // resumo para o painel da direita quando nada esta selecionado
+  const resumo = useMemo(() => (projeto ? resumirProjeto({ projeto, palavras }) : null), [projeto, palavras]);
+
   // ----------------------------------------------------------- atalhos ----
   useEffect(() => {
     const k = (e) => {
@@ -1537,7 +1541,8 @@ export default function App() {
                       aoDuplicar={camadaSel && camadaSel.tipo !== "marca" && camadaSel.tipo !== "legenda" ? duplicarCamadaSel : null}
                       formato={projeto.formato || "9:16"} formatos={caps?.formatos}
                       aoFormato={(f) => { mudar({ formato: f }); avisar(`formato ${f}`); }}
-                      aoAbrirBiblioteca={setBiblioteca} />
+                      aoAbrirBiblioteca={setBiblioteca}
+                      resumo={resumo} aoTranscrever={transcrever} transcrevendo={ocupado === "transcrever"} bloqueado={!!ocupado} />
                   </aside>
                 )}
               </div>
