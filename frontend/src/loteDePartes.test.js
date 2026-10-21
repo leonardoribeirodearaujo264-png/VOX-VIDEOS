@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { comLote, exportarPartes, rotuloDoLote } from "./loteDePartes.js";
+import { comLote, exportarPartes, foiCancelada, rotuloDoLote } from "./loteDePartes.js";
 
 describe("comLote / rotuloDoLote", () => {
   it("a barra é a do lote inteiro: partes prontas + o que a atual andou", () => {
@@ -65,7 +65,53 @@ describe("exportarPartes", () => {
       exportar: async () => ({ id: "t1" }), acompanhar: async () => ({ estado: "cancelada" }), numeros: [1, 2],
     });
     expect(r.estado).toBe("cancelada");
-    expect(r.erro).toMatch(/Parte 1/);
+    expect(r.erro).toBeUndefined();
+    expect(r.mensagem).toBe("Cancelado na parte 1 de 2");
+  });
+
+  it("o servidor encerra a exportação cancelada como 'erro: Cancelado...': vira cancelada, não falha", async () => {
+    const r = await exportarPartes({
+      exportar: async () => ({ id: "t1" }), numeros: [1, 2],
+      acompanhar: async () => ({ estado: "erro", erro: "Cancelado: exportação cancelada; o arquivo pela metade foi apagado" }),
+    });
+    expect(r.estado).toBe("cancelada");
+    expect(r.lote.feitos).toEqual([]);
+  });
+
+  it("cancelar ENTRE duas partes: a seguinte nem começa e a primeira fica em 'feitos'", async () => {
+    let parar = false;
+    const exportar = vi.fn(async (o) => ({ id: `t${o.parte}` }));
+    const acompanhar = async (id) => { if (id === "t1") parar = true; return ok(Number(id.slice(1))); };
+    const r = await exportarPartes({ exportar, acompanhar, numeros: [1, 2, 3], cancelado: () => parar });
+    expect(exportar).toHaveBeenCalledTimes(1);
+    expect(r.estado).toBe("cancelada");
+    expect(r.lote.feitos.map((x) => x.parte)).toEqual([1]);
+    expect(r.mensagem).toBe("Cancelado na parte 2 de 3");
+  });
+
+  it("cancelar durante a parte, mesmo que a tarefa volte como falha comum: continua sendo cancelamento", async () => {
+    let parar = false;
+    const r = await exportarPartes({
+      exportar: async () => ({ id: "t1" }), numeros: [1, 2], cancelado: () => parar,
+      acompanhar: async () => { parar = true; return { estado: "erro", erro: "ffmpeg terminou" }; },
+    });
+    expect(r.estado).toBe("cancelada");
+  });
+
+  it("cancelar antes de começar não chama o servidor", async () => {
+    const exportar = vi.fn();
+    const r = await exportarPartes({ exportar, acompanhar: vi.fn(), numeros: [1], cancelado: () => true });
+    expect(exportar).not.toHaveBeenCalled();
+    expect(r.estado).toBe("cancelada");
+  });
+
+  it("pedir para cancelar depois da última parte pronta não estraga o resultado", async () => {
+    let parar = false;
+    const r = await exportarPartes({
+      exportar: async (o) => ({ id: `t${o.parte}` }), numeros: [1],
+      acompanhar: async (id) => { parar = true; return ok(Number(id.slice(1))); }, cancelado: () => parar,
+    });
+    expect(r.estado).toBe("ok");
   });
 
   it("a barra mostra a parte atual enquanto ela anda", async () => {
@@ -82,5 +128,16 @@ describe("exportarPartes", () => {
   it("erro de rede ao iniciar sobe para quem chamou", async () => {
     await expect(exportarPartes({ exportar: async () => { throw new Error("sem rede"); }, acompanhar: async () => ok(1), numeros: [1] }))
       .rejects.toThrow("sem rede");
+  });
+});
+
+describe("foiCancelada", () => {
+  it("reconhece o cancelamento do servidor e não confunde com falha comum", () => {
+    expect(foiCancelada({ estado: "cancelada" })).toBe(true);
+    expect(foiCancelada({ estado: "erro", erro: "Cancelado: exportação cancelada" })).toBe(true);
+    expect(foiCancelada({ estado: "erro", erro: "RuntimeError: render falhou: foi Cancelado pelo ffmpeg?" })).toBe(false);
+    expect(foiCancelada({ estado: "erro", erro: "ffmpeg caiu" })).toBe(false);
+    expect(foiCancelada({ estado: "ok" })).toBe(false);
+    expect(foiCancelada(null)).toBe(false);
   });
 });

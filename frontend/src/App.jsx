@@ -34,7 +34,7 @@ import { BarraModoMao, BarraVersoes, PlayerVersao, TimelineVersao, prepararModoM
 import PainelPropriedades from "./componentes/PainelPropriedades.jsx";
 import Apresentacao from "./componentes/Apresentacao.jsx";
 import DialogoParte from "./componentes/DialogoParte.jsx";
-import { exportarPartes } from "./loteDePartes.js";
+import { exportarPartes, foiCancelada } from "./loteDePartes.js";
 import { avisoDosSelos, proximaConsulta } from "./previaDosSelos.js";
 import { partesDaSerie } from "./serie.js";
 import { resumirProjeto } from "./resumoProjeto.js";
@@ -669,8 +669,16 @@ export default function App() {
     finally { setOcupado(null); }
   }, [projeto, avisar]);
 
+  // "Cancelar" da tela de progresso: para a tarefa que roda agora e impede o lote de seguir
+  const exportacaoCancelada = useRef(false);
+  const cancelarExportacao = useCallback(async (t) => {
+    exportacaoCancelada.current = true;
+    try { if (t?.id) await api.cancelarTarefa(t.id); } catch { /* ja terminou: o lote ainda para */ }
+  }, []);
+
   const exportar = useCallback(async (opc) => {
     if (sujo) await gravar(projeto);
+    exportacaoCancelada.current = false;
     setModal("progresso");
     // a exportação segue a seleção: versão tocando na barra -> o vídeo dela;
     // sem versão (editor ou modo à mão) -> a exportação normal do editor
@@ -683,7 +691,7 @@ export default function App() {
         const numeros = partesDaSerie({ serie: projeto.serie, cortes: projeto.cortes || [], dur: projeto.video?.duracao || 0 }).map((p) => p.n);
         t = await exportarPartes({
           exportar: (o) => api.exportar(projeto.id, o), acompanhar: (id, aoAtualizar) => acompanhar(id, aoAtualizar, 400),
-          numeros, opcoes: resto, aoAtualizar: setTarefa,
+          numeros, opcoes: resto, aoAtualizar: setTarefa, cancelado: () => exportacaoCancelada.current,
         });
       } else {
         const t0 = escolha.tipo === "versao"
@@ -691,7 +699,7 @@ export default function App() {
           : await api.exportar(projeto.id, opc);
         t = await acompanhar(t0.id, setTarefa, 400);
       }
-      setTarefa(t);
+      setTarefa(foiCancelada(t) && t.estado !== "cancelada" ? { ...t, estado: "cancelada" } : t);
       if (t.estado === "ok") {
         aplicarProjeto(await api.projeto(projeto.id));
         // no modo à mão a exportação liga o final.mp4 à versão à mão: a
@@ -1709,6 +1717,7 @@ export default function App() {
       {modal === "progresso" && (
         <ModalProgresso tarefa={tarefa} projeto={projeto} versao={versaoIA}
           aoFechar={() => { setModal(null); setTarefa(null); }}
+          aoCancelar={cancelarExportacao}
           aoAbrirPasta={() => api.abrirPasta(projeto.id)}
           aoNova={() => { setModal("exportar"); setTarefa(null); }} />
       )}

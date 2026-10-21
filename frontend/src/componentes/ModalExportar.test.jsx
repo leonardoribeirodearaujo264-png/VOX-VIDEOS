@@ -330,3 +330,43 @@ describe("exportar todas as partes", () => {
     expect(h).not.toContain("data-lote-pronto");
   });
 });
+
+describe("cancelar a exportação", () => {
+  const prog = (tarefa, extra = {}) => renderToStaticMarkup(
+    <ModalProgresso tarefa={tarefa} projeto={PROJ} aoFechar={() => {}} aoAbrirPasta={() => {}} aoNova={() => {}} aoCancelar={() => {}} {...extra} />);
+
+  it("rodando: botão Cancelar; no lote, 'Cancelar o lote'", () => {
+    expect(prog({ estado: "rodando", progresso: 0.3, etapas: [] })).toContain("data-rodape-cancelar");
+    expect(prog({ estado: "rodando", progresso: 0.3, etapas: [] })).toMatch(/>Cancelar</);
+    expect(prog({ estado: "rodando", progresso: 0.3, etapas: [], lote: { atual: 1, total: 2, feitos: [] } })).toContain("Cancelar o lote");
+  });
+
+  it("sem aoCancelar (versão da IA, por exemplo) o botão não aparece", () => {
+    expect(prog({ estado: "rodando", progresso: 0.3, etapas: [] }, { aoCancelar: undefined })).not.toContain("data-rodape-cancelar");
+  });
+
+  it("pronto, erro e cancelada não têm botão de cancelar", () => {
+    expect(prog({ estado: "ok", progresso: 1, etapas: [], resultado: RESULTADO })).not.toContain("data-rodape-cancelar");
+    expect(prog({ estado: "erro", erro: "x", etapas: [] })).not.toContain("data-rodape-cancelar");
+    expect(prog({ estado: "cancelada", etapas: [] })).not.toContain("data-rodape-cancelar");
+  });
+
+  it("cancelada: título próprio, o que ficou pronto e Fechar; sem barra de progresso", () => {
+    const h = prog({ estado: "cancelada", etapas: [], mensagem: "Cancelado na parte 2 de 3",
+      lote: { atual: 2, total: 3, feitos: [{ parte: 1, arquivo: "v-parte-1.mp4" }] } });
+    expect(h).toContain("EXPORTAÇÃO CANCELADA");
+    expect(h).toContain("data-cancelada");
+    expect(h).toContain("Cancelado na parte 2 de 3");
+    expect(h).toContain("v-parte-1.mp4");
+    expect(h).toContain("Abrir pasta");
+    expect(h).toContain("Fechar");
+    expect(h).not.toContain("PREPARANDO SEU VÍDEO");
+  });
+
+  it("cancelada sem nada pronto: sem 'Abrir pasta' e sem lista", () => {
+    const h = prog({ estado: "cancelada", etapas: [] });
+    expect(h).not.toContain("Abrir pasta");
+    expect(h).not.toContain("data-lote-feitas");
+    expect(h).toContain("A exportação foi cancelada.");
+  });
+});

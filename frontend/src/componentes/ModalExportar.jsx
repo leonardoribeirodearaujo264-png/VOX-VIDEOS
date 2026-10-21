@@ -245,7 +245,7 @@ export function textoContador(tarefa, agora) {
   return partes.join(" · ");
 }
 
-export function ModalProgresso({ tarefa, projeto, versao, aoFechar, aoAbrirPasta, aoNova }) {
+export function ModalProgresso({ tarefa, projeto, versao, aoFechar, aoAbrirPasta, aoNova, aoCancelar }) {
   // o anti-cache e fixado quando o render termina: calculado no corpo do
   // render, mudaria a cada repintura e o <video> recarregaria sem parar
   const [selo, setSelo] = useState(0);
@@ -253,7 +253,9 @@ export function ModalProgresso({ tarefa, projeto, versao, aoFechar, aoAbrirPasta
     if (tarefa?.estado === "ok") setSelo(Date.now());
   }, [tarefa?.estado]);
   const pronto = tarefa?.estado === "ok";
+  const cancelada = tarefa?.estado === "cancelada";
   const erro = tarefa?.estado === "erro";
+  const [cancelando, setCancelando] = useState(false);
   const pct = Math.round((tarefa?.progresso || 0) * 100);
   const [agora, setAgora] = useState(() => Date.now() / 1000);
   const rodando = tarefa?.estado === "rodando";
@@ -278,11 +280,11 @@ export function ModalProgresso({ tarefa, projeto, versao, aoFechar, aoAbrirPasta
   };
 
   return (
-    <Fundo aoFechar={pronto || erro ? aoFechar : null}>
+    <Fundo aoFechar={pronto || erro || cancelada ? aoFechar : null}>
       <h2 className="mb-4 shrink-0 text-[13px] font-semibold tracking-wide text-zinc-100">
-        {erro ? "NÃO FOI POSSÍVEL GERAR" : pronto ? "VÍDEO PRONTO" : "PREPARANDO SEU VÍDEO"}
+        {cancelada ? "EXPORTAÇÃO CANCELADA" : erro ? "NÃO FOI POSSÍVEL GERAR" : pronto ? "VÍDEO PRONTO" : "PREPARANDO SEU VÍDEO"}
       </h2>
-      {!pronto && !erro && (
+      {!pronto && !erro && !cancelada && (
         <p className="-mt-2 mb-3 text-[12px] font-medium text-emerald-300" data-titulo-exportar>
           {tituloExportando(versao || tarefa?.resultado?.versao, projeto)}
           {tarefa?.lote ? ` · ${rotuloDoLote(tarefa.lote)}` : ""}
@@ -292,7 +294,23 @@ export function ModalProgresso({ tarefa, projeto, versao, aoFechar, aoAbrirPasta
       {/* o meio rola se precisar; o rodapé com os botões fica sempre à vista */}
       <div className="min-h-0 flex-1 overflow-y-auto" data-corpo-exportar>
         {/* pronto, as etapas (todas ok) só tomariam o lugar do vídeo */}
-        {!pronto && (
+        {cancelada && (
+          <div data-cancelada>
+            <p className="text-[12px] text-zinc-300">{tarefa?.mensagem || "A exportação foi cancelada."}</p>
+            <p className="mt-1 text-[11px] text-zinc-500">O arquivo que estava sendo gerado foi apagado.</p>
+            {!!tarefa?.lote?.feitos?.length && (
+              <div className="mt-3" data-lote-feitas>
+                <p className="mb-1 text-[11px] text-emerald-300">Já estavam prontas (ficam na pasta de renders):</p>
+                <ul className="space-y-1">
+                  {tarefa.lote.feitos.map((f) => (
+                    <li key={f.parte} className="truncate font-mono text-[11px] text-zinc-400" title={f.arquivo}>{f.arquivo}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
+        {!pronto && !cancelada && (
           <ul className="space-y-1.5">
             {(tarefa?.etapas || []).map((e, i) => (
               <li key={i} className="flex items-center gap-2 text-[11px]">
@@ -314,7 +332,7 @@ export function ModalProgresso({ tarefa, projeto, versao, aoFechar, aoAbrirPasta
           </ul>
         )}
 
-        {!pronto && !erro && (
+        {!pronto && !erro && !cancelada && (
           <div className="mt-4">
             <div className="h-1.5 overflow-hidden rounded-full bg-zinc-800">
               <div className="h-full rounded-full bg-emerald-400 transition-all duration-300"
@@ -421,9 +439,22 @@ export function ModalProgresso({ tarefa, projeto, versao, aoFechar, aoAbrirPasta
         </div>
       )}
 
-      {erro && (
-        <div className="sticky bottom-0 mt-4 flex shrink-0 justify-end bg-zinc-900" data-rodape-exportar>
+      {(erro || cancelada) && (
+        <div className="sticky bottom-0 mt-4 flex shrink-0 justify-end gap-2 bg-zinc-900" data-rodape-exportar>
+          {cancelada && !!tarefa?.lote?.feitos?.length && (
+            <Botao variante="fantasma" icone={Ic.Pasta} onClick={aoAbrirPasta}>Abrir pasta</Botao>
+          )}
           <Botao variante="normal" onClick={aoFechar}>Fechar</Botao>
+        </div>
+      )}
+
+      {/* so enquanto roda: para a tarefa (e o lote, se houver) e apaga o arquivo pela metade */}
+      {!pronto && !erro && !cancelada && aoCancelar && (
+        <div className="sticky bottom-0 mt-4 flex shrink-0 justify-end bg-zinc-900" data-rodape-cancelar>
+          <Botao variante="fantasma" disabled={cancelando}
+            onClick={() => { setCancelando(true); aoCancelar(tarefa); }}>
+            {cancelando ? "Cancelando…" : tarefa?.lote ? "Cancelar o lote" : "Cancelar"}
+          </Botao>
         </div>
       )}
     </Fundo>
