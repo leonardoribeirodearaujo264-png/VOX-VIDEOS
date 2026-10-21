@@ -120,6 +120,25 @@ export function fonteParaSaida(t, cortes, duracao) {
   return null;                          // depois do último trecho
 }
 
+/**
+ * Os trechos mantidos que caem dentro de [ini, fim], em tempo da FONTE, sem
+ * mudar o que o corte já decidiu: é o que uma parte da série exporta. Um
+ * intervalo vazio, invertido ou todo dentro de um buraco devolve [] (quem
+ * chama recusa a parte). Gêmeo de `recortar` em motor/tempo.py.
+ */
+export function recortar(cortes, duracao, ini, fim) {
+  const a0 = Number(ini) || 0;
+  const b0 = Number(fim) || 0;
+  if (b0 - a0 <= EPS) return [];
+  const fora = [];
+  for (const [a, b] of trechos(cortes, duracao)) {
+    const x = Math.max(a, a0);
+    const y = Math.min(b, b0);
+    if (y - x > EPS) fora.push([arred(x), arred(y)]);
+  }
+  return fora;
+}
+
 /** Instante da saída -> instante da fonte. Preso dentro do vídeo. */
 export function saidaParaFonte(t, cortes, duracao) {
   const tt = Math.max(0, Number(t) || 0);

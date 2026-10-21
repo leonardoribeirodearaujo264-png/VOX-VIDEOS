@@ -139,6 +139,24 @@ def duracao_saida(cortes, duracao: float) -> float:
     return round(sum(b - a for a, b in trechos(cortes, duracao)), 6)
 
 
+def recortar(cortes, duracao: float, ini: float, fim: float) -> list[list[float]]:
+    """Os trechos mantidos que caem dentro de [ini, fim], em tempo da FONTE.
+
+    Nao muda o que o corte ja decidiu: e o que uma parte da serie exporta.
+    Intervalo vazio, invertido ou todo dentro de um buraco devolve [] (quem
+    chama recusa a parte). Gemeo de `recortar` em frontend/src/tempo.js.
+    """
+    ini, fim = float(ini or 0.0), float(fim or 0.0)
+    if fim - ini <= EPS:
+        return []
+    fora = []
+    for a, b in trechos(cortes, duracao):
+        x, y = max(a, ini), min(b, fim)
+        if y - x > EPS:
+            fora.append([round(x, 6), round(y, 6)])
+    return fora
+
+
 def fonte_para_saida(t: float, cortes, duracao: float):
     """Instante da fonte -> instante da saida. None se o trecho foi removido."""
     acumulado = 0.0

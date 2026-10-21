@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  acabou, dentro, duracaoSaida, fonteParaSaida, proximoSalto, quantizar,
+  acabou, dentro, duracaoSaida, fonteParaSaida, proximoSalto, quantizar, recortar,
   quantizarCortes, saidaParaFonte, trechos, ultimoQuadro,
 } from "./tempo.js";
 
@@ -175,5 +175,35 @@ describe("arredondamento", () => {
     for (const [cru, esperado] of CASOS.arredondamento.entradas) {
       expect(Math.round(cru), String(cru)).toBe(esperado);
     }
+  });
+});
+
+describe("recortar: os trechos mantidos dentro de [ini, fim] (a parte de uma série)", () => {
+  for (const c of CASOS.recortes.filter((x) => x.nome)) {
+    it(c.nome, () => {
+      const r = recortar(c.cortes, c.duracao, c.ini, c.fim);
+      expect(r).toHaveLength(c.esperado.length);
+      r.forEach(([a, b], i) => {
+        expect(a).toBeCloseTo(c.esperado[i][0], 4);
+        expect(b).toBeCloseTo(c.esperado[i][1], 4);
+      });
+    });
+  }
+
+  it("a soma dos recortes de todas as partes é a duração de saída inteira", () => {
+    const cortes = [[0, 10], [14, 25], [28, 35.36]];
+    const limites = [0, 14.31, 28.66, 35.36];
+    let soma = 0;
+    for (let i = 0; i < limites.length - 1; i++) {
+      for (const [a, b] of recortar(cortes, 35.36, limites[i], limites[i + 1])) soma += b - a;
+    }
+    expect(soma).toBeCloseTo(duracaoSaida(cortes, 35.36), 4);
+  });
+
+  it("não altera a lista de cortes recebida", () => {
+    const cortes = [{ id: "a", inicio: 0, fim: 10, ativo: true }];
+    const copia = JSON.parse(JSON.stringify(cortes));
+    recortar(cortes, 20, 2, 8);
+    expect(cortes).toEqual(copia);
   });
 });
