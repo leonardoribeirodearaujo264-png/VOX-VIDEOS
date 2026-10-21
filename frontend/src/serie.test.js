@@ -204,3 +204,12 @@ describe("adicionarPonto / removerPonto (puros)", () => {
     expect(removerPonto(s, 9).pontos).toEqual([14.3, 28.6]);                 // parte inexistente: nada
   });
 });
+
+describe("serie malformada vinda do project.json", () => {
+  it("pontos que não são lista não derrubam: viram série vazia", () => {
+    for (const pontos of ["14.3", { length: 2 }, null, 7]) {
+      const p = partesDaSerie({ serie: { pontos }, cortes: [], dur: DUR });
+      expect(p).toHaveLength(1);
+    }
+  });
+});

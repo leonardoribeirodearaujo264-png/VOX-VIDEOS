@@ -7,20 +7,21 @@ const rodar = (eventos, e0 = estadoInicial()) => eventos.reduce(aplicarEvento, e
 
 describe("aplicarEvento", () => {
   it("começa conectando, sem nada", () => {
-    expect(estadoInicial()).toMatchObject({ fase: "conectando", passos: [], versoes: 0, pedido: null });
+    expect(estadoInicial()).toMatchObject({ fase: "conectando", passos: [], versoes: 0 });
   });
 
   it("sem rodada (fim com sem_rodada) vira 'vazio', não 'terminou'", () => {
     expect(rodar([{ tipo: "fim", uso: null, versoes: [], sem_rodada: true }]).fase).toBe("vazio");
   });
 
-  it("reconectado liga o ao vivo com o pedido; etapa troca o rótulo; passos acumulam", () => {
+  it("reconectado liga o ao vivo; etapa não vaza o rótulo do operador; passos acumulam", () => {
     const s = rodar([
-      { tipo: "reconectado", pedido: "  corta os\n silêncios ", desde: 3 },
-      { tipo: "etapa", rotulo: "Ouvindo a fala" },
+      { tipo: "reconectado", pedido: "texto cru da operadora", desde: 3 },
+      { tipo: "etapa", rotulo: "rodando: ffmpeg -i C:\\Users\\leona\\x.mov" },
       { tipo: "passo", texto: "Cortei 4 pausas" },
     ]);
-    expect(s).toMatchObject({ fase: "ao-vivo", pedido: "corta os silêncios", rotulo: "Ouvindo a fala" });
+    expect(s.fase).toBe("ao-vivo");
+    expect(JSON.stringify(s)).not.toMatch(/ffmpeg|leona|operadora/);
     expect(s.passos).toEqual(["Cortei 4 pausas"]);
   });
 
@@ -32,15 +33,31 @@ describe("aplicarEvento", () => {
     expect(rodar([{ tipo: "passo", texto: "igual" }, { tipo: "passo", texto: "igual" }]).passos).toEqual(["igual"]);
   });
 
-  it("versão entregue conta e aparece como passo", () => {
-    const s = rodar([{ tipo: "versao", texto: "Versão 1 pronta", versao: "v1", arquivo: "x.mp4" }]);
+  it("versão entregue conta e aparece como passo com texto próprio", () => {
+    const s = rodar([{ tipo: "versao", texto: "qualquer coisa interna", versao: "v1", arquivo: "x.mp4" }]);
     expect(s.versoes).toBe(1);
     expect(s.passos).toEqual(["Versão 1 pronta"]);
   });
 
-  it("fim com versões: terminou; cancelado: cancelado", () => {
+  it("fim com versões: terminou; cancelado seguido de fim (como o servidor manda): continua cancelado", () => {
     expect(rodar([{ tipo: "versao", texto: "v1" }, { tipo: "fim", uso: { usd: 0.3 }, versoes: [] }]).fase).toBe("terminou");
-    expect(rodar([{ tipo: "etapa", rotulo: "x" }, { tipo: "cancelado" }]).fase).toBe("cancelado");
+    expect(rodar([{ tipo: "etapa" }, { tipo: "cancelado" }, { tipo: "fim", versoes: [] }]).fase).toBe("cancelado");
+  });
+
+  it("erro sem nenhuma versão entregue: falhou, sem expor o texto do erro", () => {
+    const s = rodar([{ tipo: "etapa" }, { tipo: "erro", texto: "chave inválida sk-ant-123" }, { tipo: "fim", versoes: [] }]);
+    expect(s.fase).toBe("falhou");
+    expect(JSON.stringify(s)).not.toMatch(/sk-ant|chave/);
+    expect(tituloDaFase(s)).toBe("A edição não terminou");
+    // com versão já entregue o erro não derruba o resultado
+    expect(rodar([{ tipo: "versao" }, { tipo: "erro", texto: "x" }, { tipo: "fim", versoes: [] }]).fase).toBe("terminou");
+  });
+
+  it("sondar depois do fim (sem_rodada) não apaga o resultado; reconectado começa outra edição", () => {
+    const fim = rodar([{ tipo: "versao" }, { tipo: "fim", versoes: [] }]);
+    expect(aplicarEvento(fim, { tipo: "fim", sem_rodada: true }).fase).toBe("terminou");
+    expect(aplicarEvento(fim, { tipo: "reconectado", pedido: "outro" }).fase).toBe("ao-vivo");
+    expect(aplicarEvento(fim, { tipo: "reconectado", pedido: "outro" }).passos).toEqual([]);
   });
 
   it("NÃO vaza o que é interno: quadro, texto corrido, erro técnico, uso e custo ficam de fora", () => {
@@ -62,21 +79,17 @@ describe("aplicarEvento", () => {
     expect(aplicarEvento(s, { tipo: "coisa-nova" })).toBe(s);
   });
 
-  it("rótulo vazio não apaga o que já estava na tela", () => {
-    const s = rodar([{ tipo: "etapa", rotulo: "Cortando" }, { tipo: "etapa", rotulo: "   " }]);
-    expect(s.rotulo).toBe("Cortando");
-  });
 });
 
 describe("conexão", () => {
-  it("cair no meio da edição vira 'caiu' e pede reconexão; depois do fim, não", () => {
+  it("cair no meio da edição vira 'caiu' e pede reconexão; depois do fim a sondagem continua sem mudar a tela", () => {
     const meio = rodar([{ tipo: "reconectado", pedido: "p" }]);
     expect(aoPerderConexao(meio).fase).toBe("caiu");
     expect(deveReconectar("caiu")).toBe(true);
     const fim = rodar([{ tipo: "reconectado", pedido: "p" }, { tipo: "fim", versoes: [] }]);
     expect(aoPerderConexao(fim).fase).toBe("terminou");
-    expect(deveReconectar("terminou")).toBe(false);
-    expect(deveReconectar("cancelado")).toBe(false);
+    expect(deveReconectar("terminou")).toBe(true);
+    expect(deveReconectar("cancelado")).toBe(true);
   });
 
   it("'vazio' continua tentando (a edição pode começar a qualquer momento)", () => {
@@ -89,8 +102,7 @@ describe("conexão", () => {
 
 describe("tituloDaFase / aviso", () => {
   it("frases para o cliente", () => {
-    expect(tituloDaFase({ fase: "ao-vivo", rotulo: "Cortando pausas" })).toBe("Cortando pausas");
-    expect(tituloDaFase({ fase: "ao-vivo", rotulo: null })).toBe("Editando o seu vídeo");
+    expect(tituloDaFase({ fase: "ao-vivo", rotulo: "rodando: algo interno" })).toBe("Editando o seu vídeo");
     expect(tituloDaFase({ fase: "terminou", versoes: 1 })).toMatch(/proposta/);
     expect(tituloDaFase({ fase: "vazio" })).toMatch(/Aguardando/);
     expect(tituloDaFase({ fase: "caiu" })).toMatch(/Reconectando/);
@@ -98,5 +110,12 @@ describe("tituloDaFase / aviso", () => {
 
   it("o aviso de prévia está escrito como combinado", () => {
     expect(AVISO_PREVIA).toBe("Prévia: ainda não é a versão final");
+  });
+});
+
+describe("passos com caminho de arquivo", () => {
+  it("um passo que cita caminho do Windows é descartado mesmo sem prefixo de ferramenta", () => {
+    const s = rodar([{ tipo: "passo", texto: "Salvei em C:\Users\leona\projeto" }, { tipo: "passo", texto: "Cortei pausas" }]);
+    expect(s.passos).toEqual(["Cortei pausas"]);
   });
 });

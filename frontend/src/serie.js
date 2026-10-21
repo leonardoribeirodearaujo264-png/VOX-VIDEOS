@@ -22,7 +22,7 @@ const um = (s) => s.toFixed(1).replace(".", ",");
 
 /** Ordenados, sem repetir (a menos de EPS), só números finitos. */
 function normalizar(pontos) {
-  const v = (pontos || []).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
+  const v = (Array.isArray(pontos) ? pontos : []).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
   return v.filter((p, i) => i === 0 || p - v[i - 1] > EPS);
 }
 

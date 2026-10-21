@@ -931,6 +931,7 @@ export default function App() {
     const k = (e) => {
       // regra firme: com o foco num campo de texto, NENHUM atalho dispara
       if (digitando(e)) return;
+      if (modal === "apresentacao") return;   // tela só de leitura: nenhum atalho de edição por baixo
       const ctrl = e.ctrlKey || e.metaKey;
       if (ctrl && e.key.toLowerCase() === "s") { e.preventDefault(); gravar(projeto); return; }
       if (ctrl && e.key.toLowerCase() === "z") {

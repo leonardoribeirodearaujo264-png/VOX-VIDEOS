@@ -6,13 +6,14 @@ import {
   AVISO_PREVIA, ESPERA_RECONEXAO_MS, aoPerderConexao, aplicarEvento, deveReconectar, estadoInicial, tituloDaFase,
 } from "../apresentacao.js";
 
-const CHAVE_CLIENTE = "vox.apresentacao.cliente";
-const lerCliente = () => { try { return localStorage.getItem(CHAVE_CLIENTE) || ""; } catch { return ""; } };
-const gravarCliente = (n) => { try { localStorage.setItem(CHAVE_CLIENTE, n); } catch { /* navegador sem armazenamento */ } };
+// uma chave por projeto: o nome de um cliente não aparece na apresentação de outro
+const chaveCliente = (pid) => `vox.apresentacao.cliente.${pid}`;
+const lerCliente = (pid) => { try { return localStorage.getItem(chaveCliente(pid)) || ""; } catch { return ""; } };
+const gravarCliente = (pid, n) => { try { localStorage.setItem(chaveCliente(pid), n); } catch { /* navegador sem armazenamento */ } };
 
 /** Acompanha a edição da IA em /agente/ao-vivo. Conexão própria, separada do
  *  painel "Editar com IA": fechar a apresentação não para a rodada. */
-function useEdicaoAoVivo(pid, tentativa) {
+function useEdicaoAoVivo(pid) {
   const [estado, setEstado] = useState(estadoInicial);
   const atual = useRef(estado);
   useEffect(() => {
@@ -46,20 +47,18 @@ function useEdicaoAoVivo(pid, tentativa) {
     mudar(() => estadoInicial());
     ouvir();
     return () => { ctl.abort(); clearTimeout(timer); };
-  }, [pid, tentativa]);
+  }, [pid]);
   return estado;
 }
 
 /** Tela cheia para mostrar ao cliente a edição acontecendo. Só leitura: não
  *  tem nenhum botão que altere o projeto. `resumo` vem de `resumirProjeto`. */
 export default function Apresentacao({ projeto, resumo, aoFechar }) {
-  const [tentativa, setTentativa] = useState(0);
-  const [cliente, setCliente] = useState(lerCliente);
-  const estado = useEdicaoAoVivo(projeto?.id, tentativa);
+  const [cliente, setCliente] = useState(() => lerCliente(projeto?.id));
+  const estado = useEdicaoAoVivo(projeto?.id);
   const fechar = useRef(null);
   useEffect(() => { fechar.current?.focus(); }, []);
 
-  const final = estado.fase === "terminou" || estado.fase === "cancelado";
   const viva = estado.fase === "ao-vivo" || estado.fase === "conectando" || estado.fase === "caiu";
 
   return (
@@ -72,7 +71,7 @@ export default function Apresentacao({ projeto, resumo, aoFechar }) {
         <label className="ml-2 flex min-w-0 items-center gap-2 text-[12px] text-zinc-500">
           <span className="shrink-0">Cliente</span>
           <input value={cliente} maxLength={60} placeholder="nome (opcional)"
-            onChange={(e) => { setCliente(e.target.value); gravarCliente(e.target.value); }}
+            onChange={(e) => { setCliente(e.target.value); gravarCliente(projeto?.id, e.target.value); }}
             className="w-44 min-w-0 rounded-r1 border border-zinc-800 bg-zinc-900 px-2 py-1 text-zinc-200 placeholder:text-zinc-600 focus:border-emerald-600 focus:outline-none" />
         </label>
         <div className="flex-1" />
@@ -89,7 +88,6 @@ export default function Apresentacao({ projeto, resumo, aoFechar }) {
             {viva && <span aria-hidden className="h-3 w-3 shrink-0 animate-pulse rounded-full bg-emerald-400" />}
             {tituloDaFase(estado)}
           </h2>
-          {estado.pedido && <p className="mt-2 text-[14px] text-zinc-400">Pedido: {estado.pedido}</p>}
           {estado.fase === "vazio" && (
             <p className="mt-2 text-[14px] text-zinc-500">Nenhuma edição está rodando agora. Quando ela começar, aparece aqui sozinha.</p>
           )}
@@ -123,14 +121,6 @@ export default function Apresentacao({ projeto, resumo, aoFechar }) {
           </dl>
         )}
 
-        {final && (
-          <div>
-            <button type="button" onClick={() => setTentativa((n) => n + 1)}
-              className="rounded-r1 border border-zinc-700 px-3 py-1.5 text-[12px] text-zinc-300 hover:bg-zinc-800">
-              Acompanhar uma nova edição
-            </button>
-          </div>
-        )}
       </main>
     </div>
   );
