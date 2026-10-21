@@ -33,6 +33,7 @@ import GavetaIA from "./componentes/GavetaIA.jsx";
 import { BarraModoMao, BarraVersoes, PlayerVersao, TimelineVersao, prepararModoMao, sairDoModoMao } from "./componentes/VersaoIA.jsx";
 import PainelPropriedades from "./componentes/PainelPropriedades.jsx";
 import Apresentacao from "./componentes/Apresentacao.jsx";
+import DialogoParte from "./componentes/DialogoParte.jsx";
 import { resumirProjeto } from "./resumoProjeto.js";
 import { caixaLegenda, encaixar as encaixarCamada, uniao as uniaoRosto } from "./arranjo.js";
 import { ModalExportar, ModalProgresso, escolherExportacao } from "./componentes/ModalExportar.jsx";
@@ -931,7 +932,7 @@ export default function App() {
     const k = (e) => {
       // regra firme: com o foco num campo de texto, NENHUM atalho dispara
       if (digitando(e)) return;
-      if (modal === "apresentacao") return;   // tela só de leitura: nenhum atalho de edição por baixo
+      if (modal === "apresentacao" || modal === "parte") return;   // nenhum atalho de edição por baixo destas telas
       const ctrl = e.ctrlKey || e.metaKey;
       if (ctrl && e.key.toLowerCase() === "s") { e.preventDefault(); gravar(projeto); return; }
       if (ctrl && e.key.toLowerCase() === "z") {
@@ -1564,6 +1565,7 @@ export default function App() {
                   selecao={selecao} aoSelecionar={setSelecao} ops={ops}
                   api={api} trilhas={trilhasVivas} aoMudarTrilhas={(t) => mudar({ trilhas: t })}
                   aoMudarAudio={(patch) => mudar(patch)}
+                  aoAdicionarParte={() => setModal("parte")}
                   aoSoltar={soltarItem}
                   aoMais={(t) => { setTempoAtual(t); setBiblioteca("motion"); }}
                   menu={{
@@ -1632,6 +1634,10 @@ export default function App() {
             aoMudar={setConfigIA}
             aoAtivacao={(a) => { setModal(null); setAtivacao(a); }} />
         </div>
+      )}
+      {modal === "parte" && projeto && (
+        <DialogoParte projeto={projeto} palavras={palavras} tempoAtual={tempoAtual}
+          aoAplicar={(serie) => mudar({ serie })} aoFechar={() => setModal(null)} />
       )}
       {modal === "apresentacao" && projeto && (
         <Apresentacao projeto={projeto} resumo={resumo} aoFechar={() => setModal(null)} />

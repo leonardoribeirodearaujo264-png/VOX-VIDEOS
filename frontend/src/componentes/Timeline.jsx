@@ -113,6 +113,8 @@ export default function Timeline({
   selecao, aoSelecionar, ops, menu, api, trilhas, aoMudarTrilhas, aoSoltar, aoMais,
   // aoMudarAudio({audio_trechos, trilhas}): patch da trilha A1 desvinculada
   aoMudarAudio,
+  // abre o diálogo "Adicionar parte n" (sem a prop, o botão não aparece)
+  aoAdicionarParte,
 }) {
   const faixa = useRef(null);
   const [larg, setLarg] = useState(900);
@@ -485,6 +487,14 @@ export default function Timeline({
           className="rounded-r1 border border-zinc-700 bg-zinc-800/70 px-2 py-1
             text-[11px] text-zinc-300 transition hover:bg-zinc-700
             disabled:opacity-30">Fim aqui</button>
+        {aoAdicionarParte && (
+          <button onClick={aoAdicionarParte} data-adicionar-parte
+            title="Divide o vídeo em partes (PARTE 1, PARTE 2...) dentro da mesma edição"
+            className="rounded-r1 border border-pink-800/70 bg-pink-950/30 px-2 py-1
+              text-[11px] text-pink-200 transition hover:bg-pink-900/40">
+            + Parte {Math.max(partesSerie.length, 1) + 1}
+          </button>
+        )}
         {cortes.length > 0 && (
           <button onClick={() => { aoMudarCortes([]); aoSelecionar(null); }} disabled={v1Travada}
             title="Volta o vídeo inteiro, sem cortes"
