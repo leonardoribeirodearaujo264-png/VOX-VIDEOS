@@ -35,6 +35,7 @@ import PainelPropriedades from "./componentes/PainelPropriedades.jsx";
 import Apresentacao from "./componentes/Apresentacao.jsx";
 import DialogoParte from "./componentes/DialogoParte.jsx";
 import { exportarPartes } from "./loteDePartes.js";
+import { avisoDosSelos, proximaConsulta } from "./previaDosSelos.js";
 import { partesDaSerie } from "./serie.js";
 import { resumirProjeto } from "./resumoProjeto.js";
 import { caixaLegenda, encaixar as encaixarCamada, uniao as uniaoRosto } from "./arranjo.js";
@@ -541,6 +542,35 @@ export default function App() {
     ...m,
     url: m.arquivo && m.estado === "ok" ? api.arquivo(projeto.id, "midia", m.arquivo) : null,
   })), [projeto?.motion, projeto?.id]);
+
+  // selos da serie (PARTE n / Continua) na previa: o servidor devolve o estado de cada WebM (o
+  // mesmo que a exportacao compoe) e a tela pergunta de novo enquanto algum renderiza. So
+  // pergunta com o projeto salvo: o servidor calcula pelo que esta no disco.
+  const [selosPrevia, setSelosPrevia] = useState([]);
+  const chaveSelos = JSON.stringify([projeto?.id, projeto?.serie, (projeto?.cortes || []).map((c) => [c.inicio, c.fim, c.ativo])]);
+  useEffect(() => {
+    const id = projeto?.id;
+    if (!id || !projeto?.serie?.pontos?.length) { setSelosPrevia([]); return undefined; }
+    if (sujo || salvando) return undefined;
+    let vivo = true, timer = null, tentativasRosto = 0;
+    const buscar = async () => {
+      try {
+        const d = await api.selos(id);
+        if (!vivo) return;
+        setSelosPrevia(d.selos || []);
+        const espera = proximaConsulta(d, tentativasRosto);
+        if (d.rosto_pendente) tentativasRosto += 1;
+        if (espera) timer = setTimeout(buscar, espera);
+      } catch { /* sem o selo na previa: a exportacao nao depende disto */ }
+    };
+    timer = setTimeout(buscar, 300);
+    return () => { vivo = false; clearTimeout(timer); };
+  }, [chaveSelos, sujo, salvando]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const selosVivos = useMemo(() => selosPrevia.map((s) => ({
+    ...s, url: s.arquivo ? api.arquivo(projeto?.id, "midia", s.arquivo) : null,
+  })), [selosPrevia, projeto?.id]);
+  const avisoSelos = avisoDosSelos(selosPrevia);
+  useEffect(() => { if (avisoSelos) avisar(avisoSelos, "erro"); }, [avisoSelos, avisar]);
 
   // Enquanto houver motion na fila ou renderizando, pergunta ao backend a
   // cada 2 s e atualiza SO o campo `motion` -- sem historico e sem salvar,
@@ -1529,6 +1559,7 @@ export default function App() {
                       elementos={elOcultos ? [] : (projeto.elementos || [])} elEspiado={elEspiado}
                       elementos3d={elOcultos ? [] : tresDVivos}
                       motion={elOcultos ? [] : motionVivo}
+                      selos={selosVivos}
                       aoMudar3d={mudar3d} aoMudarMotion={mudarMotion}
                       rosto={rosto} mostrarRosto={mostrarRosto} aoMostrarRosto={() => setMostrarRosto((v) => !v)}
                       aoMudarElemento={mudarElemento}

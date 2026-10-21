@@ -254,3 +254,55 @@ def test_a_janela_do_selo_decide_qual_rosto_conta():
     its = {i["id"]: i for i in selos.itens(projeto(), rosto=tr)}
     assert its["selo-parte-1"]["y"] == 0.14                                    # 0-3 s: rosto baixo, fica
     assert its["selo-parte-2"]["y"] < 0.14                                     # 14,3-17,3 s: sobe
+
+
+# ------------------------------------------------------------ previa do player ----
+def _previa(tmp_path, its, *, situacao=lambda mid: None, disponivel=True, existentes=()):
+    enfileirados = []
+    for nome in existentes:
+        (tmp_path / "midia").mkdir(exist_ok=True)
+        (tmp_path / "midia" / nome).write_bytes(b"webm")
+    r = selos.para_previa(its, tmp_path, "p1", nome_do_arquivo=lambda pr: "t_%s.webm" % pr["texto"].replace("*", "").replace(" ", "_"),
+                          situacao=situacao, enfileirar=lambda mid, it, destino: enfileirados.append((mid, it["id"], destino.name)),
+                          disponivel=disponivel)
+    return r, enfileirados
+
+
+def test_previa_arquivo_pronto_vira_ok_sem_enfileirar(tmp_path):
+    its = selos.itens(projeto())
+    r, fila = _previa(tmp_path, its, existentes=["t_PARTE_1.webm", "t_PARTE_2.webm", "t_Continua_na_parte_2.webm"])
+    assert {x["estado"] for x in r} == {"ok"} and fila == []
+    assert all(x["arquivo"] and x["props"] for x in r)
+    assert {x["id"] for x in r} == {"selo-parte-1", "selo-parte-2", "selo-continua-1"}
+
+
+def test_previa_sem_arquivo_entra_na_fila_uma_vez(tmp_path):
+    its = selos.itens(projeto())
+    estado = {}
+    r, fila = _previa(tmp_path, its, situacao=lambda mid: estado.get(mid))
+    assert {x["estado"] for x in r} == {"fila"} and len(fila) == 3
+    assert fila[0][0] == "selo:p1:t_PARTE_1.webm" and all(x["arquivo"] is None for x in r)
+    # a tela pergunta de novo com a fila ja sabendo deles: nao enfileira outra vez
+    for mid, _, _ in fila:
+        estado[mid] = {"estado": "renderizando"}
+    r2, fila2 = _previa(tmp_path, its, situacao=lambda mid: estado.get(mid))
+    assert {x["estado"] for x in r2} == {"renderizando"} and fila2 == []
+
+
+def test_previa_render_que_falhou_mostra_o_erro_e_nao_repete(tmp_path):
+    its = selos.itens(projeto())
+    r, fila = _previa(tmp_path, its, situacao=lambda mid: {"estado": "falhou", "erro": "chrome caiu"})
+    assert {x["estado"] for x in r} == {"falhou"} and fila == []
+    assert all(x["erro"] == "chrome caiu" for x in r)
+
+
+def test_previa_sem_remotion_diz_indisponivel(tmp_path):
+    r, fila = _previa(tmp_path, selos.itens(projeto()), disponivel=False)
+    assert {x["estado"] for x in r} == {"indisponivel"} and fila == []
+
+
+def test_previa_arquivo_vazio_nao_conta_como_pronto(tmp_path):
+    (tmp_path / "midia").mkdir()
+    (tmp_path / "midia" / "t_PARTE_1.webm").write_bytes(b"")
+    r, fila = _previa(tmp_path, [i for i in selos.itens(projeto()) if i["id"] == "selo-parte-1"])
+    assert r[0]["estado"] == "fila" and len(fila) == 1

@@ -23,6 +23,7 @@ import { deveRecarregar } from "./AvisoPreparando.jsx";
 import LegendasPremium from "./LegendasPremium.jsx";
 import { FPS_PADRAO } from "../legendaPremium.js";
 import { api } from "../api.js";
+import { selosNaTela, tempoNoSelo } from "../previaDosSelos.js";
 
 const FORMATOS = { "9:16": 9 / 16, "16:9": 16 / 9, "1:1": 1 };
 
@@ -32,7 +33,7 @@ export default function Preview({
   projeto, preset, palavras, urlVideo, aoMudarPreset, aoMudarMarca,
   selecao, aoSelecionar, tempoAtual, aoMudarTempo, tocando, aoTocar,
   fundo, cenas, marca, aoEstadoRecorte, aoTranscrever,
-  elementos, elEspiado, aoMudarElemento, aoApagarSelecao, elementos3d, motion,
+  elementos, elEspiado, aoMudarElemento, aoApagarSelecao, elementos3d, motion, selos,
   aoMudar3d, aoMudarMotion, rosto, mostrarRosto, aoMostrarRosto,
   qualidade, aoMudarQualidade, refazendo, infoProxy, mudo, aoSoltar,
   prontoAte = null, semVideo = "gerando pré-visualização…",
@@ -629,6 +630,14 @@ export default function Preview({
               </div>
             );
           })}
+
+          {/* Selos da serie (PARTE n / Continua): o mesmo WebM que a exportacao compoe. So
+              aparecem; nao se arrastam nem se selecionam (a posicao e automatica). */}
+          {selosNaTela(selos, tempoAtual).map((s) => (
+            <div key={s.id} data-selo-previa={s.id} style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
+              <VideoMotion url={s.url} t={tempoNoSelo(s, tempoAtual, projeto?.cortes, projeto?.video?.duracao || 0)} tocando={tocando} />
+            </div>
+          ))}
 
           {/* Elementos 3D: o poster (quadro do `parado` com o texto na face),
               no lugar e no tamanho em que o ffmpeg compoe os .webm. */}

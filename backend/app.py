@@ -1485,6 +1485,38 @@ def _rosto_ou_nada(pid: str):
         return None
 
 
+@app.get("/api/projetos/{pid}/selos")
+def selos_da_previa(pid: str):
+    """Os selos da serie (PARTE n / Continua) para a previa do player: o MESMO WebM do
+    export, renderizado pela fila do Remotion (e pelo cache) na primeira vez. A tela pergunta de
+    novo enquanto algum estiver em `fila`/`renderizando`. Janelas pelos cortes do projeto."""
+    p = com_padroes(ler(pid))
+    d = proj_dir(pid)
+    ativos = sorted([float(c["inicio"]), float(c["fim"])] for c in (p.get("cortes") or []) if c.get("ativo", True))
+    if not (p.get("serie") or {}).get("pontos"):
+        return {"selos": [], "rosto_pendente": False}
+    # a trilha de rosto so entra se ja estiver calculada (a tela a pede ao abrir o projeto);
+    # calcular aqui poderia segurar esta resposta por minutos num video longo
+    pronta = cache_rosto(pid).exists()
+    try:
+        itens_ = selos.itens(p, cortes=ativos, rosto=_rosto_ou_nada(pid) if pronta else None)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    licenca = None
+    try:
+        licenca = cofre.chave_remotion()
+    except Exception:  # noqa: BLE001 - sem chave o Remotion renderiza igual
+        pass
+
+    def enfileirar(mid, it, destino):
+        remotion.FILA.enfileirar(pid, mid, "titulo", it["props"], destino, licenca)
+
+    saida = selos.para_previa(itens_, d, pid, nome_do_arquivo=lambda pr: remotion.novo_nome("titulo", pr),
+                              situacao=remotion.FILA.situacao, enfileirar=enfileirar,
+                              disponivel=remotion.disponivel())
+    return {"selos": saida, "rosto_pendente": not pronta}
+
+
 @app.get("/api/projetos/{pid}/rosto")
 def rosto_do_projeto(pid: str):
     """A trilha de rosto (5 amostras/s). Calcula na primeira vez (35 s de

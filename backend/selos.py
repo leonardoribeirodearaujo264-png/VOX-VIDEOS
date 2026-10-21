@@ -188,3 +188,36 @@ def preparar(q: dict, pasta, renderizar, licenca=None, cortes=None, parte=None, 
         prontos.append({**it, "arquivo": destino.name, "estado": "ok"})
         caminhos[it["id"]] = destino
     return prontos, caminhos, avisos
+
+
+def para_previa(itens_: list[dict], pasta, pid: str, *, nome_do_arquivo, situacao, enfileirar, disponivel: bool) -> list[dict]:
+    """O estado de cada selo para a PREVIA do player: o mesmo WebM que o export compoe.
+
+    Pronto (arquivo em midia/) -> "ok"; senao entra na fila do Remotion (uma vez) e a tela
+    pergunta de novo. `nome_do_arquivo(props)`, `situacao(mid)` e `enfileirar(mid, it, destino)`
+    sao do chamador (remotion.novo_nome, FILA.situacao e FILA.enfileirar), para este modulo
+    continuar puro e testavel."""
+    from pathlib import Path
+    pasta = Path(pasta)
+    fora = []
+    for it in itens_:
+        arq = nome_do_arquivo(it["props"])
+        destino = pasta / "midia" / arq
+        mid = "selo:%s:%s" % (pid, arq)
+        erro = None
+        if destino.is_file() and destino.stat().st_size > 0:
+            estado = "ok"
+        else:
+            sit = situacao(mid)
+            if sit and sit.get("estado") in ("fila", "renderizando", "falhou"):
+                estado, erro = sit["estado"], sit.get("erro")
+            elif disponivel:
+                enfileirar(mid, it, destino)
+                estado = "fila"
+            else:
+                estado, erro = "indisponivel", "Remotion nao esta instalado"
+        fora.append({"id": it["id"], "t0": it["t0"], "t1": it["t1"], "x": it["x"], "y": it["y"],
+                     "escala": it["escala"], "props": it["props"], "estado": estado,
+                     "arquivo": arq if estado == "ok" else None, "erro": erro,
+                     "aviso": it.get("aviso")})
+    return fora
