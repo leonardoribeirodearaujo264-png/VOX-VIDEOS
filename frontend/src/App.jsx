@@ -32,6 +32,7 @@ import BibliotecaMotion, { useCatalogoMotion } from "./componentes/BibliotecaMot
 import GavetaIA from "./componentes/GavetaIA.jsx";
 import { BarraModoMao, BarraVersoes, PlayerVersao, TimelineVersao, prepararModoMao, sairDoModoMao } from "./componentes/VersaoIA.jsx";
 import PainelPropriedades from "./componentes/PainelPropriedades.jsx";
+import Apresentacao from "./componentes/Apresentacao.jsx";
 import { resumirProjeto } from "./resumoProjeto.js";
 import { caixaLegenda, encaixar as encaixarCamada, uniao as uniaoRosto } from "./arranjo.js";
 import { ModalExportar, ModalProgresso, escolherExportacao } from "./componentes/ModalExportar.jsx";
@@ -940,6 +941,7 @@ export default function App() {
       if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault(); ops.excluir();
       }
+      if (e.key.toLowerCase() === "v" && !ctrl && !modal) { e.preventDefault(); setModal("apresentacao"); return; }
       if (e.key.toLowerCase() === "s" && !ctrl) { e.preventDefault(); ops.dividir(); }
       if (e.key.toLowerCase() === "i" && !ctrl) { e.preventDefault(); ops.definirInicio(); }
       if (e.key.toLowerCase() === "o" && !ctrl) { e.preventDefault(); ops.definirFim(); }
@@ -959,7 +961,7 @@ export default function App() {
     };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
-  }, [projeto, gravar, andarHistorico, ops]);
+  }, [projeto, gravar, andarHistorico, ops, modal]);
   const camadaSelecionadaRef = useRef(false);
   useEffect(() => {
     camadaSelecionadaRef.current = !!selecao && /^(elemento:|3d:|motion:|marca$|legenda$)/.test(selecao);
@@ -1275,6 +1277,7 @@ export default function App() {
         saude, projeto, sujo, salvando, navegavel, andarHistorico, configIA,
         aoSalvar: () => gravar(projeto),
         aoExportar: () => setModal("exportar"),
+        aoApresentar: () => setModal("apresentacao"),
         aoConfigurar: () => setModal("config"),
         aoRenomear: renomear,
         atualizacao,
@@ -1629,6 +1632,9 @@ export default function App() {
             aoAtivacao={(a) => { setModal(null); setAtivacao(a); }} />
         </div>
       )}
+      {modal === "apresentacao" && projeto && (
+        <Apresentacao projeto={projeto} resumo={resumo} aoFechar={() => setModal(null)} />
+      )}
       {modal === "exportar" && (
         <ModalExportar projeto={projeto} capacidades={caps} versao={versaoIA}
           duracaoVersao={versoesIA.find((v) => v.versao === versaoIA)?.duracao ?? edicaoIA?.duracao_saida}
@@ -1722,7 +1728,7 @@ function funde(dst, src) {
 }
 
 export function Cabecalho({ saude, projeto, sujo, salvando, navegavel, andarHistorico,
-  configIA, aoSalvar, aoExportar, aoConfigurar, aoRenomear, atualizacao, gaveta, aoGaveta }) {
+  configIA, aoSalvar, aoExportar, aoApresentar, aoConfigurar, aoRenomear, atualizacao, gaveta, aoGaveta }) {
   const [editandoNome, setEditandoNome] = useState(false);
   const [nome, setNome] = useState("");
   const confirmar = () => {
@@ -1793,6 +1799,7 @@ export function Cabecalho({ saude, projeto, sujo, salvando, navegavel, andarHist
         <Ic.Faisca t={13} />
         Editar com IA
       </button>
+      <IconeBotao icone={Ic.Olho} dica="Apresentar ao cliente (V)" onClick={aoApresentar} disabled={!projeto} />
       <Botao variante="forte" icone={Ic.Exportar} onClick={aoExportar}
         disabled={!projeto} dica="Gera o MP4 final">Exportar</Botao>
       <IconeBotao icone={Ic.Engrenagem}
