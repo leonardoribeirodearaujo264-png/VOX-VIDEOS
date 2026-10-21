@@ -2019,7 +2019,8 @@ def exportar(pid: str, opcoes: dict | None = None):
 
         t.etapa(3, "escrevendo a legenda palavra a palavra")
         ass = motor.ass_do_projeto(q, tr, d / "captions" / "legenda.ass",
-                                   larg, alt, blocos=blocos) if quer_legenda else None
+                                   larg, alt, blocos=blocos,
+                                   na_grade=True) if quer_legenda else None
 
         t.etapa(4, "montando a marca d'água e o tratamento de áudio")
         marca_png = None
@@ -2231,6 +2232,15 @@ def exportar(pid: str, opcoes: dict | None = None):
         if not info["largura"] or info["duracao"] < 0.3:
             raise RuntimeError("o arquivo final saiu inválido")
         motor.exigir_mp4_compativel(saida)
+        # a duracao planejada: os quadros que o select mantem, no fps da fonte
+        # (sem corte, a duracao da fonte). Fora da tolerancia vira aviso escrito.
+        fps_plano = float(q["video"].get("fps") or 30)
+        dur_plano = float(q["video"]["duracao"])
+        esperado_s = (tempo.duracao_saida_em_quadros(blocos, dur_plano, fps_plano) / fps_plano
+                      if blocos else dur_plano)
+        conferencia = motor.conferir_duracao_saida(saida, esperado_s, fps_plano)
+        for c in conferencia:
+            print("[exportar] conferencia: %s" % c, file=sys.stderr, flush=True)
         q = com_padroes(ler(pid))
         q["etapas"]["render"] = True
         q["ultimo_render"] = {"arquivo": "final.mp4", **info,
@@ -2249,11 +2259,12 @@ def exportar(pid: str, opcoes: dict | None = None):
             except Exception as e:  # noqa: BLE001 -- o arquivo exportado ja esta pronto
                 avisos.append("a versão à mão não recebeu o render: %s" % e)
         r = {"arquivo": "final.mp4", **info, "encoder": escolhido,
-             "pasta": str(saida.parent), "avisos": avisos}
+             "pasta": str(saida.parent), "avisos": avisos, "conferencia": conferencia}
         if opcoes.get("_versao"):
             r["versao"] = opcoes["_versao"]
-        if not avisos:
+        if not avisos and not conferencia:
             # so guarda para reaproveitar quando saiu completo (sem motion faltando)
+            # e conferido: arquivo com ressalva nao e devolvido "na hora" da proxima vez
             guardado.write_text(json.dumps({"chave": chave, "resultado": r}, ensure_ascii=False), encoding="utf-8")
         return r
 

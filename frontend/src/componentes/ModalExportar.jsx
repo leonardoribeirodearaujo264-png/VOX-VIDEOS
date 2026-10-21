@@ -336,6 +336,17 @@ export function ModalProgresso({ tarefa, projeto, versao, aoFechar, aoAbrirPasta
                 ))}
               </div>
             )}
+            {!!tarefa.resultado?.conferencia?.length && (
+              <div className="mt-2 rounded-lg border border-amber-900/60 bg-amber-950/30 p-2 text-left" data-conferencia role="alert">
+                <p className="text-[11px] font-semibold text-amber-300">
+                  O arquivo saiu, mas a conferência achou {tarefa.resultado.conferencia.length === 1 ? "uma diferença" : `${tarefa.resultado.conferencia.length} diferenças`}:
+                </p>
+                {tarefa.resultado.conferencia.map((c, k) => (
+                  <p key={k} className="text-[11px] text-amber-200/90">• {c}</p>
+                ))}
+                <p className="mt-1 text-[11px] text-amber-200/70">Assista o vídeo antes de enviar. Se o problema se repetir, exporte de novo.</p>
+              </div>
+            )}
           </>
         )}
       </div>

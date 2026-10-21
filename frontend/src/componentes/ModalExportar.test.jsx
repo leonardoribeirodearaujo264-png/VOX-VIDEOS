@@ -143,6 +143,31 @@ describe("opções de exportação", () => {
   });
 });
 
+describe("conferência do arquivo exportado", () => {
+  const modal = (resultado) => renderToStaticMarkup(
+    <ModalProgresso tarefa={{ estado: "ok", resultado, etapas: [] }}
+      projeto={PROJ} aoFechar={() => {}} aoAbrirPasta={() => {}} aoNova={() => {}} />);
+
+  it("diferença achada aparece escrita, como alerta, com o que fazer", () => {
+    const h = modal({ ...RESULTADO, conferencia: ["o áudio termina 0,40 s antes do vídeo"] });
+    expect(h).toContain("data-conferencia");
+    expect(h).toContain('role="alert"');
+    expect(h).toContain("uma diferença");
+    expect(h).toContain("o áudio termina 0,40 s antes do vídeo");
+    expect(h).toContain("Assista o vídeo antes de enviar");
+  });
+
+  it("várias diferenças são contadas", () => {
+    const h = modal({ ...RESULTADO, conferencia: ["a", "b"] });
+    expect(h).toContain("2 diferenças");
+  });
+
+  it("arquivo que bate não mostra aviso nenhum", () => {
+    expect(modal({ ...RESULTADO, conferencia: [] })).not.toContain("data-conferencia");
+    expect(modal(RESULTADO)).not.toContain("data-conferencia");
+  });
+});
+
 describe("salvar como", () => {
   it("o vídeo pronto tem Salvar como... no rodapé, ao lado de Abrir pasta", () => {
     const h = renderToStaticMarkup(

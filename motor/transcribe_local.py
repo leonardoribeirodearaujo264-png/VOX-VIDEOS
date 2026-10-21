@@ -56,6 +56,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import caminhos  # noqa: E402
+import bordas  # noqa: E402
 
 MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
 
@@ -576,8 +577,33 @@ def transcribe_one(video: Path, edit_dir: Path, language: str | None = "pt",
                   palavras=sum(len(prontos[k].get("words") or [])
                                for k in prontos))
         del modelo
+        # envelope de energia (10 ms) do MESMO WAV que o whisper ouviu, na regua
+        # do video: serve para pôr as bordas das palavras onde a voz de fato
+        # comeca e termina (motor/bordas.py). Sem segunda decodificacao.
+        envelope, erro_envelope = None, None
+        desligado = os.environ.get("VOX_BORDAS_ENERGIA", "1") == "0"
+        if not desligado:
+            try:
+                envelope = bordas.envelope_do_wav(wav)
+            except Exception as e:  # noqa: BLE001 -- sem refinamento, a transcricao crua serve
+                erro_envelope = "%s: %s" % (type(e).__name__, e)
 
     payload = juntar([prontos[i] for i in sorted(prontos)], idioma, prob)
+    if envelope is not None:
+        try:
+            soltas = [dict(w) for w in payload["words"] if w.get("type") == "word"]
+            resumo = bordas.refinar_por_energia(soltas, envelope)
+            # o espacamento e recalculado pelo `juntar`, que tambem apara sobreposicao
+            payload = juntar([{"words": soltas}], idioma, prob)
+            payload["refinado_por_energia"] = resumo
+        except Exception as e:  # noqa: BLE001 -- a transcricao crua continua valendo
+            erro_envelope = "%s: %s" % (type(e).__name__, e)
+    if desligado:
+        payload["refinado_por_energia"] = {"desligado": True}      # escolha, nao falha
+    elif erro_envelope:
+        # nada de falha calada: o motivo fica no arquivo e no log
+        payload["refinado_por_energia"] = {"erro": erro_envelope}
+        print("  aviso: bordas nao refinadas (%s)" % erro_envelope, file=sys.stderr, flush=True)
     tmp_out = out_path.with_suffix(".parte")
     tmp_out.write_text(json.dumps(payload, indent=2, ensure_ascii=False),
                        encoding="utf-8")

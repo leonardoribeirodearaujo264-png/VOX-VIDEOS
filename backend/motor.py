@@ -370,6 +370,63 @@ def exigir_mp4_compativel(caminho: Path) -> None:
                            % ", ".join(ruins))
 
 
+def _s(x: float) -> str:
+    return ("%.2f" % x).replace(".", ",")
+
+
+def avaliar_duracoes(video_s, audio_s, esperado_s, tol_s: float = 0.08,
+                     tol_audio_s: float = 0.12, fps: float | None = None) -> list[str]:
+    """Compara as duracoes do arquivo exportado com o planejado. So a conta.
+
+    `tol_s`: quanto o video pode fugir do planejado (2 quadros a 30 fps ~ 0,07).
+    `tol_audio_s`: folga entre audio e video (o AAC tem ~3 quadros de audio de
+    enchimento no fim). Duracao ausente (sem audio, ffprobe sem o campo) nao
+    gera aviso: nao se acusa o que nao foi medido.
+    """
+    avisos: list[str] = []
+    if video_s is not None and esperado_s is not None and abs(video_s - esperado_s) > tol_s:
+        quadros = " (%d quadros)" % round(abs(video_s - esperado_s) * fps) if fps else ""
+        avisos.append("o vídeo tem %s s, mas o planejado era %s s: diferença de %s s%s"
+                      % (_s(video_s), _s(esperado_s), _s(abs(video_s - esperado_s)), quadros))
+    if video_s is not None and audio_s is not None and abs(audio_s - video_s) > tol_audio_s:
+        avisos.append("o áudio termina %s s %s do vídeo"
+                      % (_s(abs(audio_s - video_s)), "antes" if audio_s < video_s else "depois"))
+    return avisos
+
+
+def conferir_duracao_saida(caminho: Path, esperado_s: float, fps: float) -> list[str]:
+    """Le as duracoes do MP4 pronto e devolve os avisos (lista vazia = bate).
+
+    Nunca levanta: um arquivo que nao deu para medir vira um aviso escrito,
+    porque quem exportou ja gastou minutos e precisa saber.
+    """
+    try:
+        r = subprocess.run([caminhos.ffprobe_exe(), "-v", "error", "-show_entries",
+                            "stream=codec_type,duration", "-of", "json", str(caminho)],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           env=ENV, creationflags=caminhos.SEM_JANELA, timeout=120)
+        if r.returncode != 0:
+            raise ValueError(r.stderr)
+        streams = json.loads(r.stdout or "{}").get("streams") or []
+    except (ValueError, OSError, subprocess.SubprocessError):
+        # ffprobe ausente, travado (timeout) ou saida ilegivel: o arquivo ja
+        # foi exportado, entao isto vira aviso escrito, nunca excecao
+        return ["não consegui medir a duração do arquivo exportado"]
+
+    def duracao(tipo):
+        for s in streams:
+            if s.get("codec_type") == tipo:
+                try:
+                    return float(s["duration"])
+                except (KeyError, TypeError, ValueError):
+                    return None
+        return None
+
+    fps = float(fps or 30.0)
+    return avaliar_duracoes(duracao("video"), duracao("audio"), float(esperado_s),
+                            tol_s=max(0.08, 2.0 / fps), fps=fps)
+
+
 def fechar_buracos(palavras: list[dict], ate_s: float = 1.0) -> list[dict]:
     """Cada palavra fica na tela ate a proxima comecar (pausa curta).
 
@@ -542,8 +599,12 @@ def _envelope_audio(src: Path, duracao: float, cache_dir: Path | None,
     silencedetect do zero -- 30 dos 36 min da rodada.
     """
     import numpy as np
+    # formato 2 (21/10/2026): o envelope entra na regua do VIDEO. Arquivo de
+    # celular traz o audio comecando depois da imagem (iPhone: 181,7 ms) e o
+    # PCM cru deixava silencios e onda 180 ms adiantados. Envelope gravado no
+    # formato 1 esta nessa regua errada e nao e reaproveitado.
     chave = {"impressao": _impressao_arquivo(src), "passo": ENVELOPE_PASSO_S,
-             "hz": ENVELOPE_HZ, "formato": 1}
+             "hz": ENVELOPE_HZ, "formato": 2}
     arq = (cache_dir / "envelope.npz") if cache_dir is not None else None
     if arq is not None and arq.exists():
         try:
@@ -554,8 +615,13 @@ def _envelope_audio(src: Path, duracao: float, cache_dir: Path | None,
             pass
     janela = int(ENVELOPE_HZ * ENVELOPE_PASSO_S)
     esperado = int(max(1.0, duracao) * ENVELOPE_HZ) * 2
+    import transcribe_local
+    atraso = transcribe_local.audio_start_time(src)
+    # mesma compensacao do `extract_audio` da transcricao: o silencio que o
+    # microfone "perdeu" no comeco volta, e o instante 0 do envelope e o do video
+    repor = ["-af", "adelay=%.3f:all=1" % (atraso * 1000.0)] if atraso > 0.0005 else []
     proc = subprocess.Popen(
-        [caminhos.ffmpeg_exe(), "-v", "error", "-i", str(src), "-vn", "-ac", "1",
+        [caminhos.ffmpeg_exe(), "-v", "error", "-i", str(src), "-vn", *repor, "-ac", "1",
          "-ar", str(ENVELOPE_HZ), "-f", "s16le", "-"],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=ENV,
         creationflags=caminhos.SEM_JANELA)
@@ -640,7 +706,7 @@ def silencios(src: Path, limiar_db: float = -32.0, minimo_s: float = 0.8,
     """
     chave = {"impressao": _impressao_arquivo(src),
              "limiar": float(limiar_db), "minimo": float(minimo_s),
-             "formato": 1}
+             "formato": 2}                      # 2: sai do envelope na regua do video
     if cache is not None:
         try:
             d = json.loads(cache.read_text(encoding="utf-8"))
@@ -688,7 +754,8 @@ def manter(duracao: float, cortar: list[list[float]],
 # ---------------------------------------------------------------- legenda ----
 def ass_do_projeto(p: dict, transcript: Path, destino: Path,
                    larg: int = 1080, alt: int = 1920,
-                   blocos: list[list[float]] | None = None) -> Path | None:
+                   blocos: list[list[float]] | None = None,
+                   na_grade: bool = False) -> Path | None:
     """Gera o ASS usando o MESMO motor do preview: um unico renderizador.
 
     `larg`/`alt` sao o quadro de saida. O preset guarda posicao em
@@ -703,6 +770,12 @@ def ass_do_projeto(p: dict, transcript: Path, destino: Path,
     nova duracao nao aparece nunca. Quem chama tem de passar a mesma lista
     que mandou para o grafo -- nao uma lista recalculada, que poderia
     divergir.
+
+    `na_grade`: o grafo corta por NUMERO DE QUADRO (`tempo.select_por_quadro`),
+    que arredonda cada borda para um quadro. Com `na_grade=True` a legenda
+    usa essas mesmas bordas (`tempo.tempos_mantidos`, fps do projeto ou 30
+    como o grafo). So a exportacao passa True: a previa corta com `-ss/-t`,
+    nao com select, e o quadro de um instante so nao tem corte.
     """
     leg = p.get("legenda") or {}
     estilo = leg.get("estilo")
@@ -724,7 +797,13 @@ def ass_do_projeto(p: dict, transcript: Path, destino: Path,
         # inteira em silencio.
         dur = float((p.get("video") or {}).get("duracao") or 0.0)
         dur = max(dur, max(float(b) for _, b in blocos))
-        bruto["words"] = tempo.remapear_palavras(originais, blocos, dur)
+        # so as PALAVRAS vao para a grade; as divisoes de tela (abaixo) seguem
+        # com os blocos que o grafo recebe, como antes
+        blocos_da_legenda = blocos
+        if na_grade:
+            fps = float((p.get("video") or {}).get("fps") or 30)
+            blocos_da_legenda = tempo.tempos_mantidos(blocos, dur, fps)
+        bruto["words"] = tempo.remapear_palavras(originais, blocos_da_legenda, dur)
         if originais and not bruto["words"]:
             logging.getLogger("vox").warning(
                 "legenda vazia: nenhuma das %d palavras sobreviveu aos "
