@@ -8,23 +8,39 @@ const seg = (t) => `${t.toFixed(1).replace(".", ",")} s`;
 
 /** "Adicionar parte n": escolhe onde o vídeo se divide. Só mexe em `projeto.serie`
  *  (pontos na fonte); o vídeo e os cortes não mudam. `aoAplicar(serie)` grava. */
-export default function DialogoParte({ projeto, palavras, tempoAtual, aoAplicar, aoFechar }) {
+export default function DialogoParte({ projeto, palavras, tempoAtual: tempoAoAbrir, aoAplicar, aoFechar }) {
+  // o cursor vale no instante em que o diálogo abriu: o que a pessoa lê é o que 'Dividir aqui' usa
+  const [tempoAtual] = useState(tempoAoAbrir);
   const [alvoId, setAlvoId] = useState(ALVO_PADRAO_ID);
   const [aviso, setAviso] = useState("");
   const fechar = useRef(null);
-  useEffect(() => { fechar.current?.focus(); }, []);
+  const raiz = useRef(null);
+  useEffect(() => {
+    const antes = document.activeElement;
+    fechar.current?.focus();
+    return () => antes?.focus?.();   // o foco volta ao botão que abriu o diálogo
+  }, []);
+  // Tab não sai do diálogo para a tela de baixo
+  const prenderTab = (e) => {
+    if (e.key !== "Tab" || !raiz.current) return;
+    const f = [...raiz.current.querySelectorAll("button:not([disabled])")];
+    if (!f.length) return;
+    const primeiro = f[0], ultimo = f[f.length - 1];
+    if (e.shiftKey && document.activeElement === primeiro) { e.preventDefault(); ultimo.focus(); }
+    else if (!e.shiftKey && document.activeElement === ultimo) { e.preventDefault(); primeiro.focus(); }
+  };
 
   const o = useMemo(
     () => opcoesDoDialogo({ projeto, palavras, tempoAtual, alvoId }),
     [projeto, palavras, tempoAtual, alvoId],
   );
   const dividir = (t) => { aoAplicar(adicionarPonto(projeto?.serie, t)); aoFechar(); };
-  const juntar = (n) => { aoAplicar(removerPonto(projeto?.serie, n)); setAviso(`Partes ${n} e ${n + 1} voltaram a ser uma só.`); };
+  const juntar = (n) => { aoAplicar(removerPonto(projeto?.serie, n, projeto?.video?.duracao)); setAviso(`Partes ${n} e ${n + 1} voltaram a ser uma só.`); };
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4" data-dialogo-parte
       onClick={(e) => e.target === e.currentTarget && aoFechar()}>
-      <div role="dialog" aria-modal="true" aria-labelledby="dialogo-parte-titulo"
+      <div ref={raiz} onKeyDown={prenderTab} role="dialog" aria-modal="true" aria-labelledby="dialogo-parte-titulo"
         className="flex max-h-[90vh] w-[560px] max-w-full flex-col rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl">
         <header className="flex shrink-0 items-center gap-2 border-b border-zinc-800 px-4 py-3">
           <h2 id="dialogo-parte-titulo" className="min-w-0 flex-1 text-[14px] font-semibold text-zinc-100">
@@ -49,10 +65,10 @@ export default function DialogoParte({ projeto, palavras, tempoAtual, aoAplicar,
           ) : (
             <>
               <fieldset>
-                <legend className="mb-1 text-zinc-500">Tamanho desejado para a parte {o.n - 1}</legend>
-                <div role="radiogroup" className="flex gap-1.5">
+                <legend id="dialogo-parte-alvo" className="mb-1 text-zinc-500">Tamanho desejado para a parte {o.n - 1}</legend>
+                <div role="radiogroup" aria-labelledby="dialogo-parte-alvo" className="flex gap-1.5">
                   {ALVOS.map((a) => (
-                    <button key={a.id} type="button" role="radio" aria-checked={alvoId === a.id} onClick={() => setAlvoId(a.id)}
+                    <button key={a.id} type="button" role="radio" aria-checked={alvoId === a.id} onClick={() => { setAlvoId(a.id); setAviso(""); }}
                       className={`rounded-full border px-3 py-1 transition ${alvoId === a.id
                         ? "border-emerald-500 bg-emerald-500/15 text-emerald-200"
                         : "border-zinc-700 text-zinc-300 hover:bg-zinc-800"}`}>

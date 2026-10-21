@@ -35,7 +35,10 @@ export function opcoesDoDialogo({ projeto, palavras, tempoAtual, alvoId = ALVO_P
   const comTexto = (palavras || []).some((w) => (w.type ?? "word") === "word");
   const sugestoes = sugerirPontos({ palavras, cortes, dur, fps, alvoSaida: alvo, pontos, max })
     .map((s) => ({ t: s.t, frase: s.fraseAntes, saidaAntes: s.saidaPrimeira, saidaDepois: s.saidaResto }));
-  const cursor = validarPonto({ palavras, cortes, dur, fps, pontos, t: tempoAtual });
+  const ultimoPonto = pontos.length ? Math.max(...pontos) : 0;
+  const cursor = tempoAtual <= ultimoPonto + 1e-3
+    ? { ok: false, motivo: `O cursor está dentro de uma parte anterior. Leve-o para depois de ${ultimoPonto.toFixed(1).replace(".", ",")} s ou junte as partes.` }
+    : validarPonto({ palavras, cortes, dur, fps, pontos, t: tempoAtual });
   return {
     ...base,
     ultimaSaida: ultima.saida,

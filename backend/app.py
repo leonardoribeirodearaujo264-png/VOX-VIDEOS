@@ -451,6 +451,7 @@ def dados_video(path: Path) -> dict:
 
 PROJETO_BASE = {
     "revisao": 0,
+    "serie": {},             # partes do video: {pontos:[tempo da fonte], selo:{formato,continua}}
     "divisoes": [],          # tela dividida (motor/divisao.py): [{id, t0, t1, altura, cor, oy, cenario?}]
     "tela_dividida": {"cor": "0B0B0F", "altura": 0.4, "usa_cenario": False},   # como o modelo divide a tela
     "formato": "9:16",

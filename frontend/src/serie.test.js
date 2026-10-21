@@ -213,3 +213,25 @@ describe("serie malformada vinda do project.json", () => {
     }
   });
 });
+
+describe("sugerirPontos com cortes e removerPonto com duracao", () => {
+  it("frase inteiramente cortada não vira sugestão", () => {
+    // 12-23 s cortado: a frase de "semi-aberto." (14,06) e "beneficio." (22,68) some do arquivo final
+    const s = sugerirPontos({ ...base, cortes: [[0, 12], [23, DUR]], alvoSaida: 15, minimoSaida: 1 });
+    // fraseAntes inclui as 5 palavras anteriores, entao o que vale e o INSTANTE: nenhum ponto na pausa das frases cortadas
+    expect(s.some((x) => Math.abs(x.t - 14.3) < 0.2 || Math.abs(x.t - 22.8) < 0.2)).toBe(false);
+    expect(s.length).toBeGreaterThan(0);
+  });
+
+  it("não repete sugestões que dão o mesmo resultado no arquivo final", () => {
+    const s = sugerirPontos({ ...base, alvoSaida: 15, minimoSaida: 1, max: 10 });
+    const chaves = s.map((x) => `${x.saidaPrimeira.toFixed(2)}|${x.saidaResto.toFixed(2)}`);
+    expect(new Set(chaves).size).toBe(chaves.length);
+  });
+
+  it("removerPonto com dur ignora ponto fora do vídeo: o n da tela é o das partes", () => {
+    const s = { pontos: [14.3, 99], selo: { formato: "parte", continua: true } };   // 99 > duração
+    expect(removerPonto(s, 1, DUR).pontos).toEqual([99]);       // tira o 14,3 (a parte 1 da tela)
+    expect(removerPonto(s, 2, DUR)).toBe(s);                    // só há 2 partes: não existe a 2ª fronteira
+  });
+});

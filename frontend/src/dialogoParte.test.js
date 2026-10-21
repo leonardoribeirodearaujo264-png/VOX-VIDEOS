@@ -69,3 +69,12 @@ describe("opcoesDoDialogo", () => {
     expect(o.cursor).toBeNull();
   });
 });
+
+describe("cursor numa parte anterior", () => {
+  it("com uma série, o cursor antes do último ponto é recusado com o motivo", () => {
+    const o = op({ tempoAtual: 10 }, proj({ serie: { pontos: [14.3] } }));
+    expect(o.cursor.ok).toBe(false);
+    expect(o.cursor.motivo).toMatch(/parte anterior/);
+    expect(op({ tempoAtual: 22.8 }, proj({ serie: { pontos: [14.3] } })).cursor.ok).toBe(true);
+  });
+});

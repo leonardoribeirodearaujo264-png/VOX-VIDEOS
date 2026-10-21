@@ -117,6 +117,7 @@ export function sugerirPontos({ palavras, cortes, dur, fps, alvoSaida = ALVO_PAD
   for (let i = 0; i < ws.length - 1; i++) {
     const w = ws[i];
     if (!terminaFrase(w.text)) continue;
+    if (!recortar(cortes, dur, w.start, w.end).length) continue;   // frase cortada: o espectador nunca a vê
     const prox = ws[i + 1];
     const meio = prox.start > w.end ? (w.end + prox.start) / 2 : w.end;
     const p = quantizar(meio, fps);
@@ -134,7 +135,8 @@ export function sugerirPontos({ palavras, cortes, dur, fps, alvoSaida = ALVO_PAD
     });
   }
   achados.sort((a, b) => a.distancia - b.distancia || a.t - b.t);
-  const unicos = achados.filter((a, i) => achados.findIndex((b) => Math.abs(b.t - a.t) <= EPS) === i);
+  const chave = (a) => `${a.saidaPrimeira.toFixed(2)}|${a.saidaResto.toFixed(2)}`;   // mesmo resultado no arquivo final
+  const unicos = achados.filter((a, i) => achados.findIndex((b) => Math.abs(b.t - a.t) <= EPS || chave(b) === chave(a)) === i);
   return unicos.slice(0, max);
 }
 
@@ -149,9 +151,12 @@ export function adicionarPonto(serie, ponto) {
  * Sem pontos sobrando a série some ({}): o projeto volta a ser um vídeo só.
  * Parte inexistente: devolve a série como está.
  */
-export function removerPonto(serie, n) {
-  const pontos = normalizar(serie?.pontos);
+export function removerPonto(serie, n, dur) {
+  const todos = normalizar(serie?.pontos);
+  // com `dur`, so os pontos que partesDaSerie conta (o `n` da tela e o indice deles)
+  const pontos = Number.isFinite(dur) ? todos.filter((p) => p > EPS && p < dur - EPS) : todos;
   if (!Number.isInteger(n) || n < 1 || n > pontos.length) return serie;
-  const resto = pontos.filter((_, i) => i !== n - 1);
+  const alvo = pontos[n - 1];
+  const resto = todos.filter((p) => p !== alvo);
   return resto.length ? { ...serie, pontos: resto } : {};
 }

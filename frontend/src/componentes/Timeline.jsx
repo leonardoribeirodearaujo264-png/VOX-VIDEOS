@@ -6,6 +6,7 @@ import { trechos as fatiar } from "../cortes.js";
 import { assinaturas, novidades } from "../aovivo.js";
 import MenuAdicionar from "./MenuAdicionar.jsx";
 import FaixaSerie from "./FaixaSerie.jsx";
+import { modalAberto } from "../modalAberto.js";
 import { partesDaSerie } from "../serie.js";
 import * as AT from "../audio_trechos.js";
 import * as T from "../tempo.js";
@@ -161,6 +162,7 @@ export default function Timeline({
   // o zoom do navegador, e sem tirar a tecla de quem esta digitando
   useEffect(() => {
     const aoTeclar = (e) => {
+      if (modalAberto()) return;
       const d = direcaoDaTecla(e);
       if (!d) return;
       e.preventDefault();
@@ -366,6 +368,7 @@ export default function Timeline({
     // fase de CAPTURA: roda antes do atalho do App (S = dividir V1,
     // Delete = excluir corte) e o impede de agir junto
     const tecla = (e) => {
+      if (modalAberto()) return;
       const alvo = e.target;
       if (alvo && (alvo.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(alvo.tagName))) return;
       if (e.ctrlKey || e.metaKey || e.altKey || !acoesA.current.pronto) return;

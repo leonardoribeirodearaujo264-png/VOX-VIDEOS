@@ -1565,7 +1565,7 @@ export default function App() {
                   selecao={selecao} aoSelecionar={setSelecao} ops={ops}
                   api={api} trilhas={trilhasVivas} aoMudarTrilhas={(t) => mudar({ trilhas: t })}
                   aoMudarAudio={(patch) => mudar(patch)}
-                  aoAdicionarParte={() => setModal("parte")}
+                  aoAdicionarParte={() => { setTocando(false); setModal("parte"); }}
                   aoSoltar={soltarItem}
                   aoMais={(t) => { setTempoAtual(t); setBiblioteca("motion"); }}
                   menu={{
