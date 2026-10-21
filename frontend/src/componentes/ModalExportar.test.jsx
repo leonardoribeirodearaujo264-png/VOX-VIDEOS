@@ -280,3 +280,53 @@ describe("exportar uma parte", () => {
     expect(nomeArquivoExportado(RESULTADO, PROJ)).toBe("Meu vídeo-final.mp4");
   });
 });
+
+describe("exportar todas as partes", () => {
+  const COM_SERIE = { ...PROJ, video: { duracao: 35.36, fps: 30 }, cortes: [], serie: { pontos: [14.3, 28.6667] } };
+  const LOTE = [
+    { ...RESULTADO, arquivo: "Meu-video-parte-1.mp4", parte: 1, duracao: 14.3 },
+    { ...RESULTADO, arquivo: "Meu-video-parte-2.mp4", parte: 2, duracao: 14.4 },
+    { ...RESULTADO, arquivo: "Meu-video-parte-3.mp4", parte: 3, duracao: 6.7 },
+  ];
+  const progresso = (tarefa) => renderToStaticMarkup(
+    <ModalProgresso tarefa={tarefa} projeto={COM_SERIE} aoFechar={() => {}} aoAbrirPasta={() => {}} aoNova={() => {}} />);
+
+  it("o modal oferece 'Todas as partes (3 arquivos)' ao lado do vídeo inteiro e de cada parte", () => {
+    const h = renderToStaticMarkup(<ModalExportar projeto={COM_SERIE} capacidades={{}} aoFechar={() => {}} aoExportar={() => {}} />);
+    expect(h).toContain("Todas as partes (3 arquivos)");
+    expect(h).toContain("Vídeo inteiro");
+    expect(h).toContain("PARTE 3 · 0:06");
+  });
+
+  it("o rótulo do resultado conta as partes", () => {
+    expect(rotuloExportado({ lote: LOTE }, PROJ)).toBe("Exportado: Meu vídeo, 3 partes");
+  });
+
+  it("pronto: uma linha por arquivo, cada uma com Salvar como, e sem o vídeo único", () => {
+    const h = progresso({ estado: "ok", progresso: 1, etapas: [], resultado: { lote: LOTE } });
+    expect(h).toContain("data-lote-pronto");
+    for (const n of [1, 2, 3]) expect(h).toContain(`data-parte-pronta="${n}"`);
+    expect(h).toContain("Meu-video-parte-2.mp4");
+    expect((h.match(/Salvar como\.\.\./g) || []).length).toBe(3);        // um por arquivo; o do rodapé não aparece
+    expect(h).not.toContain("data-video-exportado");
+  });
+
+  it("rodando: o título mostra a parte atual", () => {
+    const h = progresso({ estado: "rodando", progresso: 0.4, etapas: [], lote: { atual: 2, total: 3, feitos: [LOTE[0]] } });
+    expect(h).toContain("Parte 2 de 3");
+  });
+
+  it("erro no meio: diz quais partes já saíram", () => {
+    const h = progresso({ estado: "erro", erro: "Parte 2: ffmpeg caiu", etapas: [], lote: { atual: 2, total: 3, feitos: [LOTE[0]] } });
+    expect(h).toContain("Parte 2: ffmpeg caiu");
+    expect(h).toContain("data-lote-feitas");
+    expect(h).toContain("parte 1");
+  });
+
+  it("vídeo único (sem lote) segue como antes: vídeo e Salvar como do rodapé", () => {
+    const h = progresso({ estado: "ok", progresso: 1, etapas: [], resultado: RESULTADO });
+    expect(h).toContain("data-video-exportado");
+    expect(h).toContain("data-salvar-como");
+    expect(h).not.toContain("data-lote-pronto");
+  });
+});

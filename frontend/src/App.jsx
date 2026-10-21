@@ -34,6 +34,8 @@ import { BarraModoMao, BarraVersoes, PlayerVersao, TimelineVersao, prepararModoM
 import PainelPropriedades from "./componentes/PainelPropriedades.jsx";
 import Apresentacao from "./componentes/Apresentacao.jsx";
 import DialogoParte from "./componentes/DialogoParte.jsx";
+import { exportarPartes } from "./loteDePartes.js";
+import { partesDaSerie } from "./serie.js";
 import { resumirProjeto } from "./resumoProjeto.js";
 import { caixaLegenda, encaixar as encaixarCamada, uniao as uniaoRosto } from "./arranjo.js";
 import { ModalExportar, ModalProgresso, escolherExportacao } from "./componentes/ModalExportar.jsx";
@@ -644,10 +646,21 @@ export default function App() {
     // sem versão (editor ou modo à mão) -> a exportação normal do editor
     const escolha = escolherExportacao({ versaoIA, modoMao: projeto.modo_mao });
     try {
-      const t0 = escolha.tipo === "versao"
-        ? await api.exportarVersao(projeto.id, escolha.versao, opc)
-        : await api.exportar(projeto.id, opc);
-      const t = await acompanhar(t0.id, setTarefa, 400);
+      let t;
+      if (opc?.parte === "todas" && escolha.tipo !== "versao") {
+        // um arquivo por parte, uma exportação depois da outra
+        const { parte: _todas, ...resto } = opc;
+        const numeros = partesDaSerie({ serie: projeto.serie, cortes: projeto.cortes || [], dur: projeto.video?.duracao || 0 }).map((p) => p.n);
+        t = await exportarPartes({
+          exportar: (o) => api.exportar(projeto.id, o), acompanhar: (id, aoAtualizar) => acompanhar(id, aoAtualizar, 400),
+          numeros, opcoes: resto, aoAtualizar: setTarefa,
+        });
+      } else {
+        const t0 = escolha.tipo === "versao"
+          ? await api.exportarVersao(projeto.id, escolha.versao, opc)
+          : await api.exportar(projeto.id, opc);
+        t = await acompanhar(t0.id, setTarefa, 400);
+      }
       setTarefa(t);
       if (t.estado === "ok") {
         aplicarProjeto(await api.projeto(projeto.id));

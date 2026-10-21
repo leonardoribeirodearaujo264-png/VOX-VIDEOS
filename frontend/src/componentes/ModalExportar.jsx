@@ -4,6 +4,7 @@ import { Botao, Linha, Selecao } from "../ui.jsx";
 import * as T from "../tempo.js";
 import { partesDaSerie, rotuloDaParte } from "../serie.js";
 import { formatarDuracao } from "../resumoProjeto.js";
+import { rotuloDoLote } from "../loteDePartes.js";
 
 /** O que o botão "Exportar" gera: a versão escolhida na barra de versões
  *  (vira o vídeo dela) ou, sem versão tocando, o editor -- que no modo à mão
@@ -16,6 +17,7 @@ export function escolherExportacao({ versaoIA, modoMao } = {}) {
 /** A linha "Exportado: …" do vídeo pronto. */
 export function rotuloExportado(resultado, projeto) {
   if (resultado?.versao) return `Exportado: ${resultado.versao}`;
+  if (resultado?.lote) return `Exportado: ${projeto?.nome || "projeto"}, ${resultado.lote.length} partes`;
   if (resultado?.parte) return `Exportado: ${projeto?.nome || "projeto"}, ${rotuloDaParte(resultado.parte, resultado.parte).toLowerCase()}`;
   if (projeto?.modo_mao) return "Exportado: edição à mão";
   return `Exportado: ${projeto?.nome || "projeto"}`;
@@ -142,9 +144,11 @@ export function ModalExportar({ projeto, capacidades, versao, duracaoVersao, aoF
   const dim = { "9:16": "1080 × 1920", "16:9": "1920 × 1080", "1:1": "1080 × 1080" };
   const duracao = versao
     ? Number(duracaoVersao) || 0
-    : temPartes && parte
-      ? partes[Number(parte) - 1]?.saida || 0
-      : T.duracaoSaida(projeto?.cortes || [], projeto?.video?.duracao || 0) || projeto?.video?.duracao || 0;
+    : temPartes && parte === "todas"
+      ? partes.reduce((s, p) => s + (p.saida || 0), 0)
+      : temPartes && parte
+        ? partes[Number(parte) - 1]?.saida || 0
+        : T.duracaoSaida(projeto?.cortes || [], projeto?.video?.duracao || 0) || projeto?.video?.duracao || 0;
 
   return (
     <Fundo aoFechar={aoFechar}>
@@ -160,15 +164,18 @@ export function ModalExportar({ projeto, capacidades, versao, duracaoVersao, aoF
           <fieldset className="mb-3" data-exportar-partes>
             <legend className="mb-1 text-[11px] text-zinc-500">O que gerar</legend>
             <div role="radiogroup" className="flex flex-wrap gap-1.5">
-              {[{ v: "", r: "Vídeo inteiro" }, ...partes.map((p) => ({ v: String(p.n), r: `${rotuloDaParte(p.n, partes.length)} · ${formatarDuracao(p.saida)}` }))].map((o) => (
+              {[{ v: "", r: "Vídeo inteiro" }, { v: "todas", r: `Todas as partes (${partes.length} arquivos)` }, ...partes.map((p) => ({ v: String(p.n), r: `${rotuloDaParte(p.n, partes.length)} · ${formatarDuracao(p.saida)}` }))].map((o) => (
                 <button key={o.v} type="button" role="radio" aria-checked={parte === o.v} onClick={() => setParte(o.v)}
                   className={`rounded-full border px-3 py-1 text-[11px] transition ${parte === o.v
                     ? "border-emerald-500 bg-emerald-500/15 text-emerald-200"
                     : "border-zinc-700 text-zinc-300 hover:bg-zinc-800"}`}>{o.r}</button>
               ))}
             </div>
-            {parte && (
-              <p className="mt-1 text-[11px] text-zinc-500">Gera só esta parte, em um arquivo próprio ({projeto?.nome || "projeto"}-parte-{parte}.mp4). O vídeo inteiro não muda.</p>
+            {parte === "todas" && (
+              <p className="mt-1 text-[11px] text-zinc-500" data-exportar-todas>Gera um arquivo por parte ({partes.map((p) => `parte-${p.n}`).join(", ")}), um depois do outro. O vídeo inteiro não muda.</p>
+            )}
+            {parte && parte !== "todas" && (
+              <p className="mt-1 text-[11px] text-zinc-500">Gera só esta parte, em um arquivo próprio (parte-{parte}). O vídeo inteiro não muda.</p>
             )}
           </fieldset>
         )}
@@ -202,8 +209,9 @@ export function ModalExportar({ projeto, capacidades, versao, duracaoVersao, aoF
         <Botao variante="forte" icone={Ic.Exportar}
           onClick={() => aoExportar({
             qualidade, hardware: projeto?.render?.hardware || "auto", fps: fps ? parseInt(fps, 10) : null,
-            ...(temPartes && parte ? { parte: Number(parte) } : {}),
-          })}>{temPartes && parte ? `GERAR ${rotuloDaParte(Number(parte), Number(parte))}` : "FINALIZAR E GERAR VÍDEO"}</Botao>
+            ...(temPartes && parte ? { parte: parte === "todas" ? "todas" : Number(parte) } : {}),
+          })}>{temPartes && parte === "todas" ? "GERAR TODAS AS PARTES"
+            : temPartes && parte ? `GERAR ${rotuloDaParte(Number(parte), Number(parte))}` : "FINALIZAR E GERAR VÍDEO"}</Botao>
       </div>
     </Fundo>
   );
@@ -277,6 +285,7 @@ export function ModalProgresso({ tarefa, projeto, versao, aoFechar, aoAbrirPasta
       {!pronto && !erro && (
         <p className="-mt-2 mb-3 text-[12px] font-medium text-emerald-300" data-titulo-exportar>
           {tituloExportando(versao || tarefa?.resultado?.versao, projeto)}
+          {tarefa?.lote ? ` · ${rotuloDoLote(tarefa.lote)}` : ""}
         </p>
       )}
 
@@ -320,13 +329,30 @@ export function ModalProgresso({ tarefa, projeto, versao, aoFechar, aoAbrirPasta
           </div>
         )}
 
+        {erro && !!tarefa?.lote?.feitos?.length && (
+          <p className="mt-3 text-[11px] text-emerald-300" data-lote-feitas>
+            Já saíram: {tarefa.lote.feitos.map((f) => `parte ${f.parte}`).join(", ")} (ficam na pasta de renders).
+          </p>
+        )}
         {erro && (
           <pre className="mt-3 max-h-40 overflow-auto whitespace-pre-wrap rounded-md
             border border-red-500/30 bg-red-500/5 p-2.5 text-[11px] leading-relaxed
             text-red-300">{tarefa.erro}</pre>
         )}
 
-        {pronto && (
+        {pronto && tarefa.resultado?.lote && (
+          <>
+            <p className="mb-2 text-[12px] font-medium text-emerald-300" data-exportado>
+              {rotuloExportado(tarefa.resultado, projeto)}
+            </p>
+            <ul className="space-y-2" data-lote-pronto>
+              {tarefa.resultado.lote.map((r) => (
+                <LinhaDoLote key={r.parte} resultado={r} projeto={projeto} />
+              ))}
+            </ul>
+          </>
+        )}
+        {pronto && !tarefa.resultado?.lote && (
           <>
             <p className="mb-2 text-[12px] font-medium text-emerald-300" data-exportado>
               {rotuloExportado(tarefa.resultado, projeto)}
@@ -385,9 +411,11 @@ export function ModalProgresso({ tarefa, projeto, versao, aoFechar, aoAbrirPasta
           <Botao variante="fantasma" icone={Ic.Pasta} onClick={aoAbrirPasta}>
             Abrir pasta
           </Botao>
-          <Botao variante="fantasma" onClick={salvar} disabled={salvando} data-salvar-como>
-            {salvando ? "Escolha onde salvar…" : "Salvar como..."}
-          </Botao>
+          {!tarefa.resultado?.lote && (
+            <Botao variante="fantasma" onClick={salvar} disabled={salvando} data-salvar-como>
+              {salvando ? "Escolha onde salvar…" : "Salvar como..."}
+            </Botao>
+          )}
           <Botao variante="normal" onClick={aoNova}>Nova versão</Botao>
           <Botao variante="forte" onClick={aoFechar}>Concluir</Botao>
         </div>
@@ -399,6 +427,32 @@ export function ModalProgresso({ tarefa, projeto, versao, aoFechar, aoAbrirPasta
         </div>
       )}
     </Fundo>
+  );
+}
+
+/** Uma parte pronta na lista do lote: nome, duração e "Salvar como" do arquivo dela. */
+function LinhaDoLote({ resultado, projeto }) {
+  const [estado, setEstado] = useState({ salvando: false, caminho: null, erro: null });
+  const salvar = async () => {
+    setEstado({ salvando: true, caminho: null, erro: null });
+    try {
+      const r = await salvarNoComputador(projeto.id, null, nomeArquivoExportado(resultado, projeto), undefined, resultado.parte);
+      setEstado({ salvando: false, caminho: r.caminho || null, erro: null });
+    } catch {
+      setEstado({ salvando: false, caminho: null, erro: "Não foi possível salvar. Tente de novo ou use \"Abrir pasta\"." });
+    }
+  };
+  return (
+    <li className="rounded-lg border border-zinc-800 bg-zinc-950/40 p-2" data-parte-pronta={resultado.parte}>
+      <div className="flex items-center gap-2">
+        <span className="min-w-0 flex-1 truncate text-[12px] text-zinc-200" title={resultado.arquivo}>{resultado.arquivo}</span>
+        <span className="shrink-0 font-mono text-[11px] text-zinc-500">{resultado.duracao}s · {resultado.tamanho_mb} MB</span>
+        <Botao variante="fantasma" onClick={salvar} disabled={estado.salvando}>{estado.salvando ? "Escolha onde salvar…" : "Salvar como..."}</Botao>
+      </div>
+      {estado.caminho && <p className="mt-1 break-all text-[11px] text-emerald-300">Salvo em {estado.caminho}</p>}
+      {estado.erro && <p className="mt-1 text-[11px] text-red-300">{estado.erro}</p>}
+      {!!resultado.avisos?.length && resultado.avisos.map((a, k) => <p key={k} className="mt-1 text-[11px] text-amber-200/90">• {a}</p>)}
+    </li>
   );
 }
 
