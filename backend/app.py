@@ -1476,6 +1476,15 @@ def trilha_rosto(pid: str, t=None) -> dict | None:
         return None
 
 
+def _rosto_ou_nada(pid: str):
+    """A trilha de rosto, ou None se nao der (o selo fica na posicao padrao e a exportacao segue)."""
+    try:
+        return trilha_rosto(pid)
+    except Exception as e:  # noqa: BLE001 - posicionar o selo nunca derruba a exportacao
+        logging.getLogger("vox").warning("selo sem trilha de rosto: %s", e)
+        return None
+
+
 @app.get("/api/projetos/{pid}/rosto")
 def rosto_do_projeto(pid: str):
     """A trilha de rosto (5 amostras/s). Calcula na primeira vez (35 s de
@@ -2143,7 +2152,7 @@ def exportar(pid: str, opcoes: dict | None = None):
             t.etapa(4, "desenhando os selos das partes")
             selos_prontos, selos_cam, selos_av = selos.preparar(
                 q, d, remotion.renderizar, licenca=cofre.chave_remotion(),
-                cortes=blocos_cheio or [], parte=parte)
+                cortes=blocos_cheio or [], parte=parte, rosto=_rosto_ou_nada(pid))
             caminhos_motion.update(selos_cam)
             avisos = [*avisos, *selos_av]
             q_grafo = {**q, "motion": [*(q.get("motion") or []), *selos_prontos]}

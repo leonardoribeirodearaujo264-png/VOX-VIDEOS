@@ -174,3 +174,83 @@ def test_continua_termina_antes_do_fim_da_parte():
     assert j["selo-continua-1"]["segundos"] == pytest.approx(selos.DURACAO_CONTINUA_S - selos.FOLGA_FIM_S)
     assert j["selo-continua-1"]["t1"] == pytest.approx(14.3)           # a janela (enable) continua indo ate o fim
     assert j["selo-parte-2"]["segundos"] == 3.0
+
+
+# ------------------------------------------------- posicao em relacao ao rosto ----
+def trilha(caixa, n=200):
+    """Trilha de rosto fixa: [x, y, w, h] em todas as amostras (5 por segundo)."""
+    return {"amostras_por_s": 5.0, "caixas": [list(caixa)] * n, "cobertura": 1.0}
+
+
+def cabelo(rosto):
+    return rosto[1] - selos.FOLGA_CABELO * rosto[3]
+
+
+def test_sem_rosto_a_posicao_nao_muda():
+    assert selos.acima_da_cabeca(None, 0.14, 1.0) == (0.14, 1.0, True)
+    assert selos.topo_do_cabelo(None, 0, 3) is None
+    assert selos.topo_do_cabelo({"caixas": []}, 0, 3) is None
+
+
+def test_rosto_baixo_deixa_o_selo_onde_estava():
+    y, esc, coube = selos.acima_da_cabeca(cabelo([0.3, 0.45, 0.4, 0.3]), 0.14, 1.0)
+    assert (y, esc, coube) == (0.14, 1.0, True)
+
+
+def test_rosto_alto_sobe_o_selo_para_acima_do_cabelo_sem_encolher_se_couber():
+    topo = cabelo([0.3, 0.176, 0.39, 0.346])         # o close-up medido: testa em 17,6% da altura
+    y, esc, coube = selos.acima_da_cabeca(topo, 0.14, 1.0)
+    assert coube and esc == 1.0
+    fim_do_texto = y + selos.DESVIO_CENTRO + selos.ALTURA_SELO * esc / 2
+    assert fim_do_texto <= topo - selos.MARGEM_CABECA + 1e-3                  # termina antes do cabelo (y tem 3 casas)
+    assert y + selos.DESVIO_CENTRO - selos.ALTURA_SELO * esc / 2 >= selos.TOPO_MIN - 1e-3   # e dentro da area segura
+
+
+def test_rosto_mais_alto_encolhe_o_selo_para_caber():
+    topo = cabelo([0.3, 0.157, 0.39, 0.327])
+    y, esc, coube = selos.acima_da_cabeca(topo, 0.14, 1.0)
+    assert coube and selos.ESCALA_MIN <= esc < 1.0
+    assert y + selos.DESVIO_CENTRO + selos.ALTURA_SELO * esc / 2 <= topo - selos.MARGEM_CABECA + 1e-3
+
+
+def test_rosto_colado_no_topo_nao_cabe_e_avisa():
+    y, esc, coube = selos.acima_da_cabeca(cabelo([0.3, 0.06, 0.4, 0.3]), 0.14, 1.0)
+    assert not coube and esc == selos.ESCALA_MIN
+
+
+def test_o_cabelo_conta_amostra_por_amostra_e_nao_pela_caixa_uniao():
+    # a cabeca se mexe: a caixa-uniao ficaria alta E comprida e esticaria o cabelo para fora do quadro
+    caixas = [[0.3, 0.30, 0.4, 0.30], [0.3, 0.16, 0.4, 0.30]] * 10
+    tr = {"amostras_por_s": 5.0, "caixas": caixas}
+    assert selos.topo_do_cabelo(tr, 0, 3) == pytest.approx(0.16 - selos.FOLGA_CABELO * 0.30)
+
+
+def test_so_as_amostras_da_janela_contam():
+    caixas = [[0.3, 0.45, 0.4, 0.3]] * 50 + [[0.3, 0.157, 0.39, 0.327]] * 150
+    tr = {"amostras_por_s": 5.0, "caixas": caixas}
+    assert selos.topo_do_cabelo(tr, 0, 3) == pytest.approx(0.45 - selos.FOLGA_CABELO * 0.3)
+    assert selos.topo_do_cabelo(tr, 14.3, 17.3) == pytest.approx(0.157 - selos.FOLGA_CABELO * 0.327)
+
+
+def test_itens_usam_a_trilha_e_o_aviso_sai_so_quando_nao_coube(tmp_path, monkeypatch):
+    import remotion
+    monkeypatch.setattr(remotion, "disponivel", lambda: True)
+    sem = {i["id"]: i for i in selos.itens(projeto())}
+    com = {i["id"]: i for i in selos.itens(projeto(), rosto=trilha([0.3, 0.157, 0.39, 0.327]))}
+    assert com["selo-parte-2"]["y"] < sem["selo-parte-2"]["y"]                  # subiu
+    assert com["selo-parte-2"]["props"]["escala"] < 1.0                        # e encolheu para caber
+    assert not any("aviso" in i for i in com.values())
+    colado = selos.itens(projeto(), rosto=trilha([0.3, 0.06, 0.4, 0.3]))
+    assert all("aviso" in i for i in colado)
+    prontos, _, avisos = selos.preparar(projeto(), tmp_path, lambda tipo, props, destino, licenca=None: (
+        destino.parent.mkdir(parents=True, exist_ok=True), destino.write_bytes(b"x")), rosto=trilha([0.3, 0.06, 0.4, 0.3]))
+    assert any("ocupa o topo" in a for a in avisos) and len(prontos) == 3
+
+
+def test_a_janela_do_selo_decide_qual_rosto_conta():
+    # rosto baixo nos primeiros 10 s e alto depois: o selo da parte 2 (14,3-17,3) enfrenta o rosto ALTO
+    caixas = [[0.3, 0.45, 0.4, 0.3]] * 50 + [[0.3, 0.157, 0.39, 0.327]] * 150
+    tr = {"amostras_por_s": 5.0, "caixas": caixas}
+    its = {i["id"]: i for i in selos.itens(projeto(), rosto=tr)}
+    assert its["selo-parte-1"]["y"] == 0.14                                    # 0-3 s: rosto baixo, fica
+    assert its["selo-parte-2"]["y"] < 0.14                                     # 14,3-17,3 s: sobe
