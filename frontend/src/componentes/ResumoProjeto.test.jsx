@@ -102,3 +102,12 @@ describe("ResumoProjeto: o botao chama a acao", () => {
     expect(b({ bloqueado: true }).props.disabled).toBe(true);
   });
 });
+
+describe("ResumoProjeto: serie", () => {
+  it("com 2 partes mostra 'P1 0:14 · P2 0:21'; sem serie nao mostra a linha", () => {
+    const h = html(proj({ serie: { pontos: [14.3] } }), pal(10));
+    expect(h).toContain('data-resumo="serie"');
+    expect(h).toContain("P1 0:14 · P2 0:21");
+    expect(html(proj(), pal(10))).not.toContain('data-resumo="serie"');
+  });
+});

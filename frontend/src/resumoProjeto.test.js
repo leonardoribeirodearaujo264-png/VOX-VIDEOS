@@ -137,3 +137,21 @@ describe("formatarSegundos", () => {
     expect(formatarSegundos(NaN)).toBe("");
   });
 });
+
+describe("resumirProjeto: serie", () => {
+  it("sem serie (ou com um ponto so numa lista vazia): null", () => {
+    expect(resumirProjeto({ projeto: proj() }).serie).toBeNull();
+    expect(resumirProjeto({ projeto: proj({ serie: { pontos: [] } }) }).serie).toBeNull();
+  });
+
+  it("com pontos: uma entrada por parte, com a duracao na SAIDA (descontando os cortes)", () => {
+    const r = resumirProjeto({ projeto: proj({ serie: { pontos: [14.3] }, cortes: [[0, 10], [12, 35.36]] }) });
+    expect(r.serie.partes.map((p) => p.n)).toEqual([1, 2]);
+    expect(r.serie.partes[0].saida).toBeCloseTo(10 + 2.3, 3);   // 12-14,3 mantido; 10-12 cortado
+    expect(r.serie.partes[1].saida).toBeCloseTo(35.36 - 14.3, 3);
+  });
+
+  it("ponto fora do video e ignorado: volta a ser sem serie", () => {
+    expect(resumirProjeto({ projeto: proj({ serie: { pontos: [99] } }) }).serie).toBeNull();
+  });
+});

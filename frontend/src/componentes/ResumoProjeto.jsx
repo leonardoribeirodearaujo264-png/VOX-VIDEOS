@@ -6,7 +6,7 @@ import { formatarDuracao, formatarSegundos } from "../resumoProjeto.js";
  *  `bloqueado`: ha outra tarefa rodando (o backend recusaria a transcricao). */
 export default function ResumoProjeto({ resumo, aoTranscrever, transcrevendo, bloqueado }) {
   if (!resumo) return null;
-  const { duracaoFinal, duracaoFonte, removido, trechos, legenda, camadas, exportacao, pendencias } = resumo;
+  const { duracaoFinal, duracaoFonte, removido, trechos, legenda, camadas, exportacao, pendencias, serie } = resumo;
 
   const camadasTxt = [
     camadas.elementos && `${camadas.elementos} elemento${camadas.elementos === 1 ? "" : "s"}`,
@@ -30,6 +30,13 @@ export default function ResumoProjeto({ resumo, aoTranscrever, transcrevendo, bl
               : "sem cortes"}
           </span>
         </Linha>
+        {serie && (
+          <Linha rotulo="Série" dado="serie">
+            <span className="text-zinc-200" title="Duração de cada parte no arquivo final">
+              {serie.partes.map((p) => `P${p.n} ${formatarDuracao(p.saida)}`).join(" · ")}
+            </span>
+          </Linha>
+        )}
         <Linha rotulo="Legenda" dado="legenda">
           {legenda.palavras > 0 ? (
             <span className="text-zinc-200">

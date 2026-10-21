@@ -1,6 +1,7 @@
 // Resumo do projeto para o painel da direita quando nada esta selecionado.
 // So fatos que o proprio projeto afirma; nada inventado. Sem React, sem rede.
 import { duracaoSaida, trechos as trechosMantidos } from "./tempo.js";
+import { partesDaSerie } from "./serie.js";
 
 /** "0:35" / "10:05" (segundos arredondados para baixo); vazio se invalido. */
 export function formatarDuracao(s) {
@@ -36,6 +37,8 @@ export function resumirProjeto({ projeto, palavras = [] }) {
   // durante a abertura as palavras vem num pedido separado e a lista fica vazia
   const transcrito = projeto?.etapas?.transcricao;
 
+  const partes = dur > 0 && projeto?.serie?.pontos?.length ? partesDaSerie({ serie: projeto.serie, cortes, dur }) : [];
+
   const pendencias = [];
   if (dur > 0 && transcrito === false && palavrasDeVerdade === 0) {
     pendencias.push({
@@ -66,7 +69,9 @@ export function resumirProjeto({ projeto, palavras = [] }) {
       cenas: (projeto?.cenas || []).length,
       marca: marcaSeriaDesenhada(projeto?.marca),
     },
-    exportacao: { feito: !!projeto?.etapas?.render, em: projeto?.ultimo_render?.em || null },
+    // so com 2 partes ou mais; `saida` e a duracao de cada parte no arquivo final
+    serie: partes.length > 1 ? { partes: partes.map(({ n, saida }) => ({ n, saida })) } : null,
+    exportacao: { feito:!!projeto?.etapas?.render, em: projeto?.ultimo_render?.em || null },
     pendencias,
   };
 }
