@@ -5,6 +5,8 @@ import { montarBlocos } from "../legenda.js";
 import { trechos as fatiar } from "../cortes.js";
 import { assinaturas, novidades } from "../aovivo.js";
 import MenuAdicionar from "./MenuAdicionar.jsx";
+import FaixaSerie from "./FaixaSerie.jsx";
+import { partesDaSerie } from "../serie.js";
 import * as AT from "../audio_trechos.js";
 import * as T from "../tempo.js";
 import {
@@ -265,6 +267,10 @@ export default function Timeline({
   const planoZoom = useMemo(() => planoLegivel({ blocos, larg, dur }), [blocos, larg, dur]);
 
   const faixas = fatiar(cortes, dur);
+  const partesSerie = useMemo(
+    () => (projeto?.serie?.pontos?.length ? partesDaSerie({ serie: projeto.serie, cortes, dur }) : []),
+    [projeto?.serie, cortes, dur],
+  );
   // sem isto o botao ficava habilitado em t=0 e simplesmente nao fazia nada
   const podeDividir = !tr.V1.travada && faixas.some(
     (c) => tempoAtual > c.inicio + 0.05 && tempoAtual < c.fim - 0.05);
@@ -790,6 +796,9 @@ export default function Timeline({
               ))}
             </Trilha>
           </div>
+
+          {/* partes da serie: linhas nos pontos + chips "PARTE n" (so com 2 partes ou mais) */}
+          <FaixaSerie partes={partesSerie} formato={projeto?.serie?.selo?.formato} emX={emX} aoIr={aoMudarTempo} />
 
           {/* playhead */}
           <div className="pointer-events-none absolute top-0 bottom-0 z-30 w-px bg-emerald-400"
