@@ -115,7 +115,7 @@ describe("tituloDaFase / aviso", () => {
 
 describe("passos com caminho de arquivo", () => {
   it("um passo que cita caminho do Windows é descartado mesmo sem prefixo de ferramenta", () => {
-    const s = rodar([{ tipo: "passo", texto: "Salvei em C:\Users\leona\projeto" }, { tipo: "passo", texto: "Cortei pausas" }]);
+    const s = rodar([{ tipo: "passo", texto: "Salvei em C:\\Users\\leona\\projeto" }, { tipo: "passo", texto: "Cortei pausas" }]);
     expect(s.passos).toEqual(["Cortei pausas"]);
   });
 });
