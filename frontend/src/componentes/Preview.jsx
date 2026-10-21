@@ -437,10 +437,13 @@ export default function Preview({
     <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-[#0b0b0d]">
       {/* barra superior */}
       <div className="flex shrink-0 items-center gap-2 border-b border-zinc-800 px-3 py-1.5">
-        <Selecao valor={formato} aoMudar={() => { }} opcoes={[{ v: formato, r: formato }]} />
+        {/* O formato de saida se escolhe na Midia e em Propriedades. Aqui havia
+            um seletor com UMA opcao que nao fazia nada (controle falso). */}
+        {/* "100%" era igual a "Ajustar" (as duas multiplicam o tamanho que cabe
+            por 1): so ficam as opcoes que mudam o tamanho de verdade. */}
         <Selecao valor={zoom} aoMudar={setZoom}
-          opcoes={[{ v: "auto", r: "Ajustar" }, { v: "0.5", r: "50%" },
-          { v: "0.75", r: "75%" }, { v: "1", r: "100%" }]} />
+          opcoes={[{ v: "auto", r: "Ajustar à tela" }, { v: "0.75", r: "75% do ajuste" },
+          { v: "0.5", r: "50% do ajuste" }]} />
         {/* A copia de edicao e o que o player mostra -- o controle fica aqui,
             ao lado do video, para ficar claro que e isto que muda a imagem na
             tela, e nao a qualidade do arquivo exportado. */}

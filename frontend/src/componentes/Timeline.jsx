@@ -7,6 +7,7 @@ import { assinaturas, novidades } from "../aovivo.js";
 import MenuAdicionar from "./MenuAdicionar.jsx";
 import * as AT from "../audio_trechos.js";
 import * as T from "../tempo.js";
+import { avisoDeMidia, direcaoDaTecla, proximoZoom } from "../timelineZoom.js";
 
 // Trilhas mais altas: com 44/30/26 as tres ficavam espremidas num notebook
 // e a de legenda encostava na borda da janela.
@@ -55,25 +56,40 @@ function useDestaque(atual, ms = DESTAQUE_MS) {
 const ACESO = "ring-2 ring-amber-300 ring-offset-1 ring-offset-[#0d0d10] z-10";
 
 /** Miniaturas (tira) e onda do audio: carregadas uma vez por projeto e
- *  refeitas quando o proxy muda. Falha vira so a ausencia: a timeline
- *  continua funcionando com os clipes lisos. */
+ *  refeitas quando o proxy muda. A timeline continua funcionando com os clipes
+ *  lisos, mas a falha NAO some calada: `erroTira` / `erroOnda` dizem por que
+ *  (a barra mostra o aviso). */
 function useTiraEOnda(api, pid, proxyPronto) {
   const [tira, setTira] = useState(null);
   const [onda, setOnda] = useState(null);
+  const [erroTira, setErroTira] = useState(null);
+  const [erroOnda, setErroOnda] = useState(null);
   useEffect(() => {
-    if (!api || !pid || !proxyPronto) { setTira(null); setOnda(null); return; }
+    if (!api || !pid || !proxyPronto) {
+      setTira(null); setOnda(null); setErroTira(null); setErroOnda(null);
+      return undefined;
+    }
     let vivo = true;
-    let tentativas = 0;
-    const buscarTira = () => api.tira(pid).then((t) => {
+    // o proxy mudou: o que estava na tela e da versao antiga, e uma falha nova
+    // nao pode aparecer ao lado de uma onda/tira velha
+    setTira(null);
+    setOnda(null);
+    setErroTira(null);
+    setErroOnda(null);
+    // A rota /tira GERA a tira na hora; `pronta: false` e falha de verdade
+    // (fonte ausente ou ffmpeg que nao conseguiu), nao "ainda gerando". Antes
+    // a tela repetia o pedido 20 vezes (cada uma rodando o ffmpeg de novo) e
+    // depois desistia calada.
+    api.tira(pid).then((t) => {
       if (!vivo) return;
       if (t?.pronta) setTira(t);
-      else if (tentativas++ < 20) setTimeout(buscarTira, 3000);
-    }).catch(() => { /* sem tira: clipe liso */ });
-    buscarTira();
-    api.onda(pid).then((o) => { if (vivo && o?.picos?.length) setOnda(o); }).catch(() => { /* sem onda */ });
+      else setErroTira(t?.erro || "o VOX não conseguiu gerar; detalhes no log");
+    }).catch((e) => { if (vivo) setErroTira(e?.message || "falha ao gerar"); });
+    api.onda(pid).then((o) => { if (vivo && o?.picos?.length) setOnda(o); })
+      .catch((e) => { if (vivo) setErroOnda(e?.message || "falha ao ler o áudio"); });
     return () => { vivo = false; };
   }, [api, pid, proxyPronto]);
-  return { tira, onda };
+  return { tira, onda, erroTira, erroOnda };
 }
 
 /** Timeline com regua, playhead e quatro trilhas. Os blocos de legenda sao os
@@ -90,7 +106,21 @@ export default function Timeline({
   const [zoom, setZoom] = useState(1);
   const dur = projeto?.video?.duracao || 1;
   const tr = { V1: {}, A1: {}, EL: {}, CC: {}, ...(trilhas || {}) };
-  const { tira, onda } = useTiraEOnda(api, projeto?.id, !!projeto?.etapas?.proxy);
+  const { tira, onda, erroTira, erroOnda } = useTiraEOnda(api, projeto?.id, !!projeto?.etapas?.proxy);
+  const avisoMidia = avisoDeMidia({ erroTira, erroOnda });
+
+  // + e - aproximam e afastam (a dica dos botoes ja prometia): sem Ctrl, que e
+  // o zoom do navegador, e sem tirar a tecla de quem esta digitando
+  useEffect(() => {
+    const aoTeclar = (e) => {
+      const d = direcaoDaTecla(e);
+      if (!d) return;
+      e.preventDefault();
+      setZoom((z) => proximoZoom(z, d));
+    };
+    window.addEventListener("keydown", aoTeclar);
+    return () => window.removeEventListener("keydown", aoTeclar);
+  }, []);
 
   useLayoutEffect(() => {
     const el = faixa.current;
@@ -374,14 +404,19 @@ export default function Timeline({
         <span className="font-mono text-[11px] text-zinc-500">
           cursor em {tempoAtual.toFixed(2)}s
         </span>
+        {avisoMidia && (
+          <span role="alert" data-aviso-midia className="truncate text-[11px] text-amber-300" title={avisoMidia}>
+            {avisoMidia}
+          </span>
+        )}
         <div className="flex-1" />
         <IconeBotao icone={Ic.Menos} dica="Menos zoom (-)"
-          onClick={() => setZoom((z) => Math.max(1, z / 1.6))} />
+          onClick={() => setZoom((z) => proximoZoom(z, -1))} />
         <span className="w-10 text-center font-mono text-[11px] text-zinc-500">
           {zoom.toFixed(1)}x
         </span>
         <IconeBotao icone={Ic.Mais} dica="Mais zoom (+)"
-          onClick={() => setZoom((z) => Math.min(40, z * 1.6))} />
+          onClick={() => setZoom((z) => proximoZoom(z, 1))} />
       </div>
 
       {/* Clicar em qualquer ponto move o playhead, nao so na regua de 24px.

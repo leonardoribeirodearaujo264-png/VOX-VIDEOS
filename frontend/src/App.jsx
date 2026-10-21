@@ -902,11 +902,21 @@ export default function App() {
       excluir: excluirSelecionado,
       excluirSelecionado,
       ripple: () => idSel && aplicar(Cortes.ripple(cortes, dur, idSel)),
-      definirInicio: () => aplicar(Cortes.definirInicio(cortes, dur, tempoAtual)),
-      definirFim: () => aplicar(Cortes.definirFim(cortes, dur, tempoAtual)),
+      // `null` = nada sobraria: o botao nao pode ficar mudo, a pessoa precisa
+      // saber por que o clique nao fez nada
+      definirInicio: () => {
+        const r = Cortes.definirInicio(cortes, dur, tempoAtual);
+        if (!r) avisar("Não há trecho mantido depois do cursor: mova o cursor para dentro de um trecho para cortar o início aqui.", "erro");
+        else aplicar(r);
+      },
+      definirFim: () => {
+        const r = Cortes.definirFim(cortes, dur, tempoAtual);
+        if (!r) avisar("Não há trecho mantido antes do cursor: mova o cursor para dentro de um trecho para cortar o fim aqui.", "erro");
+        else aplicar(r);
+      },
     };
   }, [projeto?.video?.duracao, projeto?.cortes, projeto?.elementos, projeto?.elementos3d, projeto?.motion,
-      selecao, tempoAtual, mudar]);
+      selecao, tempoAtual, mudar, avisar]);
 
   // ----------------------------------------------------------- atalhos ----
   useEffect(() => {
