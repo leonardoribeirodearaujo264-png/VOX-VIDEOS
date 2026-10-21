@@ -43,6 +43,7 @@ import grafo  # noqa: E402
 import ia  # noqa: E402
 import ia_edicao  # noqa: E402
 import remotion  # noqa: E402
+import selos  # noqa: E402
 import layout  # noqa: E402
 import legenda_premium  # noqa: E402
 import locais  # noqa: E402
@@ -2118,6 +2119,16 @@ def exportar(pid: str, opcoes: dict | None = None):
 
         q["motion"] = _esperar_motion(pid, q, t)
         caminhos_motion, avisos = arquivos_motion(q, d)
+        # selos da serie (PARTE n / Continua): saem da serie e dos trechos mantidos
+        # desta exportacao; nao ficam no project.json. Sem Remotion, avisa e segue.
+        q_grafo = q
+        if (q.get("serie") or {}).get("pontos"):
+            t.etapa(4, "desenhando os selos das partes")
+            selos_prontos, selos_cam, selos_av = selos.preparar(
+                q, d, remotion.renderizar, licenca=cofre.chave_remotion(), cortes=blocos or [])
+            caminhos_motion.update(selos_cam)
+            avisos = [*avisos, *selos_av]
+            q_grafo = {**q, "motion": [*(q.get("motion") or []), *selos_prontos]}
         for av in avisos:
             t.etapa(4, av)
         # legenda premium: camada do Remotion no lugar do ASS (que o
@@ -2135,7 +2146,7 @@ def exportar(pid: str, opcoes: dict | None = None):
         if q["video"].get("hdr") and not q["video"].get("transferencia"):
             q["video"]["transferencia"] = motor.transferencia(src)   # projeto de antes do campo
         entradas, vf, _compondo = grafo.montar(
-            q, ass, marca_png, blocos, larg, alt, caminho_matte,
+            q_grafo, ass, marca_png, blocos, larg, alt, caminho_matte,
             caminho_fundo, cenas_ok, ganho_cm,
             fontsdir=FONTES_DIR,
             pngs_elementos=pngs_el,

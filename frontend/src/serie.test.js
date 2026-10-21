@@ -235,3 +235,22 @@ describe("sugerirPontos com cortes e removerPonto com duracao", () => {
     expect(removerPonto(s, 2, DUR)).toBe(s);                    // só há 2 partes: não existe a 2ª fronteira
   });
 });
+
+// ---- paridade com backend/selos.py: os MESMOS casos (casos/serie.json) ----
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const CASOS_SERIE = JSON.parse(readFileSync(
+  resolve(dirname(fileURLToPath(import.meta.url)), "../../casos/serie.json"), "utf-8"));
+
+describe("partesDaSerie: casos compartilhados com o Python", () => {
+  for (const c of CASOS_SERIE.partes) {
+    it(c.nome, () => {
+      const got = partesDaSerie({ serie: c.serie, cortes: c.cortes, dur: c.dur })
+        .map((p) => [p.n, p.ini, p.fim, p.saida]);
+      expect(got).toHaveLength(c.partes.length);
+      got.forEach((linha, i) => linha.forEach((v, j) => expect(v).toBeCloseTo(c.partes[i][j], 5)));
+    });
+  }
+});

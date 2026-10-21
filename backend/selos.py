@@ -1,0 +1,139 @@
+"""Selos da serie: "PARTE n" no comeco de cada parte e "Continua na parte n+1" no fim.
+
+Os selos NAO ficam no project.json: saem do `serie` e dos cortes na hora de
+exportar, como motion do tipo `titulo` (a mesma composicao do Remotion, sem
+composicao nova). Assim nunca ficam velhos quando os cortes mudam, e o
+cache de render do Remotion (por props) faz "PARTE 2" render uma vez so.
+
+Tempo: as janelas saem em tempo da FONTE (como todo motion); a duracao
+pedida (3 s, 2,5 s) vale na SAIDA, ja descontando o que o corte removeu.
+Gemeo, para as partes, de frontend/src/serie.js (casos/serie.json).
+"""
+from __future__ import annotations
+
+import math
+
+import tempo as T
+
+DURACAO_SELO_S = 3.0          # "PARTE n" no comeco da parte
+DURACAO_CONTINUA_S = 2.5      # "Continua na parte n+1" no fim da parte
+SELO_PADRAO = {"formato": "parte", "continua": True}
+Y_SELO = 0.14                 # "PARTE n": faixa de cima, longe da legenda
+Y_CONTINUA = 0.07
+ESCALA_CONTINUA = 0.75
+
+
+def _arred(n: float) -> float:
+    return round(float(n), 6)
+
+
+def _pontos(serie, dur: float) -> list[float]:
+    """Ordenados, sem repetir (a menos de EPS), so os que caem dentro do video."""
+    brutos = (serie or {}).get("pontos") if isinstance(serie, dict) else None
+    v = sorted(float(p) for p in (brutos if isinstance(brutos, list) else [])
+               if isinstance(p, (int, float)) and not isinstance(p, bool) and math.isfinite(p))
+    unicos = [p for i, p in enumerate(v) if i == 0 or p - v[i - 1] > T.EPS]
+    return [p for p in unicos if T.EPS < p < dur - T.EPS]
+
+
+def partes_da_serie(serie, cortes, dur: float) -> list[dict]:
+    """Gemeo de partesDaSerie (serie.js). Sem pontos, uma parte: o video inteiro."""
+    lim = [0.0, *_pontos(serie, dur), float(dur)]
+    partes = []
+    for i in range(len(lim) - 1):
+        trs = T.recortar(cortes, dur, lim[i], lim[i + 1])
+        partes.append({"n": i + 1, "ini": lim[i], "fim": lim[i + 1], "trechos": trs,
+                       "saida": _arred(sum(b - a for a, b in trs))})
+    return partes
+
+
+def rotulo(n: int, total: int, formato: str = "parte") -> str:
+    return "PARTE %d/%d" % (n, total) if formato == "parte_de_total" else "PARTE %d" % n
+
+
+def _fonte_em(trechos: list, s: float, fim_inclusivo: bool) -> float:
+    """Instante da FONTE `s` segundos depois do comeco da parte (trechos mantidos
+    da parte). Numa emenda: o fim do trecho de cima (`fim_inclusivo`) ou o comeco
+    do de baixo."""
+    acc = 0.0
+    for a, b in trechos:
+        tam = b - a
+        if s < acc + tam - T.EPS or (fim_inclusivo and s <= acc + tam + T.EPS):
+            return _arred(a + (s - acc))
+        acc += tam
+    return _arred(trechos[-1][1]) if trechos else 0.0
+
+
+def janelas(serie, cortes, dur: float) -> list[dict]:
+    """Uma janela por selo: {id, tipo_selo, n, t0, t1, segundos, texto}. t0/t1 em
+    tempo da fonte; `segundos` e a duracao na saida. Sem 2 partes ou mais: nenhum."""
+    partes = partes_da_serie(serie, cortes, dur)
+    if len(partes) < 2:
+        return []
+    selo = {**SELO_PADRAO, **((serie or {}).get("selo") or {})}
+    total = len(partes)
+    saida = []
+    for p in partes:
+        if not p["trechos"] or p["saida"] < 1.0:
+            continue                          # parte vazia: nada onde pendurar o selo
+        d = min(DURACAO_SELO_S, p["saida"])
+        saida.append({"id": "selo-parte-%d" % p["n"], "tipo_selo": "parte", "n": p["n"],
+                      "t0": _arred(p["trechos"][0][0]), "t1": _fonte_em(p["trechos"], d, True),
+                      "segundos": _arred(d), "texto": "*PARTE* %s" % rotulo(p["n"], total, selo["formato"]).split(" ", 1)[1]})
+        if selo.get("continua") and p["n"] < total:
+            c = min(DURACAO_CONTINUA_S, p["saida"])
+            saida.append({"id": "selo-continua-%d" % p["n"], "tipo_selo": "continua", "n": p["n"] + 1,
+                          "t0": _fonte_em(p["trechos"], p["saida"] - c, False),
+                          "t1": _arred(p["trechos"][-1][1]), "segundos": _arred(c),
+                          "texto": "Continua na *parte* %d" % (p["n"] + 1)})
+    return saida
+
+
+def itens(q: dict, cortes=None) -> list[dict]:
+    """Os selos como itens `motion` (sem arquivo ainda, sem gravar no projeto).
+    `cortes`: os trechos mantidos que o export usa (`blocos`); sem eles, os do projeto."""
+    import motion_lib
+    dur = float((q.get("video") or {}).get("duracao") or 0)
+    if dur <= 0:
+        return []
+    fora = []
+    for j in janelas(q.get("serie"), q.get("cortes") or [] if cortes is None else cortes, dur):
+        continua = j["tipo_selo"] == "continua"
+        props = motion_lib.validar("titulo", {
+            "texto": j["texto"], "segundos": j["segundos"],
+            "y": Y_CONTINUA if continua else Y_SELO,
+            "escala": ESCALA_CONTINUA if continua else 1.0,
+            "estilo": "destaque", "marcador": "pilula", "entrada": "pop", "maiusculas": True,
+        }, q)
+        fora.append({"id": j["id"], "tipo": "titulo", "t0": j["t0"], "t1": j["t1"], "props": props,
+                     "x": props["x"], "y": props["y"], "escala": props["escala"],
+                     "estado": "fila", "origem": "serie", "erro": None})
+    return fora
+
+
+def preparar(q: dict, pasta, renderizar, licenca=None, cortes=None) -> tuple[list[dict], dict, list[str]]:
+    """Renderiza (ou pega do cache) o WebM de cada selo. Devolve (itens com
+    arquivo, {id: caminho}, avisos). Nada levanta: se o Remotion falhar o VOX
+    exporta sem os selos e diz isso, como com qualquer motion."""
+    from pathlib import Path
+    import remotion
+    pasta = Path(pasta)
+    try:
+        itens_ = itens(q, cortes)
+    except ValueError as e:
+        return [], {}, ["selos da serie ficaram de fora: %s" % e]
+    if not itens_:
+        return [], {}, []
+    if not remotion.disponivel():
+        return [], {}, ["selos da serie (PARTE n) ficaram de fora: %s" % remotion.estado()["motivo"]]
+    prontos, caminhos, avisos = [], {}, []
+    for it in itens_:
+        destino = pasta / "midia" / remotion.novo_nome("titulo", it["props"])
+        try:
+            renderizar("titulo", it["props"], destino, licenca=licenca)
+        except Exception as e:       # noqa: BLE001 - a exportacao segue sem este selo
+            avisos.append("selo %s ficou de fora: %s" % (it["id"], e))
+            continue
+        prontos.append({**it, "arquivo": destino.name, "estado": "ok"})
+        caminhos[it["id"]] = destino
+    return prontos, caminhos, avisos
