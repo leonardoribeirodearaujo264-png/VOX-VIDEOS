@@ -414,6 +414,9 @@ export default function App() {
     historico.current = { pilha: [JSON.stringify(p)], pos: 0 };
     sincronizarHistorico();
     setSujo(false);
+    // as palavras do projeto ANTERIOR nao podem servir ao novo enquanto a
+    // transcricao dele nao chega (a timeline mede o zoom pelos blocos de legenda)
+    setPalavras([]);
     api.transcricao(id).then((t) => setPalavras(t.words || [])).catch(() => setPalavras([]));
     api.versoes(id).then(setVersoes).catch(() => setVersoes([]));
     setRosto(null);
@@ -1098,6 +1101,7 @@ export default function App() {
   const fecharProjeto = useCallback(() => {
     setTocando(false); setSelecao(null); setGaveta(null); setBiblioteca(null);
     setProjeto(null);
+    setPalavras([]);
     recarregarLista();
   }, [recarregarLista]);
 
