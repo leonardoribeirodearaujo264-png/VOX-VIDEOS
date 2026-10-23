@@ -1,0 +1,20 @@
+{
+  "_": "args de motion_lib.validar('explicacao', ...) para o modelo `icones`; `t` em segundos desde o inicio do painel",
+  "grade": {
+    "t0": 0, "t1": 5, "fundo": "claro", "altura_frac": 0.4,
+    "batidas": [
+      {"modelo": "titulo_painel", "t": 0.1, "texto": "Conecte *todas* as redes", "kicker": "redes sociais"},
+      {"modelo": "icones", "t": 0.5, "arranjo": "grade",
+       "itens": [{"marca": "Instagram", "t": 0.8}, {"marca": "LinkedIn", "t": 1.4}, {"marca": "YouTube", "t": 2.0}, {"marca": "TikTok", "t": 2.6}]}
+    ]
+  },
+  "orbita": {
+    "t0": 0, "t1": 6, "fundo": "noite", "altura_frac": 0.4,
+    "batidas": [
+      {"modelo": "titulo_painel", "t": 0.1, "texto": "O Claude agora *conecta*", "kicker": "integracoes"},
+      {"modelo": "icones", "t": 0.5, "arranjo": "orbita", "centro": {"marca": "Claude", "rotulo": "Claude"},
+       "itens": [{"marca": "Instagram", "t": 1.0}, {"marca": "TikTok", "t": 1.6}, {"marca": "YouTube", "t": 2.2},
+                 {"marca": "X", "rotulo": "X", "t": 2.8}, {"marca": "LinkedIn", "t": 3.4}, {"marca": "Metricool", "t": 4.0}]}
+    ]
+  }
+}
