@@ -1,0 +1,4 @@
+{"t0": 0, "t1": 8, "fundo": "escuro", "altura_frac": 0.4,
+ "batidas": [
+  {"modelo": "campo_digitando", "t": 0.2, "variante": "chat", "texto": "Como edito mais rápido?", "placeholder": "Escreva uma mensagem", "resposta": "Peça a edição por comando de texto."}
+ ]}

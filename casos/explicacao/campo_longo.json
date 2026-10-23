@@ -1,0 +1,4 @@
+{"t0": 0, "t1": 5.5, "fundo": "claro", "altura_frac": 0.4,
+ "batidas": [
+  {"modelo": "campo_digitando", "t": 0.1, "variante": "comentario", "texto": "Quero aprender a editar vídeos do zero ainda hoje mesmo", "placeholder": "Adicione um comentário"}
+ ]}

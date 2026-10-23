@@ -1,0 +1,5 @@
+{"t0": 0, "t1": 6, "fundo": "noite", "altura_frac": 0.4,
+ "batidas": [
+  {"modelo": "titulo_painel", "t": 0, "texto": "Pergunte ao *assistente*", "kicker": "chat"},
+  {"modelo": "campo_digitando", "t": 0.1, "variante": "chat", "texto": "Qual o melhor horário para postar?", "resposta": "Às 19h costuma render mais."}
+ ]}
