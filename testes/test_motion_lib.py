@@ -78,7 +78,7 @@ def test_catalogo_bate_com_o_root_tsx():
                       - set(motion_lib.INTERNAS.values()))
     assert not sobram_no_root, "composicoes sem tipo no catalogo: %s" % sobram_no_root
     assert set(motion_lib.TIPOS) == {"titulo", "card_noticia", "lower_third", "contador", "checklist",
-                                     "destaque", "juridico", "transicao", "grafico", "comparacao", "linha_tempo"}
+                                     "destaque", "juridico", "transicao", "grafico", "comparacao", "linha_tempo", "explicacao"}
 
 
 def test_cada_tipo_tem_os_campos_declarados():

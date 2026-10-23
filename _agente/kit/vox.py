@@ -25,6 +25,10 @@ VOX_TRABALHO). Caminhos relativos sao relativos a ela.
                                     --pessoa cima so quando a pessoa pedir
     vox analisar [--de S --ate S]   trechos da fala que pedem explicacao visual (numero, lista, passos,
                                     comparacao, prazo, citacao) com o layout sugerido; so o que foi DITO
+    vox explicacao SPEC.json -o assets/x.webm [--so-conferir] [--edicao scripts/edicao.json]
+                                    painel explicativo de varias batidas (titulo, icones, app com cursor, numero, campo
+                                    digitando) com os elementos entrando NAS PALAVRAS (SPEC usa indices de
+                                    `vox transcricao --indices`); recusa texto que a pessoa nao disse
     vox estilos                     estilos de legenda disponiveis
     vox modelos [NOME]              guias de estilo (cores, fontes, ritmo); com NOME, o guia inteiro
     vox motions                     catalogo de motion graphics do Remotion
@@ -445,6 +449,58 @@ def c_motion(a):
 PARALELOS_PADRAO = 3
 
 
+def _manter_do_trabalho(edicao_arg: str | None) -> list:
+    """Os trechos que ficam (tempo da fonte): do edicao.json indicado, de scripts/edicao.json ou de scripts/manter.json."""
+    for nome in ([edicao_arg] if edicao_arg else []) + ["scripts/edicao.json", "scripts/manter.json"]:
+        arq = caminho(nome)
+        if arq.exists():
+            try:
+                dado = json.loads(arq.read_text(encoding="utf-8"))
+            except ValueError:
+                continue
+            m = dado.get("manter") if isinstance(dado, dict) else dado
+            if isinstance(m, list) and m:
+                return m
+    return []
+
+
+def c_explicacao(a):
+    """Painel explicativo: resolve os indices de palavra em segundos da SAIDA, confere o literal e renderiza."""
+    import cofre
+    import explicacao_lib as E
+    w = palavras()
+    if not w:
+        raise Erro("o video ainda nao foi transcrito (entrada/transcricao.json nao existe)")
+    try:
+        spec = json.loads(caminho(a.spec, True).read_text(encoding="utf-8"))
+    except ValueError as e:
+        raise Erro("o SPEC precisa ser JSON: %s" % e)
+    dur = float(projeto()["duracao"])
+    try:
+        res = E.resolver(spec, w, _manter_do_trabalho(a.edicao), dur)
+        fala = res.pop("fala")
+        E.conferir_literal(res["batidas"], fala)
+    except ValueError as e:
+        raise Erro(str(e))
+    pj = projeto()
+    p = {"formato": pj.get("formato") or "9:16", "video": {"duracao": dur}, "tema": pj.get("tema") or {}}
+    import motion_lib
+    try:
+        props = motion_lib.validar("explicacao", res, p)
+    except ValueError as e:
+        raise Erro(str(e))
+    resumo = {"t0": res["t0"], "t1": res["t1"], "segundos": props["segundos"], "lugar": props["lugar"], "fundo": props["fundo"],
+              "y": props["y"], "altura_frac": props["altura_frac"],
+              "batidas": [{"modelo": b["modelo"], "t": b["t"]} for b in props["batidas"]],
+              "no_edicao_json": {"tipo": "motion", "arquivo": a.saida, "t0": res["t0"], "t1": res["t1"]}}
+    if a.so_conferir:
+        print(json.dumps({"ok": True, "conferido": resumo}, ensure_ascii=False))
+        return
+    tipo, props, saida = "explicacao", props, caminho(a.saida)
+    r = _renderizar_motion(tipo, props, saida, cofre.chave_remotion())
+    print(json.dumps({**r, "conferido": resumo}, ensure_ascii=False))
+
+
 def c_motion_lote(a):
     """Varios motions de uma vez, em paralelo. ARQ.json:
     [{"tipo": "titulo", "props": {...} ou "scripts/t.json", "saida": "assets/t.webm"}, ...]
@@ -795,6 +851,8 @@ def main(argv=None) -> int:
     s = sp.add_parser("rosto"); s.add_argument("--de", type=float); s.add_argument("--ate", type=float)
     s = sp.add_parser("divisao"); s.add_argument("--de", type=float); s.add_argument("--ate", type=float)
     s.add_argument("--altura", type=float); s.add_argument("--pessoa", choices=["baixo", "cima"], default="baixo")
+    s = sp.add_parser("explicacao"); s.add_argument("spec"); s.add_argument("-o", "--saida", required=True)
+    s.add_argument("--edicao"); s.add_argument("--so-conferir", action="store_true")
     s = sp.add_parser("analisar"); s.add_argument("--de", type=float); s.add_argument("--ate", type=float)
     sp.add_parser("estilos"); sp.add_parser("motions"); sp.add_parser("cenarios")
     s = sp.add_parser("modelos"); s.add_argument("nome", nargs="?")

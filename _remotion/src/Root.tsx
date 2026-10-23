@@ -12,6 +12,7 @@ import {Transicao, transicaoSchema} from './Transicao';
 import {Grafico, graficoSchema} from './Grafico';
 import {Comparacao, comparacaoSchema} from './Comparacao';
 import {LinhaTempo, linhaTempoSchema} from './LinhaTempo';
+import {Explicacao, explicacaoSchema} from './explicacao/Explicacao';
 import {carregarFontes} from './fontes';
 import {LegendasPremium} from './legendas/LegendaPremium';
 import type {BlocoLegenda} from './legendas/tipos';
@@ -109,6 +110,9 @@ export const RemotionRoot: React.FC = () => (
       width={1080} height={1920} fps={30} durationInFrames={150} />
     <Composition id="LinhaTempo" component={com(LinhaTempo)} schema={linhaTempoSchema}
       defaultProps={linhaTempoSchema.parse({})} calculateMetadata={metadados}
+      width={1080} height={1920} fps={30} durationInFrames={150} />
+    <Composition id="Explicacao" component={com(Explicacao)} schema={explicacaoSchema}
+      defaultProps={explicacaoSchema.parse({})} calculateMetadata={metadados}
       width={1080} height={1920} fps={30} durationInFrames={150} />
     <Composition id="Transicao" component={com(Transicao)} schema={transicaoSchema}
       defaultProps={transicaoSchema.parse({segundos: 0.5, y: 0.5})} calculateMetadata={metadados}

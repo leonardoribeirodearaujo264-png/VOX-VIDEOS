@@ -343,6 +343,26 @@ def _linha_tempo(args: dict, p: dict) -> dict:
     return props
 
 
+def _explicacao(args: dict, p: dict) -> dict:
+    """Painel explicativo de varias batidas (`explicacao_lib`). As batidas chegam com `t` em segundos relativos ao
+    painel (o kit troca os indices de palavra por segundos com `explicacao_lib.resolver`)."""
+    import explicacao_lib as E
+    props = _base("explicacao", args, p)
+    altura_frac = _numero(args, "altura_frac", 0.12, 0.6, 0.4, tipo="explicacao")
+    lugar = args.get("lugar") or "faixa"
+    fundo = args.get("fundo") or "escuro"
+    if lugar not in E.LUGARES:
+        raise ValueError("explicacao: `lugar` = %r nao existe; use %s" % (lugar, ", ".join(E.LUGARES)))
+    if fundo not in E.FUNDOS:
+        raise ValueError("explicacao: `fundo` = %r nao existe; use %s" % (fundo, ", ".join(E.FUNDOS)))
+    if args.get("y") is None:
+        props["y"] = round(altura_frac / 2, 4)               # a faixa de cima da tela dividida
+    props.update(lugar=lugar, fundo=fundo, altura_frac=altura_frac,
+                 largura_frac=_numero(args, "largura_frac", 0.3, 1, 1.0 if lugar == "faixa" else 0.9, tipo="explicacao"),
+                 batidas=E.validar_batidas(args.get("batidas"), props["segundos"]))
+    return props
+
+
 def _destaque(args: dict, p: dict) -> dict:
     pad = _pad("destaque", p)
     props = _base("destaque", args, p)
@@ -534,6 +554,28 @@ TIPOS: dict[str, dict] = {
             "altura_frac": {"type": "number", "minimum": 0.12, "maximum": 0.6},
         }, ["marcos"]),
         "props": _linha_tempo,
+    },
+    "explicacao": {
+        "composicao": "Explicacao",
+        "descricao": ("Painel explicativo de VARIAS batidas, no padrao dos videos de referencia (cenario com luz, vinheta e grao; "
+                      "os elementos entram nas palavras certas). Use `vox explicacao` (ele troca indices de palavra por segundos e "
+                      "confere que tudo o que aparece escrito foi DITO). Modelos: titulo_painel, icones (marcas/ferramentas em "
+                      "grade ou orbita), app_passos (janela de app generica com cursor que clica e campo que digita), numero "
+                      "(odometro ou cronometro), campo_digitando (comentario ou chat). `lugar` faixa cobre a faixa da tela "
+                      "dividida; `fundo` claro, escuro, noite ou cor."),
+        "tam": (1.0, 0.4), "y_padrao": 0.2,
+        "args": _args({
+            "lugar": {"type": "string", "enum": ["faixa", "cartao"]},
+            "fundo": {"type": "string", "enum": ["claro", "escuro", "noite", "cor"]},
+            "largura_frac": {"type": "number", "minimum": 0.3, "maximum": 1},
+            "altura_frac": {"type": "number", "minimum": 0.12, "maximum": 0.6,
+                            "description": "a `altura` da divisao (0,35 a 0,50)"},
+            "batidas": {"type": "array", "minItems": 1, "maxItems": 12, "items": {"type": "object", "properties": {
+                "modelo": {"type": "string", "enum": ["titulo_painel", "icones", "app_passos", "numero", "campo_digitando"]},
+                "t": {"type": "number", "minimum": 0, "description": "segundos desde o inicio do painel"}},
+                "required": ["modelo"]}},
+        }, ["batidas"]),
+        "props": _explicacao,
     },
     "destaque": {
         "composicao": "Destaque",
