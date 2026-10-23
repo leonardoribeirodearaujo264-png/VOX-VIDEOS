@@ -1,0 +1,55 @@
+/* Tela de inicio "Estudio": claro e editorial, so nesta tela (o editor segue
+   escuro). As cores ficam em variaveis --e-* dentro de .tema-estudio, para
+   nao vazar para o resto do app. Fontes do sistema: o VOX funciona offline. */
+.tema-estudio {
+  --e-fundo: #F6F2EA;
+  --e-papel: #FFFDF8;
+  --e-papel-2: #F1ECE2;
+  --e-linha: rgba(60, 45, 20, .12);
+  --e-linha-forte: rgba(60, 45, 20, .22);
+  --e-tinta: #1D1A15;
+  --e-tinta-2: #4A443A;
+  --e-mudo: #6B6457;
+  --e-verde: #0E6B4E;
+  --e-verde-fundo: #0F3D2E;
+  --e-verde-tinta: rgba(14, 107, 78, .09);
+  --e-perigo: #B42318;
+  --e-perigo-tinta: rgba(180, 35, 24, .07);
+  --e-aviso: #8A5300;
+  --e-aviso-tinta: rgba(214, 140, 20, .12);
+  --e-sombra: 0 1px 1px rgba(60, 45, 20, .04), 0 12px 32px -12px rgba(60, 45, 20, .16);
+  --e-serif: "Fraunces", Georgia, "Times New Roman", serif;
+  background: var(--e-fundo);
+  color: var(--e-tinta);
+  color-scheme: light;
+}
+
+.tema-estudio .e-titulo { font-family: var(--e-serif); letter-spacing: -.01em; }
+
+/* foco visivel em tudo que se clica */
+.tema-estudio button:focus-visible,
+.tema-estudio a:focus-visible,
+.tema-estudio input:focus-visible,
+.tema-estudio summary:focus-visible {
+  outline: 2px solid var(--e-verde);
+  outline-offset: 2px;
+}
+
+/* pulso do "rodando agora"; quem pediu menos movimento fica parado */
+@keyframes e-pulso { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+.tema-estudio .e-pulso { animation: e-pulso 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .tema-estudio .e-pulso { animation: none; }
+}
+
+.tema-estudio dialog::backdrop { background: rgba(29, 26, 21, .45); }
+
+/* sombra e borda de erro em classes proprias: o Tailwind le
+   `shadow-[var(--x)]` como COR de sombra e nao gera box-shadow, e `/40` em
+   var() nao gera nada. */
+.tema-estudio .e-sombra { box-shadow: var(--e-sombra); }
+.tema-estudio .e-borda-perigo { border-color: color-mix(in srgb, var(--e-perigo) 40%, transparent); }
+
+/* o cartao tem overflow:hidden: o foco do botao interno e desenhado por dentro */
+.tema-estudio .e-card:focus-within { outline: 2px solid var(--e-verde); outline-offset: -2px; }
+.tema-estudio .e-card button:focus-visible { outline-offset: -2px; }

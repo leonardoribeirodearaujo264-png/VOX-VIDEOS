@@ -85,6 +85,13 @@ export const api = {
   config: () => j("/api/config"),
   atualizacao: () => j("/api/atualizacao"),
   atualizar: () => j("/api/atualizacao/instalar", { method: "POST" }),
+  // fila central de encodes e limpeza do cache (tela de inicio)
+  fila: () => j("/api/fila"),
+  planoLimpeza: () => j("/api/cache/limpeza"),
+  executarLimpeza: (confirmar) => j("/api/cache/limpeza", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ confirmar }),
+  }),
   licenca: () => j("/api/licenca"),
   ativarLicenca: (chave) => j("/api/licenca", {
     method: "POST", headers: { "content-type": "application/json" },
