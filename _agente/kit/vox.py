@@ -23,6 +23,8 @@ VOX_TRABALHO). Caminhos relativos sao relativos a ela.
                                     tela dividida: onde fica a faixa do elemento, o centro e o tamanho maximo do
                                     card, onde a legenda cai e onde o rosto fica. A pessoa fica EMBAIXO;
                                     --pessoa cima so quando a pessoa pedir
+    vox analisar [--de S --ate S]   trechos da fala que pedem explicacao visual (numero, lista, passos,
+                                    comparacao, prazo, citacao) com o layout sugerido; so o que foi DITO
     vox estilos                     estilos de legenda disponiveis
     vox modelos [NOME]              guias de estilo (cores, fontes, ritmo); com NOME, o guia inteiro
     vox motions                     catalogo de motion graphics do Remotion
@@ -318,6 +320,35 @@ def c_divisao(a):
                          if pes and abs(ypct - D.LEGENDA_SOB_O_CARD * 100.0) < 1e-6 else ""),
     }
     print(json.dumps(saida, ensure_ascii=False))
+
+
+def c_analisar(a):
+    """Momentos da fala que pedem um card, com tipo, janela, layout sugerido e o trecho literal.
+    Determinista e local (nao usa API). Guarda em entrada/analise.json; a sugestao e do agente decidir."""
+    import analise_fala as AF
+    w = palavras()
+    if not w:
+        raise Erro("o video ainda nao foi transcrito (entrada/transcricao.json nao existe)")
+    dur = float(projeto()["duracao"])
+    cache = TRABALHO / "entrada" / "analise.json"
+    chave = AF.chave(w)
+    res = None
+    if cache.exists():
+        try:
+            c = json.loads(cache.read_text(encoding="utf-8"))
+            if c.get("chave") == chave:
+                res = c["analise"]
+        except (ValueError, KeyError):
+            res = None
+    if res is None:
+        res = AF.analisar(w, dur)
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps({"chave": chave, "analise": res}, ensure_ascii=False), encoding="utf-8")
+    de, ate = a.de or 0.0, a.ate if a.ate is not None else 1e9
+    res = {**res, "momentos": [m for m in res["momentos"] if m["t1"] > de and m["t0"] < ate]}
+    res["aviso"] = ("sugestao automatica pelo texto: confira no quadro e na fala. Use so os valores de `literal`/`valores`; "
+                    "nao complete lei, prazo, valor ou decisao que a pessoa nao disse. Tempos da FONTE.")
+    print(json.dumps(res, ensure_ascii=False, indent=1))
 
 
 def c_estilos(a):
@@ -764,6 +795,7 @@ def main(argv=None) -> int:
     s = sp.add_parser("rosto"); s.add_argument("--de", type=float); s.add_argument("--ate", type=float)
     s = sp.add_parser("divisao"); s.add_argument("--de", type=float); s.add_argument("--ate", type=float)
     s.add_argument("--altura", type=float); s.add_argument("--pessoa", choices=["baixo", "cima"], default="baixo")
+    s = sp.add_parser("analisar"); s.add_argument("--de", type=float); s.add_argument("--ate", type=float)
     sp.add_parser("estilos"); sp.add_parser("motions"); sp.add_parser("cenarios")
     s = sp.add_parser("modelos"); s.add_argument("nome", nargs="?")
     s = sp.add_parser("cenario"); s.add_argument("id")

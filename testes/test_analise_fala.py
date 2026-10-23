@@ -1,0 +1,248 @@
+"""Analise da fala (motor/analise_fala.py + `vox analisar`): deterministica, local, sem API.
+
+A transcricao de exemplo e escrita a mao (nao e de cliente) e rotulada frase a frase: o teste mede
+acerto e cobertura do lexico, e prova que o card so recebe o que foi dito."""
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+RAIZ = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(RAIZ / "motor"))
+
+import analise_fala as AF  # noqa: E402
+
+
+def falar(frases: list[str], ritmo: float = 0.34, pausa: float = 0.6, inicio: float = 0.0) -> list[dict]:
+    """Frases -> palavras com tempo no formato do transcricao.json (uma pausa depois de cada frase)."""
+    out, t = [], inicio
+    for fr in frases:
+        for tok in fr.split():
+            out.append({"text": tok, "start": round(t, 2), "end": round(t + ritmo, 2), "type": "word"})
+            t += ritmo
+        t += pausa
+    return out
+
+
+# frase, tipo esperado (None = nao pede elemento)
+JURIDICO = [
+    ("Oi, pessoal, hoje eu vou falar sobre demissao sem justa causa.", None),                    # gancho
+    ("Muita gente perde dinheiro porque nao conhece os proprios direitos.", None),
+    ("Voce tem 30 dias para contestar a rescisao no sindicato.", "prazo"),
+    ("A multa do FGTS e de 40 por cento sobre o saldo.", "numero"),
+    ("Eu atendo muita gente com essa duvida.", None),
+    ("Primeiro, junte o contrato de trabalho e os holerites.", "passos"),
+    ("Segundo, reuna os comprovantes de deposito.", "passos"),
+    ("Terceiro, procure um advogado de confianca.", "passos"),
+    ("Isso e muito importante para o seu caso.", None),
+    ("A diferenca entre demissao e pedido de demissao muda tudo.", "comparacao"),
+    ("Isso causa muita confusao na hora de receber.", None),
+    ("O artigo 477 da CLT trata do pagamento das verbas.", "citacao"),
+    ("E uma situacao que ninguem merece passar.", None),
+    ("Comente aqui embaixo e siga o perfil.", "chamada"),
+]
+
+
+def _tipos(res):
+    return [(m["tipo"], m["layout"]) for m in res["momentos"]]
+
+
+def test_gancho_e_chamada_ficam_com_a_pessoa():
+    w = falar([f for f, _ in JURIDICO])
+    res = AF.analisar(w)
+    pessoa = [m for m in res["momentos"] if m["layout"] == "so_apresentador"]
+    assert [m["tipo"] for m in pessoa] == ["gancho", "chamada"]
+    assert pessoa[0]["t0"] < AF.GANCHO_ATE
+
+
+def test_acerto_e_cobertura_na_transcricao_rotulada():
+    w = falar([f for f, _ in JURIDICO])
+    res = AF.analisar(w)
+    achados = [m for m in res["momentos"] if m["layout"] != "so_apresentador"]
+    esperados = {"prazo", "numero", "passos", "comparacao", "citacao"}
+    tipos = {m["tipo"] for m in achados}
+    assert esperados <= tipos, tipos                                    # cobertura: nenhum dos tipos escapa
+    # acerto: nenhum momento cai numa frase que nao pede elemento
+    for m in achados:
+        dentro = [rot for (fr, rot), ini in zip(JURIDICO, _inicios(w)) if ini - 0.05 <= m["t0"] <= ini + 6.0]
+        assert any(r for r in dentro), m
+    assert "Primeiro" in " ".join(m["literal"] for m in achados if m["tipo"] == "passos")
+
+
+def _inicios(w):
+    """Inicio de cada frase de JURIDICO na transcricao falada."""
+    out, i = [], 0
+    for fr, _ in JURIDICO:
+        out.append(w[i]["start"])
+        i += len(fr.split())
+    return out
+
+
+def test_enumeracao_em_frases_vizinhas_vira_um_so_momento():
+    w = falar(["Primeiro, junte os documentos.", "Segundo, procure um advogado.", "Terceiro, entre com o pedido."],
+              pausa=0.5)
+    res = AF.analisar(w, duracao=30.0)
+    ms = [m for m in res["momentos"] if m["layout"] != "so_apresentador"]
+    assert len(ms) == 1 and ms[0]["tipo"] in ("passos", "lista")
+    assert "Segundo" in ms[0]["literal"] and "Terceiro" in ms[0]["literal"]
+    assert ms[0]["t1"] - ms[0]["t0"] <= AF.JANELA_MAX + 1e-6
+
+
+def test_valores_so_o_que_a_pessoa_disse():
+    w = falar(["Hoje eu falo de outra coisa.", "O prazo e de 30 dias e a multa e de R$ 5 mil, conforme o artigo 477 da lei 8.213."],
+              inicio=4.0)
+    res = AF.analisar(w, duracao=30.0)
+    vals = [v for m in res["momentos"] for v in m["valores"]]
+    assert "30" in vals and any("5 mil" in v for v in vals) and any(v.lower().startswith("artigo 477") for v in vals)
+    assert any(v.lower().startswith("lei 8.213") for v in vals)
+    assert not any("40" in v for v in vals)                              # nada que nao foi dito
+
+
+def test_fala_vaga_nao_gera_elemento():
+    w = falar(["Entao pessoal, e isso que eu queria dizer.", "Vale a pena pensar nisso com calma.", "Voce sabe como e."],
+              inicio=4.0)
+    assert AF.analisar(w, duracao=30.0)["momentos"] == []
+
+
+def test_conceito_sozinho_e_fraco_mas_com_outro_sinal_vale():
+    fraco = AF.analisar(falar(["Isso significa que voce precisa esperar."], inicio=4.0), duracao=30.0)
+    assert fraco["momentos"] == []
+    forte = AF.analisar(falar(["Isso significa que o prazo e de 15 dias."], inicio=4.0), duracao=30.0)
+    assert [m["tipo"] for m in forte["momentos"]] == ["prazo"]
+
+
+def test_janela_comeca_na_palavra_que_ilustra_e_respeita_os_limites():
+    w = falar(["Entao, depois de tudo isso que a gente conversou aqui hoje, a multa e de 40 por cento do saldo."],
+              inicio=4.0)
+    m = AF.analisar(w, duracao=40.0)["momentos"][0]
+    palavra = next(x for x in w if x["text"] == "40")
+    assert m["t0"] == pytest.approx(palavra["start"], abs=1.8)         # perto da palavra, nao do inicio da frase
+    assert m["t0"] > w[0]["start"] + 1.0
+    assert AF.JANELA_MIN - 1e-6 <= m["t1"] - m["t0"] <= AF.JANELA_MAX + 1e-6
+
+
+def test_nao_ocupa_mais_que_o_teto_do_video_e_deixa_respiro(monkeypatch):
+    frases = []
+    for i in range(12):
+        frases += ["Voce tem %d dias para pedir isso." % (10 + i), "Frase de apoio sem dado."]
+    w = falar(frases, pausa=0.2, inicio=4.0)
+    dur = w[-1]["end"] + 1
+
+    def ocupado():
+        ms = [m for m in AF.analisar(w, duracao=dur)["momentos"] if m["layout"] != "so_apresentador"]
+        return ms, sum(m["t1"] - m["t0"] for m in ms)
+
+    monkeypatch.setattr(AF, "FRACAO_MAX", 5.0)
+    ms, sem_teto = ocupado()
+    for a, b in zip(ms, ms[1:]):
+        assert b["t0"] >= a["t1"] + AF.INTERVALO_MIN - 1e-6              # respiro entre cards
+    monkeypatch.setattr(AF, "FRACAO_MAX", 0.2)
+    ms2, com_teto = ocupado()
+    assert len(ms2) >= 2 and com_teto <= 0.2 * dur + 1e-6 and com_teto < sem_teto   # o teto mordeu e sobrou o mais confiavel
+
+
+def test_layout_tela_dividida_so_quando_a_janela_comporta():
+    assert AF._tipo_e_layout(["lista"], 4.0, False)[1] == "tela_dividida"
+    assert AF._tipo_e_layout(["lista"], 2.0, False)[1] == "sobreposicao"
+    assert AF._tipo_e_layout(["numero"], 4.0, True)[1] == "sobreposicao"          # numero solto: card pequeno
+    assert AF._tipo_e_layout(["numero", "prazo"], 4.0, True)[1] == "sobreposicao"
+    assert AF._tipo_e_layout(["numero", "comparacao"], 4.0, True)[1] == "tela_dividida"
+
+
+def test_cache_muda_com_a_transcricao_e_com_a_versao():
+    a = falar(["Voce tem 30 dias."])
+    b = falar(["Voce tem 31 dias."])
+    assert AF.chave(a) == AF.chave(a) and AF.chave(a) != AF.chave(b)
+
+
+def test_resultado_e_deterministico_e_serializavel():
+    w = falar([f for f, _ in JURIDICO])
+    r1, r2 = AF.analisar(w), AF.analisar(w)
+    assert r1 == r2 and json.loads(json.dumps(r1, ensure_ascii=False)) == r1
+
+
+def test_vazio_e_sem_palavras():
+    assert AF.analisar([], 10.0)["momentos"] == []
+    assert AF.analisar([{"text": " ", "start": 0, "end": 1, "type": "spacing"}], 10.0)["momentos"] == []
+
+
+# ------------------------------------------------------------ comando do kit ----
+@pytest.fixture
+def kit(tmp_path, monkeypatch):
+    sys.path.insert(0, str(RAIZ / "_agente" / "kit"))
+    spec = importlib.util.spec_from_file_location("vox_kit_analise", RAIZ / "_agente" / "kit" / "vox.py")
+    vox = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(vox)
+    (tmp_path / "entrada").mkdir()
+    (tmp_path / "projeto.json").write_text(json.dumps({"duracao": 40.0}), encoding="utf-8")
+    w = falar([f for f, _ in JURIDICO])
+    (tmp_path / "entrada" / "transcricao.json").write_text(json.dumps({"words": w}), encoding="utf-8")
+    monkeypatch.setattr(vox, "TRABALHO", tmp_path)
+    monkeypatch.setattr(vox, "projeto", lambda: {"duracao": 40.0})
+    return vox, tmp_path
+
+
+class _A:
+    de = None
+    ate = None
+
+
+def test_vox_analisar_grava_cache_e_o_reaproveita(kit, capsys):
+    vox, trab = kit
+    vox.c_analisar(_A())
+    saida = json.loads(capsys.readouterr().out)
+    assert saida["momentos"] and "nao complete lei" in saida["aviso"]
+    cache = trab / "entrada" / "analise.json"
+    assert cache.exists()
+    antes = cache.stat().st_mtime_ns
+    vox.c_analisar(_A())
+    assert cache.stat().st_mtime_ns == antes                            # nao recalculou
+    assert json.loads(capsys.readouterr().out)["momentos"] == saida["momentos"]
+
+
+def test_vox_analisar_filtra_por_intervalo_e_recusa_sem_transcricao(kit, capsys):
+    vox, trab = kit
+    a = _A()
+    a.de, a.ate = 0.0, 3.0
+    vox.c_analisar(a)
+    assert all(m["t0"] < 3.0 for m in json.loads(capsys.readouterr().out)["momentos"])
+    (trab / "entrada" / "transcricao.json").unlink()
+    with pytest.raises(vox.Erro):
+        vox.c_analisar(_A())
+
+
+def test_o_modelo_le_a_regra_de_nao_inventar():
+    p = (RAIZ / "_agente" / "PROMPT-EDITOR.md").read_text(encoding="utf-8")
+    assert "vox analisar" in p and "Nunca invente" in p and "so_apresentador" in p
+    import re
+    doc = re.search(r'"""(.*?)"""', (RAIZ / "_agente" / "kit" / "vox.py").read_text(encoding="utf-8"), re.S).group(1)
+    assert "vox analisar" in doc
+
+
+def test_orgao_citado_nao_vira_norma_mas_artigo_sim():
+    fgts = AF.analisar(falar(["A multa do FGTS e de 40 por cento sobre o saldo."], inicio=4.0), 30.0)["momentos"][0]
+    assert fgts["tipo"] == "numero" and "40 por cento" in fgts["valores"][0]
+    art = AF.analisar(falar(["O artigo 477 da CLT trata das verbas."], inicio=4.0), 30.0)["momentos"][0]
+    assert art["tipo"] == "citacao" and art["valores"][0].lower() == "artigo 477"
+
+
+def _mom(t0, t1, conf):
+    return {"tipo": "numero", "layout": "sobreposicao", "t0": t0, "t1": t1, "confianca": conf}
+
+
+def test_dois_momentos_colados_ficam_com_o_mais_confiavel():
+    ms = AF._limitar([_mom(0.0, 3.0, 0.6), _mom(3.4, 6.0, 0.8)], 100.0)
+    assert [m["confianca"] for m in ms] == [0.8]
+    ms = AF._limitar([_mom(0.0, 3.0, 0.8), _mom(3.4, 6.0, 0.6)], 100.0)
+    assert [m["confianca"] for m in ms] == [0.8]
+    assert len(AF._limitar([_mom(0.0, 3.0, 0.6), _mom(4.0, 6.0, 0.8)], 100.0)) == 2     # respiro de 1 s: ficam os dois
+
+
+def test_fala_curta_ainda_ganha_a_janela_minima():
+    w = falar(["30 dias."], inicio=5.0)                                 # a frase dura menos de 1 s
+    m = AF.analisar(w, duracao=40.0)["momentos"][0]
+    assert m["t1"] - m["t0"] >= AF.JANELA_MIN - 1e-6

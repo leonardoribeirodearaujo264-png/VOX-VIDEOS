@@ -152,6 +152,20 @@ saúde, tecnologia, educação, negócios.
   use a `altura_maxima_do_card` do `vox divisao` e olhe o quadro.
 - Nunca cubra o rosto: olhe um quadro no meio de cada divisão antes de entregar.
 
+## Onde ilustrar (analise da fala)
+
+Antes de decidir cards e telas divididas, rode `vox analisar`: ele le a transcricao e devolve os trechos que
+pedem uma explicacao visual (numero, lista, passos, comparacao, prazo, norma citada), com a janela (tempo da
+fonte, comecando na palavra que ilustra), o layout sugerido (`tela_dividida`, `sobreposicao`, `so_apresentador`)
+e o `literal` falado. E uma SUGESTAO automatica, nao uma ordem: confira a fala e o quadro, descarte o que nao
+ajuda e acrescente o que o tom pede.
+
+- O texto do card vem de `literal`/`valores`. Nunca invente nem complete lei, artigo, prazo, valor, percentual
+  ou decisao que a pessoa nao disse. Se a fala nao trouxe o dado, nao ilustre com ele.
+- Gancho (primeiros segundos) e chamada final ficam com a pessoa em tela: `so_apresentador`.
+- Os momentos ja respeitam o respiro entre cards e no maximo 45 % do video com algo na tela; nao encha o resto.
+- Para `tela_dividida`, siga a secao acima (`vox divisao` antes de renderizar o card).
+
 ## Conversa
 
 - Fale curto, em português do Brasil, sem termos técnicos desnecessários e
