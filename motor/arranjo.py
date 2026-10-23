@@ -90,24 +90,28 @@ def _candidatos(rosto, w, h, limites, legenda):
     return fora
 
 
-def tela_dividida(quer_w: float, quer_h: float, rosto_real: bool, cobrir: bool = False) -> dict:
+def tela_dividida(quer_w: float, quer_h: float, rosto_real: bool, cobrir: bool = False, pessoa=None) -> dict:
     """A saida quando nada cabe na frente: a composicao muda de estado.
-    `cobrir` = a faixa de cima ocupa a tela toda (a pessoa some)."""
+    `cobrir` = a faixa de cima ocupa a tela toda (a pessoa some). `pessoa="cima"`: a pessoa
+    fica em cima e o elemento na faixa de baixo (dentro da area segura)."""
     import divisao
-    altura = 1.0 if cobrir else divisao.altura_para(quer_h)
-    cx, cy = divisao.centro_elemento(altura) if not cobrir else (0.5, 0.5)
+    cima = divisao.eh_cima(pessoa) and not cobrir
+    altura = 1.0 if cobrir else divisao.altura_para(quer_h, "cima" if cima else None)
+    cx, cy = divisao.centro_elemento(altura, "cima" if cima else None) if not cobrir else (0.5, 0.5)
     return {"x": cx, "y": cy, "escala": 1.0, "modo": "cobrir" if cobrir else "tela_dividida",
-            "regiao": "tela_cheia" if cobrir else "faixa_de_cima", "altura": altura,
-            "rosto_suposto": not rosto_real}
+            "regiao": "tela_cheia" if cobrir else ("faixa_de_baixo" if cima else "faixa_de_cima"), "altura": altura,
+            "rosto_suposto": not rosto_real, **({"pessoa": "cima"} if cima else {})}
 
 
 def encaixar(quer_w: float, quer_h: float, *, tela, rosto=None, legenda=None,
-             ocupadas=None, preferido=None, forcar=False, sem_rosto=False, cobrir=False) -> dict:
+             ocupadas=None, preferido=None, forcar=False, sem_rosto=False, cobrir=False, pessoa=None) -> dict:
     """Decide centro (x, y), escala e modo para um elemento de `quer_w` x `quer_h`.
 
     `preferido` = (x, y) pedido pelo usuario/agente: e tentado primeiro e,
     se nao cruzar nada, vale. `forcar=True` devolve o preferido sem conferir
-    (a pessoa mandou). `sem_rosto=True` (camada ATRAS da pessoa, Etapa 4):
+    (a pessoa mandou). `pessoa="cima"` (so quando a pessoa PEDE): tela dividida com a pessoa
+    em cima, mesmo que o elemento coubesse acima da cabeca -- o pedido explicito vale.
+    `sem_rosto=True` (camada ATRAS da pessoa, Etapa 4):
     o rosto nao conta como ocupado -- a pessoa fica por cima -- mas os
     candidatos continuam saindo em volta dele, e legenda/areas seguras/
     outras camadas seguem valendo.
@@ -123,6 +127,8 @@ def encaixar(quer_w: float, quer_h: float, *, tela, rosto=None, legenda=None,
     if forcar and preferido:
         return {"x": preferido[0], "y": preferido[1], "escala": 1.0, "modo": "forcado",
                 "regiao": "preferido", "rosto_suposto": not rosto_real}
+    if pessoa == "cima":
+        return tela_dividida(quer_w, quer_h, rosto_real, pessoa="cima")
     for esc in PASSOS_ESCALA:
         w, h = quer_w * esc, quer_h * esc
         if w > (limites[2] - limites[0]) or h > (limites[3] - limites[1]):

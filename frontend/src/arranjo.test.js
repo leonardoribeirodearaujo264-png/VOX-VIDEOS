@@ -72,12 +72,14 @@ describe("tela dividida (casos/divisao.json)", async () => {
   const CD = JSON.parse(readFileSync(resolve(aqui, "../../casos/divisao.json"), "utf-8")).casos;
   for (const c of CD) {
     it(c.nome, () => {
-      if (c.h_elemento != null) { expect(D.alturaPara(c.h_elemento)).toBe(c.espera.altura); return; }
-      const e = D.enquadramento(c.altura, c.rosto);
+      const p = c.pessoa || null;               // casos antigos nao tem o campo: pessoa embaixo
+      if (c.h_elemento != null) { expect(D.alturaPara(c.h_elemento, p)).toBe(c.espera.altura); return; }
+      const e = D.enquadramento(c.altura, c.rosto, p);
       expect(e).toEqual(c.espera.enquadramento);
-      expect(D.rostoNaTela(c.rosto, c.altura, e)).toEqual(c.espera.rosto_na_tela);
-      expect(D.yPctLegenda(c.altura, c.rosto, e)).toBe(c.espera.y_pct_legenda);
-      expect(D.centroElemento(c.altura)).toEqual(c.espera.centro_elemento);
+      expect(D.rostoNaTela(c.rosto, c.altura, e, p)).toEqual(c.espera.rosto_na_tela);
+      expect(D.yPctLegenda(c.altura, c.rosto, e, p)).toBe(c.espera.y_pct_legenda);
+      expect(D.centroElemento(c.altura, p)).toEqual(c.espera.centro_elemento);
+      if (c.espera.caixa_elemento) expect(D.caixaElemento(c.altura, p)).toEqual(c.espera.caixa_elemento);
     });
   }
   it("nada cabe na frente: tela dividida, nunca sem_espaco", () => {

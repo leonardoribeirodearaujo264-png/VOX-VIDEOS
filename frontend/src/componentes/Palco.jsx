@@ -367,7 +367,9 @@ export default function Palco({ video, fundo, cenas, camadasAtras, divisao, larg
       const dv = divisaoRef.current;
       if (dv) {
         bctx.fillStyle = `#${String(dv.cor || "0B0B0F").replace("#", "")}`;
-        bctx.fillRect(0, 0, W, Math.round(Number(dv.altura) * H));
+        const ah = Math.round(Number(dv.altura) * H);
+        // pessoa em cima: a faixa do elemento e a de baixo (a MESMA conta de backend/dividir.py)
+        bctx.fillRect(0, dv.pessoa === "cima" ? H - ah : 0, W, ah);
       }
 
       ctx.clearRect(0, 0, W, H);
@@ -430,8 +432,10 @@ export default function Palco({ video, fundo, cenas, camadasAtras, divisao, larg
         // a pessoa recortada vai para a faixa de baixo: janela [oy, oy+hb]
         // do quadro desenhada a partir de y = altura (a MESMA conta de
         // backend/dividir.py)
-        const sy = Math.round(dv.oy * H), sh = Math.round(dv.hb * H);
-        ctx.drawImage(pf, 0, sy, W, sh, 0, Math.round(dv.altura * H), W, sh);
+        const cima = dv.pessoa === "cima";
+        const ah = Math.round(dv.altura * H);
+        const sy = Math.round(dv.oy * H), sh = cima ? H - ah : Math.round(dv.hb * H);
+        ctx.drawImage(pf, 0, sy, W, sh, 0, cima ? 0 : ah, W, sh);
       } else if (!dv) {
         ctx.drawImage(pf, 0, 0);
       }

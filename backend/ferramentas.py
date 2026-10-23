@@ -191,7 +191,10 @@ def _catalogo() -> list[dict]:
                 "cor": {"type": "string", "description": "hex RRGGBB"},
                 "tamanho": {"type": "integer", "minimum": 40, "maximum": 500},
                 "forcar_posicao": {"type": "boolean", "description": "true so quando a pessoa mandou "
-                                   "por exatamente em x,y mesmo tapando rosto/legenda"}},
+                                   "por exatamente em x,y mesmo tapando rosto/legenda"},
+                "pessoa": {"type": "string", "enum": ["baixo", "cima"],
+                          "description": "tela dividida: a pessoa fica EMBAIXO por padrao; 'cima' SO quando o usuario "
+                                         "pedir a pessoa em cima (o elemento vai para a faixa de baixo, na area segura)"},},
                 "required": ["icone", "t0", "t1"]},
         },
         {
@@ -599,6 +602,9 @@ def _schema_adicionar_motion() -> dict:
     import motion_lib
     props = {"tipo": {"type": "string", "enum": list(motion_lib.TIPOS)},
              "forcar_posicao": {"type": "boolean"},
+             "pessoa": {"type": "string", "enum": ["baixo", "cima"],
+                          "description": "tela dividida: a pessoa fica EMBAIXO por padrao; 'cima' SO quando o usuario "
+                                         "pedir a pessoa em cima (o elemento vai para a faixa de baixo, na area segura)"},
              "cobrir": {"type": "boolean", "description": "cobre a tela toda por este trecho (a pessoa some), "
                                                            "como um cartao em tela cheia; so quando a pessoa pedir"},
              "profundidade": {"type": "string", "enum": ["frente", "atras"],
@@ -960,12 +966,17 @@ def _tam_motion(tipo: str, props: dict | None = None) -> tuple[float, float]:
 
 def posicionar(ctx: dict, p: dict, t0: float, t1: float, w: float, h: float,
                preferido=None, forcar: bool = False, ignorar: str | None = None,
-               ignorar_rosto: bool = False, cobrir: bool = False) -> dict:
+               ignorar_rosto: bool = False, cobrir: bool = False, pessoa: str | None = None) -> dict:
     """Layout inteligente para uma camada nova de w x h (fracao), entre t0 e
     t1: rosto (trilha, se houver), legenda, areas seguras e as outras
     camadas. Devolve o dict de arranjo.encaixar + `nota` em portugues para
-    a resposta do modelo."""
+    a resposta do modelo.
+
+    `pessoa`: "cima" so quando a pessoa PEDIU (tela dividida com a pessoa em cima e o elemento
+    embaixo, na area segura); o padrao e a pessoa embaixo. Se o trecho ja tem uma divisao com a
+    pessoa em cima, a camada nova vai para a faixa de baixo dela, sem precisar repetir o pedido."""
     import arranjo
+    import divisao as _dv0
     import rosto as _rosto
     larg, alt = {"16:9": (1920, 1080), "1:1": (1080, 1080)}.get(p.get("formato") or "9:16", (1080, 1920))
     trilha = None
@@ -986,9 +997,11 @@ def posicionar(ctx: dict, p: dict, t0: float, t1: float, w: float, h: float,
     except Exception:
         preset = None
     legenda = arranjo.caixa_legenda(preset, (larg, alt)) if (p.get("legenda") or {}).get("ativa", True) else None
+    pessoa_ef = "cima" if (pessoa == "cima" or _dv0.pessoa_em(p.get("divisoes"), t0, t1) == "cima") else None
     r = arranjo.encaixar(w, h, tela=(larg, alt), rosto=caixa_rosto, legenda=legenda,
                          ocupadas=ocupadas_em(p, t0, t1, ignorar, larg, alt),
-                         preferido=preferido, forcar=forcar, sem_rosto=ignorar_rosto, cobrir=cobrir)
+                         preferido=preferido, forcar=forcar, sem_rosto=ignorar_rosto, cobrir=cobrir,
+                         pessoa=pessoa_ef)
     notas = []
     if ignorar_rosto:
         notas.append("camada atras da pessoa: pode cruzar o rosto, a pessoa fica por cima")
@@ -1007,12 +1020,20 @@ def posicionar(ctx: dict, p: dict, t0: float, t1: float, w: float, h: float,
         cen = None
         if td.get("usa_cenario") and (p.get("fundo") or {}).get("modo") == "cenario":
             cen = (p.get("fundo") or {}).get("cenario_id")
-        divs, d = _dv.criar_ou_juntar(p.get("divisoes"), t0, t1, r["altura"], cor=td.get("cor"), cenario=cen)
-        enq = _dv.enquadramento(d["altura"], caixa_rosto if trilha else None)
+        try:
+            divs, d = _dv.criar_ou_juntar(p.get("divisoes"), t0, t1, r["altura"], cor=td.get("cor"), cenario=cen,
+                                          pessoa=pessoa)
+        except ValueError as e:
+            raise ErroFerramenta(str(e))
+        pes = d.get("pessoa")
+        enq = _dv.enquadramento(d["altura"], caixa_rosto if trilha else None, pes)
         d["oy"] = enq["oy"]
-        d["y_pct_legenda"] = _dv.y_pct_legenda(d["altura"], caixa_rosto if trilha else None, enq)
+        d["y_pct_legenda"] = _dv.y_pct_legenda(d["altura"], caixa_rosto if trilha else None, enq, pes)
         if r["modo"] == "tela_dividida":
-            r["x"], r["y"] = _dv.centro_elemento(d["altura"])
+            r["x"], r["y"] = _dv.centro_elemento(d["altura"], pes)
+            if _dv.eh_cima(pes):
+                # a faixa de baixo foi pedida/herdada: o resultado diz isso (e o card respeita a area segura)
+                r["pessoa"] = "cima"
             # Na faixa de cima nao ha rosto (a pessoa foi para a de baixo):
             # o lado pedido vale, preso as margens. Antes o card voltava
             # sempre ao centro e "joga para a direita" virava forcar a
@@ -1027,7 +1048,11 @@ def posicionar(ctx: dict, p: dict, t0: float, t1: float, w: float, h: float,
         ctx["aplicar"]({"divisoes": divs})
         r["divisao"] = d["id"]
         r["patch_divisoes"] = divs
-        notas.append("nao cabia inteiro acima da cabeca: TELA DIVIDIDA de %.1f a %.1f s (faixa de cima %d%%, "
+        notas.append(("TELA DIVIDIDA de %.1f a %.1f s com a PESSOA EM CIMA (faixa do elemento embaixo, %d%%, "
+                      "dentro da area segura; a legenda fica entre o rosto e a divisa)"
+                      % (float(d["t0"]), float(d["t1"]), int(round(d["altura"] * 100))))
+                     if (r["modo"] == "tela_dividida" and _dv.eh_cima(pes)) else
+                     "nao cabia inteiro acima da cabeca: TELA DIVIDIDA de %.1f a %.1f s (faixa de cima %d%%, "
                      "a pessoa vai para a faixa de baixo e a legenda para a divisa)"
                      % (float(d["t0"]), float(d["t1"]), int(round(d["altura"] * 100)))
                      if r["modo"] == "tela_dividida" else
@@ -1094,7 +1119,8 @@ def _adicionar_motion(args: dict, p: dict, dur: float, ctx: dict) -> tuple[str, 
     arr = ({"x": 0.5, "y": 0.5, "escala": 1.0, "nota": ""} if tipo == "transicao" else
            posicionar(ctx, p, t0, t1, tam_mo[0], tam_mo[1] * float(props.get("escala") or 1.0), preferido=pref,
                       forcar=bool(args.get("forcar_posicao")) or fixo, ignorar_rosto=atras,
-                      cobrir=bool(args.get("cobrir")) or props.get("variante") == "tela_cheia"))
+                      cobrir=bool(args.get("cobrir")) or props.get("variante") == "tela_cheia",
+                      pessoa=args.get("pessoa")))
     if atras and arr.get("modo") in ("tela_dividida", "cobrir"):
         # nao sobrou lugar nem atras (outra camada no trecho): a palavra vai
         # para a faixa de cima como as outras -- la nao ha pessoa para ficar atras
@@ -1381,7 +1407,7 @@ def _executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
         pref = (args.get("x"), args.get("y"))
         pref = (float(pref[0]), float(pref[1])) if all(isinstance(v, (int, float)) for v in pref) else None
         arr = posicionar(ctx, p, t0, t1, tam / larg_t, tam / alt_t, preferido=pref,
-                         forcar=bool(args.get("forcar_posicao")))
+                         forcar=bool(args.get("forcar_posicao")), pessoa=args.get("pessoa"))
         tema = p.get("tema") or {}
         anim_pad = (p.get("animacao_padrao") or {}).get("icone") or {}
         novo = {**elementos.ELEMENTO_PADRAO,

@@ -74,6 +74,9 @@ def filtros_pessoa(rotulo_in: str, rotulo_out: str, divisoes, blocos, larg: int,
     for i, d in enumerate(divs, start=1):
         s0, s1 = d["s0"], d["s1"]
         ah = _par(d["altura"] * alt)
+        cima = D.eh_cima(d.get("pessoa"))
+        yf = (alt - ah) if cima else 0           # onde comeca a faixa do elemento
+        yp = 0 if cima else ah                    # onde comeca a pessoa
         fade = _fade(s0, s1) if fundir else None
         en = "enable='between(t,%.3f,%.3f)'" % (s0, s1)
         r = "%s_d%d" % (prefixo, i)
@@ -96,15 +99,16 @@ def filtros_pessoa(rotulo_in: str, rotulo_out: str, divisoes, blocos, larg: int,
                 # em loop: por isso o overlay da faixa leva shortest=1.
                 partes.append("color=c=%s:s=%dx%d:r=%s:d=%.3f,format=rgba%s[%s_f]"
                               % (cor, larg, max(2, ah), fps, dur_fonte + 1.0, ("," + fade) if fade else "", r))
-            partes.append("[%s][%s_f]overlay=0:0:shortest=1:%s[%s_a]" % (corrente, r, en, r))
+            partes.append("[%s][%s_f]overlay=0:%d:shortest=1:%s[%s_a]" % (corrente, r, yf, en, r))
             corrente = "%s_a" % r
         # pessoa cortada para a faixa de baixo
         if d["hb"] > 0:
-            hb = _par(d["hb"] * alt)
+            # em cima, a janela da pessoa ocupa exatamente o que a faixa do elemento deixa (sem fresta de 1 px)
+            hb = (alt - ah) if cima else _par(d["hb"] * alt)
             oy = max(0, min(alt - hb, int(round(d["oy"] * alt))))
             partes.append("[%s_b%d]crop=%d:%d:0:%d,format=rgba%s[%s_p]"
                           % (prefixo, i, larg, hb, oy, ("," + fade) if fade else "", r))
-            partes.append("[%s][%s_p]overlay=0:%d:%s[%s_c]" % (corrente, r, ah, en, r))
+            partes.append("[%s][%s_p]overlay=0:%d:%s[%s_c]" % (corrente, r, yp, en, r))
             corrente = "%s_c" % r
         else:
             partes.append("[%s_b%d]nullsink" % (prefixo, i))
@@ -135,6 +139,7 @@ def filtros_faixa(rotulo_in: str, rotulo_out: str, divisoes, blocos, larg: int, 
     for i, d in enumerate(divs, start=1):
         s0, s1 = d["s0"], d["s1"]
         ah = _par(d["altura"] * alt)
+        yf = (alt - ah) if D.eh_cima(d.get("pessoa")) else 0
         r = "%s_x%d" % (prefixo, i)
         cam = cenarios_caminho(d["cenario"]) if (d.get("cenario") and cenarios_caminho) else None
         if cam is not None:
@@ -145,7 +150,7 @@ def filtros_faixa(rotulo_in: str, rotulo_out: str, divisoes, blocos, larg: int, 
             partes.append("color=c=0x%s:s=%dx%d:r=%s:d=%.3f,format=rgba%s[%s_f]"
                           % ((d.get("cor") or D.COR_PADRAO).lstrip("#"), larg, max(2, ah), fps, dur_fonte + 1.0,
                              ("," + _fade(s0, s1)) if fundir else "", r))
-        partes.append("[%s][%s_f]overlay=0:0:shortest=1:enable='between(t,%.3f,%.3f)'[%s]" % (corrente, r, s0, s1, r))
+        partes.append("[%s][%s_f]overlay=0:%d:shortest=1:enable='between(t,%.3f,%.3f)'[%s]" % (corrente, r, yf, s0, s1, r))
         corrente = r
     partes.append("[%s]null[%s]" % (corrente, rotulo_out))
     return entradas, partes
@@ -160,7 +165,8 @@ def divisoes_para_legenda(q: dict, blocos, rosto_por_divisao=None) -> list[dict]
     for d in _janelas(q.get("divisoes"), blocos, dur):
         y = d.get("y_pct_legenda")
         if y is None:
-            y = D.y_pct_legenda(d["altura"], None, {"altura": d["altura"], "hb": d["hb"], "oy": d["oy"]})
+            y = D.y_pct_legenda(d["altura"], None, {"altura": d["altura"], "hb": d["hb"], "oy": d["oy"]},
+                                d.get("pessoa"))
         fora.append({"t0": round(d["s0"], 3), "t1": round(d["s1"], 3), "y_pct": float(y)})
     return fora
 

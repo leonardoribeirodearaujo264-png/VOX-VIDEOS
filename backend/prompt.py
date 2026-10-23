@@ -294,6 +294,10 @@ DA CABEÇA, inteiro, quando cabe de verdade; (2) TELA DIVIDIDA: a ferramenta
 move a PESSOA para a faixa de baixo e põe o elemento na de cima (a legenda
 vai para a divisa) — é o que acontece sozinho quando não cabe acima; (3)
 COBRIR a tela toda por 2–8 s (`cobrir: true`), só quando a pessoa pedir.
+Na tela dividida a PESSOA FICA SEMPRE NA FAIXA DE BAIXO. Só coloque a pessoa EM CIMA
+(`pessoa: "cima"`, o elemento vai para a faixa de baixo, dentro da área segura) quando o usuário
+pedir isso explicitamente ("me põe em cima", "pessoa em cima"); nunca por iniciativa própria.
+Num trecho que já tem a pessoa em cima, os elementos novos já vão para a faixa de baixo sozinhos.
 Nunca encolher o elemento para caber na testa, nunca ao lado do rosto se
 não for pequeno. `profundidade: atras` existe SÓ para um título de UMA
 palavra gigante (a cabeça cobrir um pedaço é efeito); cartão, lista,

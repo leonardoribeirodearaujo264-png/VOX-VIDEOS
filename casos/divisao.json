@@ -118,6 +118,195 @@
       "espera": {
         "altura": 0.5
       }
+    },
+    {
+      "nome": "cima: rosto no meio, faixa 0.40",
+      "pessoa": "cima",
+      "altura": 0.4,
+      "rosto": [
+        0.3,
+        0.2,
+        0.4,
+        0.3
+      ],
+      "espera": {
+        "enquadramento": {
+          "altura": 0.4,
+          "hb": 0.6,
+          "oy": 0.12,
+          "pessoa": "cima"
+        },
+        "rosto_na_tela": [
+          0.3,
+          0.08,
+          0.4,
+          0.3
+        ],
+        "y_pct_legenda": 58.0,
+        "centro_elemento": [
+          0.5,
+          0.725
+        ],
+        "caixa_elemento": [
+          0.04,
+          0.65,
+          0.92,
+          0.15
+        ]
+      }
+    },
+    {
+      "nome": "cima: rosto alto, faixa 0.45",
+      "pessoa": "cima",
+      "altura": 0.45,
+      "rosto": [
+        0.25,
+        0.05,
+        0.5,
+        0.4
+      ],
+      "espera": {
+        "enquadramento": {
+          "altura": 0.45,
+          "hb": 0.55,
+          "oy": 0.0,
+          "pessoa": "cima"
+        },
+        "rosto_na_tela": [
+          0.25,
+          0.05,
+          0.5,
+          0.4
+        ],
+        "y_pct_legenda": 53.0,
+        "centro_elemento": [
+          0.5,
+          0.7
+        ],
+        "caixa_elemento": [
+          0.04,
+          0.6,
+          0.92,
+          0.2
+        ]
+      }
+    },
+    {
+      "nome": "cima: sem trilha, faixa 0.35",
+      "pessoa": "cima",
+      "altura": 0.35,
+      "rosto": null,
+      "espera": {
+        "enquadramento": {
+          "altura": 0.35,
+          "hb": 0.65,
+          "oy": 0.145,
+          "pessoa": "cima"
+        },
+        "rosto_na_tela": null,
+        "y_pct_legenda": 63.0,
+        "centro_elemento": [
+          0.5,
+          0.75
+        ],
+        "caixa_elemento": [
+          0.04,
+          0.7,
+          0.92,
+          0.1
+        ]
+      }
+    },
+    {
+      "nome": "cima: rosto grande demais, faixa 0.50",
+      "pessoa": "cima",
+      "altura": 0.5,
+      "rosto": [
+        0.2,
+        0.1,
+        0.6,
+        0.5
+      ],
+      "espera": {
+        "enquadramento": {
+          "altura": 0.5,
+          "hb": 0.5,
+          "oy": 0.1,
+          "pessoa": "cima"
+        },
+        "rosto_na_tela": [
+          0.2,
+          0.0,
+          0.6,
+          0.5
+        ],
+        "y_pct_legenda": 88.0,
+        "centro_elemento": [
+          0.5,
+          0.675
+        ],
+        "caixa_elemento": [
+          0.04,
+          0.55,
+          0.92,
+          0.25
+        ]
+      }
+    },
+    {
+      "nome": "cima: cobrir tudo",
+      "pessoa": "cima",
+      "altura": 1.0,
+      "rosto": [
+        0.3,
+        0.2,
+        0.4,
+        0.3
+      ],
+      "espera": {
+        "enquadramento": {
+          "altura": 1.0,
+          "hb": 0.0,
+          "oy": 0.0,
+          "pessoa": "cima"
+        },
+        "rosto_na_tela": null,
+        "y_pct_legenda": 78.0,
+        "centro_elemento": [
+          0.5,
+          0.425
+        ],
+        "caixa_elemento": [
+          0.04,
+          0.05,
+          0.92,
+          0.75
+        ]
+      }
+    },
+    {
+      "nome": "cima: altura_para 0.12",
+      "pessoa": "cima",
+      "h_elemento": 0.12,
+      "espera": {
+        "altura": 0.37
+      }
+    },
+    {
+      "nome": "cima: altura_para 0.15",
+      "pessoa": "cima",
+      "h_elemento": 0.15,
+      "espera": {
+        "altura": 0.4
+      }
+    },
+    {
+      "nome": "cima: altura_para 0.26",
+      "pessoa": "cima",
+      "h_elemento": 0.26,
+      "espera": {
+        "altura": 0.5
+      }
     }
   ]
 }

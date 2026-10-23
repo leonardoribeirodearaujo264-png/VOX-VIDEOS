@@ -342,7 +342,7 @@ export default function Preview({
   // tela dividida neste instante (motor/divisao.py): a pessoa vai para a
   // faixa de baixo, a legenda para a divisa -- a MESMA conta do render
   const divisao = divisaoEm(projeto?.divisoes, tempoAtual);
-  const enqDiv = divisao ? { ...enqDivisao(divisao.altura, null), ...(divisao.oy != null ? { oy: Number(divisao.oy) } : {}) } : null;
+  const enqDiv = divisao ? { ...enqDivisao(divisao.altura, null, divisao.pessoa), ...(divisao.oy != null ? { oy: Number(divisao.oy) } : {}) } : null;
   const presetTela = (divisao && preset && divisao.y_pct_legenda != null)
     ? { ...preset, y_pct: Number(divisao.y_pct_legenda) } : preset;
   const blocos = palavras?.length && preset
@@ -473,7 +473,8 @@ export default function Preview({
                   e cortado/deslocado para a faixa de baixo (divisao.js) */}
               {divisao && !compondo && (
                 <div data-faixa="dividida" className="pointer-events-none absolute left-0 top-0 w-full"
-                  style={{ height: `${Number(divisao.altura) * 100}%`, background: `#${(divisao.cor || "0B0B0F").replace("#", "")}` }} />
+                  style={{ height: `${Number(divisao.altura) * 100}%`, background: `#${(divisao.cor || "0B0B0F").replace("#", "")}`,
+                    ...(divisao.pessoa === "cima" ? { top: "auto", bottom: 0 } : {}) }} />
               )}
               {/* A1 desvinculada: o som sai deste <audio>, guiado por
                   `tocarEm` (mesma regra da exportação); o <video> fica mudo */}

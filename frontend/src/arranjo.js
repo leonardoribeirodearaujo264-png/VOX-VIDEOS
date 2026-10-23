@@ -60,16 +60,18 @@ function candidatos(rosto, w, h, limites, legenda) {
 }
 
 /** Tela dividida (motor/divisao.py): a saida quando nada cabe na frente. */
-export function telaDividida(querW, querH, rostoReal, cobrir = false) {
-  const altura = cobrir ? 1 : alturaPara(querH);
-  const [cx, cy] = cobrir ? [0.5, 0.5] : centroElemento(altura);
+export function telaDividida(querW, querH, rostoReal, cobrir = false, pessoa = null) {
+  const cima = pessoa === "cima" && !cobrir;
+  const altura = cobrir ? 1 : alturaPara(querH, cima ? "cima" : null);
+  const [cx, cy] = cobrir ? [0.5, 0.5] : centroElemento(altura, cima ? "cima" : null);
   return { x: cx, y: cy, escala: 1, modo: cobrir ? "cobrir" : "tela_dividida",
-    regiao: cobrir ? "tela_cheia" : "faixa_de_cima", altura, rosto_suposto: !rostoReal };
+    regiao: cobrir ? "tela_cheia" : (cima ? "faixa_de_baixo" : "faixa_de_cima"), altura, rosto_suposto: !rostoReal,
+    ...(cima ? { pessoa: "cima" } : {}) };
 }
 
 /** Decide centro (x, y), escala e modo. Ver o docstring do Python. */
 export function encaixar(querW, querH, { tela, rosto = null, legenda = null, ocupadas = [],
-  preferido = null, forcar = false, semRosto = false, cobrir = false } = {}) {
+  preferido = null, forcar = false, semRosto = false, cobrir = false, pessoa = null } = {}) {
   const [larg, alt] = tela;
   const fmt = formatoDe(larg, alt);
   const limites = [MARGEM_LATERAL, SEGURA_TOPO[fmt], 1 - MARGEM_LATERAL, 1 - SEGURA_BASE[fmt]];
@@ -82,6 +84,7 @@ export function encaixar(querW, querH, { tela, rosto = null, legenda = null, ocu
     return { x: preferido[0], y: preferido[1], escala: 1, modo: "forcado", regiao: "preferido",
       rosto_suposto: !rostoReal };
   }
+  if (pessoa === "cima") return telaDividida(querW, querH, rostoReal, false, "cima");
   for (const esc of PASSOS_ESCALA) {
     const w = querW * esc, h = querH * esc;
     if (w > limites[2] - limites[0] || h > limites[3] - limites[1]) continue;

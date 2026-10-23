@@ -330,10 +330,10 @@ def _rosto_para_camada(p: dict, ctx: dict, tipo: str, cam: dict, t: float, div: 
     if not r:
         return None
     if div:
-        enq = _dv.enquadramento(float(div.get("altura") or 0.4), r)
+        enq = _dv.enquadramento(float(div.get("altura") or 0.4), r, div.get("pessoa"))
         if div.get("oy") is not None:
             enq["oy"] = max(0.0, min(1.0 - enq["hb"], float(div["oy"])))
-        return _dv.rosto_na_tela(r, enq["altura"], enq)
+        return _dv.rosto_na_tela(r, enq["altura"], enq, div.get("pessoa"))
     return r
 
 
