@@ -142,3 +142,56 @@ def test_projeto_antigo_a_mao_continua_abrindo(tmp_path, monkeypatch):
     assert r.status_code == 200, r.text
     assert r.json()["origem_agente"] == {"projeto": "p1", "versao": "v3"}
     assert c.post("/api/projetos/p2/agente/modo-mao", json={"versao": "v3"}).status_code == 400
+
+
+# ------------------------------------------------ tela dividida: chat -> editor -> chat ----
+DIVS = [{"id": "dv1", "t0": 5.0, "t1": 11.0, "altura": 0.4, "cor": "0B0B0F", "oy": 0.12, "y_pct_legenda": 58.0},
+        {"id": "dv2", "t0": 14.0, "t1": 18.0, "altura": 0.35, "cor": "0B0B0F", "oy": 0.1, "y_pct_legenda": 55.0, "pessoa": "cima"}]
+
+
+def _com_divisoes(tmp_path):
+    d, p, trab, ed = _base(tmp_path)
+    ed = {**ed, "divisoes": [{k: v for k, v in x.items() if k not in ("id", "oy", "y_pct_legenda")} for x in DIVS],
+          "divisoes_resolvidas": DIVS}
+    return d, p, trab, ed
+
+
+def test_divisoes_da_versao_chegam_ao_editor_com_o_que_o_player_precisa(tmp_path):
+    d, p, trab, ed = _com_divisoes(tmp_path)
+    patch = versao_mao.edicao_para_editor(trab, d, ed, p)
+    assert [x["id"] for x in patch["divisoes"]] == ["dv1", "dv2"]
+    assert patch["divisoes"][0]["oy"] == 0.12 and patch["divisoes"][0]["y_pct_legenda"] == 58.0   # o preview usa estes dois
+    assert patch["divisoes"][1]["pessoa"] == "cima" and "pessoa" not in patch["divisoes"][0]
+    # a camada que cruza a divisao fica ligada a ela (o editor poda a divisao sem camada)
+    assert patch["motion"][0]["divisao"] == "dv1"                      # card de 5,8 a 10,8 s
+    assert patch["elementos"][0]["divisao"] == "dv2"                   # imagem de 14 a 17 s: cruza a dv2
+
+
+def test_versao_sem_divisao_limpa_as_divisoes_antigas_do_projeto(tmp_path):
+    d, p, trab, ed = _base(tmp_path)
+    p = {**p, "divisoes": [dict(DIVS[0])]}
+    assert versao_mao.edicao_para_editor(trab, d, ed, p)["divisoes"] == []
+
+
+def test_ida_e_volta_preserva_as_divisoes_e_as_edicoes_da_pessoa(tmp_path):
+    d, p, trab, ed = _com_divisoes(tmp_path)
+    proj = {**p, **versao_mao.edicao_para_editor(trab, d, ed, p)}
+    volta = versao_mao.editor_para_edicao(proj, ed, trab, d)
+    assert volta["divisoes"] == [{"t0": 5.0, "t1": 11.0, "altura": 0.4, "cor": "0B0B0F"},
+                                 {"t0": 14.0, "t1": 18.0, "altura": 0.35, "cor": "0B0B0F", "pessoa": "cima"}]
+    assert "divisoes_resolvidas" not in volta                          # recalculado pelo `vox montar`, nao herdado
+    assert volta["notas"].startswith("sem mudanças")
+    # a pessoa alarga a primeira e apaga a segunda no editor: a versao nova reflete o que ela ve
+    proj["divisoes"] = [{**proj["divisoes"][0], "t1": 12.5}]
+    nova = versao_mao.editor_para_edicao(proj, ed, trab, d)
+    assert nova["divisoes"] == [{"t0": 5.0, "t1": 12.5, "altura": 0.4, "cor": "0B0B0F"}]
+    assert "tela dividida mudada (1 trecho)" in nova["notas"]
+    proj["divisoes"] = []
+    assert "divisoes" not in versao_mao.editor_para_edicao(proj, ed, trab, d)
+
+
+def test_versao_sem_divisao_nao_ganha_a_chave(tmp_path):
+    d, p, trab, ed = _base(tmp_path)
+    proj = {**p, **versao_mao.edicao_para_editor(trab, d, ed, p)}
+    volta = versao_mao.editor_para_edicao(proj, ed, trab, d)
+    assert "divisoes" not in volta and "divisoes_resolvidas" not in volta

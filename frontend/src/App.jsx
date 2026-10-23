@@ -5,7 +5,7 @@ import AvisoPreparando from "./componentes/AvisoPreparando.jsx";
 import * as Ic from "./icones.jsx";
 import { Botao, IconeBotao, Interruptor, Linha, Secao, Selecao,
   Slider, Vazio } from "./ui.jsx";
-import Preview, { TAM_MOTION } from "./componentes/Preview.jsx";
+import Preview, { tamDoMotion } from "./componentes/Preview.jsx";
 import { caixaLegenda as caixaLegendaCamada, presetDaCaixa } from "./legenda.js";
 import Timeline from "./componentes/Timeline.jsx";
 import Galeria from "./componentes/Galeria.jsx";
@@ -1046,7 +1046,7 @@ export default function App() {
     }
     if (selecao.startsWith("motion:")) {
       const m = (projeto.motion || []).find((e) => e.id === selecao.slice(7));
-      const tam = m ? (TAM_MOTION[m.tipo] || [0.6, 0.15]) : [0.6, 0.15];
+      const tam = m ? tamDoMotion(m) : [0.6, 0.15];
       return m ? { ...m, tipo: "motion", tipoAnim: "motion", rotulo: m.tipo, x: m.x ?? m.props?.x ?? 0.5,
         y: m.y ?? m.props?.y ?? 0.3, w: tam[0] * (m.escala ?? m.props?.escala ?? 1), rot: m.rot ?? m.props?.rot ?? 0,
         podeRedimensionar: true, podeGirar: true, temOpacidade: false, temAnimacao: true, temProfundidade: true,
@@ -1080,7 +1080,7 @@ export default function App() {
     } else if (camadaSel.tipo === "3d") {
       mudar3d(camadaSel.id, { ...resto, ...(w != null ? { escala: w } : {}) });
     } else if (camadaSel.tipo === "motion") {
-      const tam = TAM_MOTION[camadaSel.tipo === "motion" ? (projeto.motion || []).find((m) => m.id === camadaSel.id)?.tipo : ""] || [0.6, 0.15];
+      const tam = tamDoMotion((projeto.motion || []).find((m) => m.id === camadaSel.id));
       mudarMotion(camadaSel.id, { ...resto, ...(w != null ? { escala: Math.max(0.2, Math.min(3, w / tam[0])) } : {}) });
     } else if (camadaSel.tipo === "legenda") {
       const pr = preset;

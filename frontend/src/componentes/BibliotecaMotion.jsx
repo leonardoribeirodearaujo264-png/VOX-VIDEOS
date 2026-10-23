@@ -182,6 +182,7 @@ export default function BibliotecaMotion({ grupo, tempoAtual, duracao, aoAdicion
 
 const NOMES = {
   titulo: "Título", lower_third: "Lower third (nome + cargo)", contador: "Contador", checklist: "Lista que acende",
+  grafico: "Gráfico animado", comparacao: "Comparação (VS)", linha_tempo: "Linha do tempo",
   destaque: "Destaque (traço à mão)", juridico: "Ícone jurídico 2,5D", transicao: "Transição", card_noticia: "Card de notícia",
 };
 

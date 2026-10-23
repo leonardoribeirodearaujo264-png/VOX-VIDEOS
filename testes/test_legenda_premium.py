@@ -202,3 +202,39 @@ def test_aliases_do_remotion_funcionam_tambem_em_commonjs():
     txt = (RAIZ / "_remotion" / "webpack-legendas.mjs").read_text(encoding="utf-8")
     assert "typeof import.meta !== 'undefined' && import.meta.url" in txt
     assert "process.cwd()" in txt
+
+
+# ------------------------------------------------ tela dividida: a legenda premium sobe para a divisa ----
+def test_bloco_dentro_da_divisao_ganha_a_posicao_da_divisa_e_o_resto_fica():
+    divs = [{"id": "dv1", "t0": 0.5, "t1": 2.0, "y_pct_legenda": 58.0}]
+    planos = lp.planos_nas_divisoes(PLANOS, FALA, divs)
+    assert planos[0]["posicao"] == {"x": 0.5, "y": 0.58}            # primeira palavra em 0,67 s: dentro
+    assert "posicao" not in planos[1]                                 # comeca em 2,33 s: fora
+    b = lp.montar_blocos(FALA, planos)
+    assert b[0]["posicao"] == {"x": 0.5, "y": 0.58} and "posicao" not in b[1]
+
+
+def test_posicao_gravada_pela_pessoa_ou_pela_ia_vale_mais_que_a_divisa():
+    planos = [{**PLANOS[0], "posicao": {"x": 0.3, "y": 0.4}}, PLANOS[1]]
+    out = lp.planos_nas_divisoes(planos, FALA, [{"t0": 0, "t1": 9, "y_pct_legenda": 55.0}])
+    assert out[0]["posicao"] == {"x": 0.3, "y": 0.4} and out[1]["posicao"] == {"x": 0.5, "y": 0.55}
+
+
+def test_sem_divisao_ou_sem_y_o_resultado_e_identico():
+    assert lp.planos_nas_divisoes(PLANOS, FALA, None) is PLANOS
+    assert lp.planos_nas_divisoes(PLANOS, FALA, []) is PLANOS
+    assert lp.planos_nas_divisoes(PLANOS, FALA, [{"t0": 0, "t1": 9}]) is PLANOS      # divisao sem y_pct_legenda
+
+
+def test_preview_e_saida_usam_as_divisoes_do_projeto(tmp_path):
+    tr = tmp_path / "transcript.json"
+    tr.write_text(json.dumps({"words": FALA}), encoding="utf-8")
+    p = {"legenda": {"estilo": "27-brilho-laranja", "ativa": True, "planos": PLANOS},
+         "divisoes": [{"id": "dv1", "t0": 0.0, "t1": 2.0, "y_pct_legenda": 61.0}]}
+    if not lp.eh_premium(p):
+        pytest.skip("o estilo de teste nao e premium neste catalogo")
+    prev = lp.blocos_preview(p, tr)
+    assert prev[0]["posicao"] == {"x": 0.5, "y": 0.61} and "posicao" not in prev[1]
+    saida = lp.blocos_saida(p, tr, [[0.0, 5.0]])
+    assert saida[0]["posicao"] == {"x": 0.5, "y": 0.61}
+    assert "posicao" not in lp.blocos_preview({**p, "divisoes": []}, tr)[0]

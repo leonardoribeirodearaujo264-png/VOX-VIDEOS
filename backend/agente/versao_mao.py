@@ -25,7 +25,8 @@ from agente import trabalho
 CAMPOS_MARCA = ("arroba", "pos", "x", "y", "tamanho", "cor", "cor_fundo", "estilo", "opacidade", "fonte")
 # o que a versao resolvida tem e uma versao a mao nova nao herda
 FORA_DA_BASE = ("arquivos", "duracao_saida", "sem_render", "versao", "criado_em", "notas", "pedido",
-                "origem", "base", "camadas", "manter", "marca", "legenda", "zoom", "audio", "fundo", "correcoes")
+                "origem", "base", "camadas", "manter", "marca", "legenda", "zoom", "audio", "fundo", "correcoes",
+                "divisoes", "divisoes_resolvidas")
 
 
 def _fundo_padrao() -> dict:
@@ -100,6 +101,30 @@ def _props_motion(trab: Path, arquivo: str) -> dict:
         return {}
 
 
+def _divisoes_para_editor(ed: dict, motion: list, elementos: list) -> list:
+    """Tela dividida da versao -> `divisoes` do project.json (mesmo formato que o editor e o render leem).
+
+    Usa `divisoes_resolvidas` (com `oy` e `y_pct_legenda` ja calculados pelo `vox montar`); se so houver o
+    `divisoes` bruto, entra o bruto e o editor recalcula. Sem divisao na versao, a lista fica VAZIA: o
+    projeto nao pode mostrar as divisoes de outra versao. Cada camada que cruza uma divisao ganha
+    `divisao: id` (o editor poda a divisao que nenhuma camada usa mais)."""
+    brutas = ed.get("divisoes_resolvidas") or ed.get("divisoes") or []
+    divs = []
+    for i, d in enumerate(brutas):
+        if not isinstance(d, dict) or d.get("t0") is None or d.get("t1") is None:
+            continue
+        item = {k: d[k] for k in ("t0", "t1", "altura", "cor", "oy", "y_pct_legenda", "pessoa", "cenario") if k in d}
+        item["id"] = str(d.get("id") or "dv%d" % (i + 1))
+        item["t0"], item["t1"] = float(item["t0"]), float(item["t1"])
+        divs.append(item)
+    for c in list(motion) + list(elementos):
+        for d in divs:
+            if float(c.get("t0") or 0) < d["t1"] and float(c.get("t1") or 0) > d["t0"]:
+                c["divisao"] = d["id"]
+                break
+    return divs
+
+
 # ================================================== edicao -> editor =====
 def edicao_para_editor(trab, pasta_projeto, ed: dict, projeto: dict) -> dict:
     """Patch do project.json (secao 3 do contrato) a partir de uma edicao.json."""
@@ -128,6 +153,7 @@ def edicao_para_editor(trab, pasta_projeto, ed: dict, projeto: dict) -> dict:
                               "opacidade": c.get("opacidade", 1.0),
                               "entrada": c.get("entrada"), "saida": c.get("saida")})
     patch["motion"], patch["elementos"] = motion, elementos
+    patch["divisoes"] = _divisoes_para_editor(ed, motion, elementos)
 
     marca_antes = dict(projeto.get("marca") or {})
     m = ed.get("marca")
@@ -249,6 +275,11 @@ def editor_para_edicao(projeto: dict, base_ed: dict, trab, pasta_projeto) -> dic
         camadas.append(c)
     camadas.sort(key=lambda c: (ordem.get(c.get("id"), 10 ** 6), float(c.get("t0") or 0)))
     ed["camadas"] = camadas
+    divs = [{k: d[k] for k in ("t0", "t1", "altura", "cor", "pessoa", "cenario") if d.get(k) is not None}
+            for d in sorted((projeto.get("divisoes") or []), key=lambda d: float(d.get("t0") or 0))
+            if isinstance(d, dict) and d.get("t0") is not None and d.get("t1") is not None]
+    if divs:
+        ed["divisoes"] = divs                  # o `vox montar` recalcula `oy` e a legenda com o rosto de cada trecho
 
     m = projeto.get("marca") or {}
     ed["marca"] = {k: m.get(k) for k in CAMPOS_MARCA if k in m} if m.get("ativa") else None
@@ -352,6 +383,13 @@ def diferencas(base_ed: dict, ed: dict, base: str | None = None) -> str:
             partes.append("%s redimensionado para %s" % (_nome(c), _num(tam_c)))
         if (float(c.get("t0") or 0), float(c.get("t1") or 0)) != (float(b.get("t0") or 0), float(b.get("t1") or 0)):
             partes.append("%s agora em %s–%s s" % (_nome(c), _seg(c.get("t0") or 0), _seg(c.get("t1") or 0)))
+
+    bd = [(round(float(d["t0"]), 2), round(float(d["t1"]), 2), d.get("altura"), d.get("pessoa"))
+          for d in (base_ed.get("divisoes") or [])]
+    nd = [(round(float(d["t0"]), 2), round(float(d["t1"]), 2), d.get("altura"), d.get("pessoa"))
+          for d in (ed.get("divisoes") or [])]
+    if bd != nd:
+        partes.append("tela dividida mudada (%d trecho%s)" % (len(nd), "" if len(nd) == 1 else "s"))
 
     # tolerancia de um quadro: gravar() prende os cortes na grade de quadros
     bman, nman = base_ed.get("manter") or [], ed.get("manter") or []

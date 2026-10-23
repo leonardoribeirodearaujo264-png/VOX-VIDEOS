@@ -355,6 +355,8 @@ export default function Preview({
   const premiumAtivo = !!preset?.premium && projeto?.legenda?.ativa !== false;
   const [premium, setPremium] = useState(null);   // {pid, blocos, fps} | null
   const chaveLegenda = JSON.stringify(projeto?.legenda ?? null);
+  // a legenda premium sobe para a divisa durante uma tela dividida: mudar a divisão refaz os blocos
+  const chaveDivisoes = JSON.stringify((projeto?.divisoes ?? []).map((d) => [d.t0, d.t1, d.y_pct_legenda]));
   const pid = projeto?.id;
   const revisao = projeto?.revisao;
   useEffect(() => {
@@ -369,7 +371,7 @@ export default function Preview({
       } catch { /* sem blocos: nada desenhado, sem texto substituto */ }
     }, 300);
     return () => { vivo = false; clearTimeout(t); };
-  }, [premiumAtivo, pid, chaveLegenda, revisao, palavras]);
+  }, [premiumAtivo, pid, chaveLegenda, chaveDivisoes, revisao, palavras]);
   // o canvas so entra quando ha algo para compor: sem isso o <video> aparece
   // direto e nao se paga nada pela segmentacao. Etapa 4: tambem quando ha
   // camada atras da pessoa (profundidade.js), mesmo sem fundo trocado.
@@ -419,7 +421,7 @@ export default function Preview({
     }
     for (const m of motion || []) {
       if (excluir === "motion:" + m.id || tempoAtual < m.t0 || tempoAtual > m.t1) continue;
-      const tam = TAM_MOTION[m.tipo] || [0.6, 0.15];
+      const tam = tamDoMotion(m);
       fora.push({ x: m.x ?? m.props?.x ?? 0.5, y: m.y ?? m.props?.y ?? 0.3, w: tam[0], h: tam[1] });
     }
     if (excluir !== "marca" && marca?.ativa && marca.x != null) {
@@ -602,7 +604,7 @@ export default function Preview({
             const esc = m.escala ?? pe, rot = m.rot ?? pr;
             const dx = ((m.x ?? px) - px), dy = ((m.y ?? py) - py);
             const an = estadoAnim(normalizarAnim(m, "motion"), tempoAtual - m.t0, m.t1 - m.t0);
-            const tam = TAM_MOTION[m.tipo] || [0.6, 0.15];
+            const tam = tamDoMotion(m);
             const pendente = m.estado === "fila" || m.estado === "renderizando";
             // atras da pessoa: o canvas do Palco desenha; aqui fica so a caixa
             const atras = compondo && profundidadeDe(m) !== "frente";
@@ -967,7 +969,16 @@ function TresDAnimado({ el, t, tocando, cheio = false }) {
 export const TAM_MOTION = {
   titulo: [0.9, 0.18], card_noticia: [0.9, 0.26], lower_third: [0.6, 0.12], contador: [0.7, 0.2],
   card: [0.86, 0.22], checklist: [0.8, 0.32], destaque: [0.3, 0.07], juridico: [0.35, 0.2], transicao: [1, 1],
+  grafico: [0.9, 0.3], comparacao: [0.92, 0.3], linha_tempo: [0.92, 0.3],
 };
+
+/** (w, h) do motion em fração do quadro: os painéis (gráfico, comparação, linha do tempo) trazem o tamanho
+ *  nas props (`largura_frac` x `altura_frac`, o que o Remotion desenhou); os outros usam a tabela do tipo. */
+export function tamDoMotion(m) {
+  const lf = Number(m?.props?.largura_frac), af = Number(m?.props?.altura_frac);
+  if (lf > 0 && af > 0) return [lf, af];
+  return TAM_MOTION[m?.tipo] || [0.6, 0.15];
+}
 
 function semTransform(css) {
   // para camadas que ja posicionam por `translate` (motion): so opacidade/filtro/clip

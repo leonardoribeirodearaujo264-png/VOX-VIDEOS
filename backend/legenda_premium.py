@@ -226,12 +226,31 @@ def planos_do_projeto(p: dict, palavras: list[dict]) -> list[dict]:
     return planejar(palavras, pr["premium"])
 
 
+def planos_nas_divisoes(planos: list[dict], palavras: list[dict], divisoes: list | None) -> list[dict]:
+    """Durante uma tela dividida a legenda sobe para a divisa (`y_pct_legenda` da divisao): sem isso a legenda
+    premium ficava no y de sempre, em cima do card ou do rosto. O bloco cuja PRIMEIRA palavra cai dentro da
+    divisao (tempo da fonte) ganha `posicao`; uma posicao que a pessoa ou a IA ja gravou no plano vale mais."""
+    divs = [d for d in (divisoes or []) if isinstance(d, dict) and d.get("y_pct_legenda") is not None
+            and d.get("t0") is not None and d.get("t1") is not None]
+    if not divs:
+        return planos
+    out = []
+    for pl in planos:
+        if pl.get("posicao") or not (0 <= pl["de"] < len(palavras)):
+            out.append(pl)
+            continue
+        ini = float(palavras[pl["de"]].get("start", 0))
+        d = next((d for d in divs if float(d["t0"]) - 1e-6 <= ini < float(d["t1"])), None)
+        out.append({**pl, "posicao": {"x": 0.5, "y": round(float(d["y_pct_legenda"]) / 100.0, 4)}} if d else pl)
+    return out
+
+
 def blocos_preview(p: dict, transcript: Path) -> list[dict]:
     """Blocos em ms da FONTE (o relogio do preview)."""
     if not eh_premium(p) or not Path(transcript).exists():
         return []
     palavras = _palavras(transcript)
-    return montar_blocos(palavras, planos_do_projeto(p, palavras))
+    return montar_blocos(palavras, planos_nas_divisoes(planos_do_projeto(p, palavras), palavras, p.get("divisoes")))
 
 
 def blocos_saida(p: dict, transcript: Path, blocos: list | None) -> list[dict]:
@@ -240,7 +259,7 @@ def blocos_saida(p: dict, transcript: Path, blocos: list | None) -> list[dict]:
     if not eh_premium(p) or not Path(transcript).exists():
         return []
     palavras = _palavras(transcript)
-    planos = planos_do_projeto(p, palavras)
+    planos = planos_nas_divisoes(planos_do_projeto(p, palavras), palavras, p.get("divisoes"))
     if not blocos:
         return montar_blocos(palavras, planos)
     import tempo

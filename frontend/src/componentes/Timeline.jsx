@@ -716,6 +716,14 @@ export default function Timeline({
                   arraste um item das bibliotecas para cá, ou use o +
                 </span>
               )}
+              {/* Tela dividida: faixa fina no pé da trilha, só para ver quando a pessoa muda de lugar (vem da
+                  versão da IA ou do pedido no chat). Não captura o mouse: as camadas ficam clicáveis por cima. */}
+              {(projeto?.divisoes || []).map((d) => (
+                <div key={"dv" + d.id} data-testid="faixa-divisao" aria-label="tela dividida"
+                  title={`tela dividida ${d.t0.toFixed(1)}–${d.t1.toFixed(1)} s · pessoa ${d.pessoa === "cima" ? "em cima" : "embaixo"} · faixa de ${Math.round((d.altura || 0) * 100)}%`}
+                  className="pointer-events-none absolute bottom-0 z-0 h-[5px] rounded-sm bg-sky-400/70"
+                  style={{ left: emX(d.t0), width: Math.max(4, emX(d.t1 - d.t0)) }} />
+              ))}
               {(projeto?.elementos || []).map((el) => (
                 <div key={el.id} title={el.icone || el.arquivo}
                   onMouseDown={(e) => { e.stopPropagation(); if (!elTravada) aoSelecionar("elemento:" + el.id); }}
