@@ -25,11 +25,12 @@ import json
 import re
 import unicodedata
 
-VERSAO = 1                      # sobe quando o lexico ou as regras mudam (invalida o cache)
+VERSAO = 2                      # sobe quando o lexico ou as regras mudam (invalida o cache)
 
 PAUSA_FRASE = 0.45              # igual ao `vox transcricao`
 JANELA_MIN = 2.0
 JANELA_MAX = 6.0
+JANELA_LISTA_MAX = 12.0          # uma enumeracao falada (primeiro... segundo... terceiro...) fica na tela ate o fim dela
 FOLGA_FIM = 0.4                 # o card sai um pouco depois da ultima palavra do trecho
 DIVISAO_MIN = 3.0               # abaixo disto a tela dividida nao compensa (entrada e saida de 0,3 s)
 INTERVALO_MIN = 1.0             # respiro entre dois momentos
@@ -51,30 +52,31 @@ _SUBST = (r"(?:dias?|meses|mes|anos?|semanas?|horas?|reais|real|vezes|passos?|et
 
 # gatilhos (texto ja normalizado: minusculo, sem acento)
 _R_NUMERO = re.compile(
-    r"(?:r\$\s*)?\d[\d.,]*\s*(?:%|por cento|mil|milhoes?|bilhoes?|reais|real)?|"
-    r"\b\d+\b|por cento|\b(?:mil|milhoes?|bilhoes?)\b|\breais\b")
+    r"(?:r\$\s*)?\d[\d.,]*\s*(?:%|por cento\b|mil\b|milhoes?\b|bilhoes?\b|reais\b|real\b)?|"
+    r"\b" + _NUM_EXT + r"\s+(?:mil|milhoes?|bilhoes?)\b")
 _R_NUM_EXT = re.compile(r"\b" + _NUM_EXT + r"\s+" + _SUBST + r"\b")
 _R_LISTA = re.compile(
     r"\b(?:tres|quatro|cinco|seis|sete|oito|nove|dez|\d+)\s+(?:dicas?|motivos?|razoes|erros?|formas?|maneiras?|"
     r"tipos?|coisas|pilares|segredos?|mitos?|verdades|opcoes|caminhos?|regras?|sinais|beneficios?|direitos?|"
     r"documentos?|requisitos?|habitos?|ferramentas?|perguntas?)\b|\b(?:lista|checklist|topicos?)\b")
-_R_ORDINAL = re.compile(r"\b(?:primeiro|primeira|segundo|segunda|terceiro|terceira|quarto|quarta|quinto|quinta|"
-                        r"por fim|por ultimo|em primeiro lugar|em segundo lugar|em terceiro lugar|alem disso)\b")
-_R_PASSOS = re.compile(r"\b(?:passo|passos|etapa|etapas|fase|fases|processo|como fazer|como funciona|"
-                       r"em seguida|depois disso|logo depois)\b")
-_R_COMPARA = re.compile(r"\b(?:diferenca|diferencas|versus|vs|enquanto|ao contrario|em vez de|ao inves de|"
-                        r"melhor que|pior que|mais que|menos que|comparado|comparacao|antes e depois|de um lado|"
+# "Primeiro," enumera; "segundo o STF" / "na segunda-feira" nao: o ordinal vale no inicio da frase ou antes de virgula
+_R_ORDINAL = re.compile(r"(?:^|(?<=[.!?] ))(?:primeiro|primeira|segundo|segunda|terceiro|terceira|quarto|quarta|quinto|quinta)\b(?!\s+(?:o|a|os|as)\b)|"
+                        r"\b(?:primeiro|primeira|segundo|segunda|terceiro|terceira|quarto|quarta|quinto|quinta)(?=,)|"
+                        r"\b(?:por fim|por ultimo|em primeiro lugar|em segundo lugar|em terceiro lugar)\b")
+_R_PASSOS = re.compile(r"\b(?:passo|passos|etapa|etapas|como fazer|como funciona|em seguida|depois disso|logo depois)\b")
+_R_COMPARA = re.compile(r"\b(?:diferenca|diferencas|versus|vs|ao contrario|em vez de|ao inves de|"
+                        r"melhor que|pior que|comparado|comparacao|antes e depois|de um lado|"
                         r"do outro lado|por outro lado)\b")
-_R_PRAZO = re.compile(r"\b(?:prazo|prazos|vence|vencimento|decadencia|prescricao|prescreve|ate o dia|dentro de|"
-                      r"a partir de|data limite|em ate)\b")
+_R_PRAZO = re.compile(r"\b(?:prazo|prazos|vence|vencimento|decadencia|prescricao|prescreve|ate o dia|data limite|"
+                      r"(?:dentro de|em ate|a partir de|ate)\s+(?:\d+|" + _NUM_EXT + r"))\b")
 _R_PRAZO_UNID = re.compile(r"\b(?:\d+|" + _NUM_EXT + r")\s+(?:dias?|meses|mes|anos?|semanas?|horas?)\b")
 _R_CONCEITO = re.compile(r"\b(?:significa|chama-se|chamado de|e quando|ou seja|conceito|definicao|o que e|"
                          r"quer dizer|nada mais e)\b")
 _R_CITACAO = re.compile(r"\b(?:artigo|art\.?|lei|decreto|sumula|clt|cpc|cpp|cdc|constituicao|stf|stj|tst|trf|trt|"
                         r"inss|fgts|oab|codigo civil|codigo penal|medida provisoria|resolucao|portaria|cnh|cpf|cnpj)\b")
-_R_CHAMADA = re.compile(r"\b(?:link|comente|comenta|compartilhe|compartilha|salve|salva|siga|segue|me segue|"
-                        r"inscreva|se inscreva|clique|chama no|fale comigo|entre em contato|agende|agenda|"
-                        r"manda mensagem|whatsapp|direct|dm)\b")
+_R_CHAMADA = re.compile(r"\b(?:link na bio|link|comente|compartilhe|siga|me segue|inscreva|se inscreva|clique|"
+                        r"chama no|fale comigo|entre em contato|agende|manda mensagem|whatsapp)\b")
+CHAMADA_APOS = 0.75             # a chamada para acao so vale no fim do video
 
 # gatilhos que sozinhos NAO bastam (muito comuns na fala): precisam de um segundo sinal ou de numero
 _FRACOS = {"conceito"}
@@ -137,14 +139,17 @@ def _tempo_da_palavra(palavras: list[dict], i: int) -> float:
 def _valores_citados(texto: str) -> list[str]:
     """Os valores que a pessoa disse, na grafia dela: numeros, percentuais, moeda, artigos, leis."""
     vals, ocupado = [], []
+    for m in re.finditer(r"\(?\d{2}\)?\s?\d{4,5}[-\s]?\d{4}\b", texto):             # telefone nao e valor
+        ocupado.append(m.span())
     # a norma primeiro ("artigo 477", "lei 8.213"): o numero dela nao e um valor a parte
-    for m in re.finditer(r"(?i)\b(?:art(?:igo|\.)?\s*\d+[\w\-ºª.]*|lei\s*(?:n[ºo°.]?\s*)?[\d.]+(?:/\d+)?|"
-                         r"s[úu]mula\s*(?:n[ºo°.]?\s*)?\d+|decreto\s*(?:n[ºo°.]?\s*)?[\d.]+(?:/\d+)?)", texto):
+    for m in re.finditer(r"(?i)\b(?:art(?:igo|\.)?\s*\d+[\w\-ºª.]*|lei\s*(?:n[ºo°.]?\s*)?\d[\d.]*(?:/\d+)?|"
+                         r"s[úu]mula\s*(?:n[ºo°.]?\s*)?\d+|decreto\s*(?:n[ºo°.]?\s*)?\d[\d.]*(?:/\d+)?)", texto):
         ocupado.append(m.span())
         v = m.group(0).strip(" .,")
         if v and v not in vals:
             vals.append(v)
-    for m in re.finditer(r"(?:R\$\s*)?\d[\d.,]*\s*(?:%|por cento|mil|milh(?:ão|ões)|bilh(?:ão|ões)|reais)?", texto):
+    for m in re.finditer(r"(?:R\$\s*)?\d[\d.,]*\s*(?:%|por cento\b|mil\b|milh(?:ão|ões)\b|bilh(?:ão|ões)\b|reais\b|"
+                         r"(?:dias?|meses|mês|anos?|semanas?|horas?)\b)?", texto):
         if any(a <= m.start() < b for a, b in ocupado):
             continue
         v = m.group(0).strip(" .,")
@@ -159,7 +164,7 @@ _NORMAS = {"artigo", "art", "lei", "decreto", "sumula", "resolucao", "portaria",
 def _tipo_e_layout(tipos: list[str], dur: float, tem_numero: bool, norma: bool = False) -> tuple[str, str]:
     """Regra de decisao, na ordem. A mais especifica vence."""
     c = set(tipos)
-    if norma and not ({"lista", "passos", "comparacao"} & c):
+    if norma and not ({"lista", "passos", "comparacao", "prazo"} & c):
         return "citacao", "sobreposicao"         # "artigo 477": o numero faz parte da norma, nao e um valor
     if "lista" in c or "passos" in c:
         return ("lista" if "lista" in c else "passos"), ("tela_dividida" if dur >= DIVISAO_MIN else "sobreposicao")
@@ -196,12 +201,19 @@ def analisar(palavras: list[dict], duracao: float | None = None) -> dict:
         n = _norm(f["texto"])
         achados = _gatilhos(f["texto"])
         if k == 0 and f["t0"] < GANCHO_ATE:
-            # a primeira frase e o gancho: fica com a pessoa, tenha ou nao um numero dentro
-            bruto.append(dict(tipo="gancho", layout="so_apresentador", f=f, achados=[], i=f["i0"], tipos=["gancho"]))
-            continue
+            # a primeira frase e o gancho: fica com a pessoa so ate GANCHO_ATE (o resto da frase segue a analise normal)
+            g = {**f, "t1": min(f["t1"], GANCHO_ATE)}
+            bruto.append(dict(tipo="gancho", layout="so_apresentador", f=g, achados=[], i=f["i0"], tipos=["gancho"]))
+        # gatilho dito nos primeiros segundos fica com a pessoa
+        achados = [a for a in achados if _tempo_da_palavra(palavras, _indice_da_palavra(f, a[2], n)) >= GANCHO_ATE]
         if not achados:
             continue
         tipos = [a[0] for a in achados]
+        if "chamada" in tipos and f["t0"] < CHAMADA_APOS * duracao:
+            achados = [a for a in achados if a[0] != "chamada"]            # "link"/"agende" no meio nao e chamada final
+            tipos = [a[0] for a in achados]
+            if not achados:
+                continue
         eh_chamada = "chamada" in tipos
         visuais = [a for a in achados if a[0] not in ("chamada",)]
         # conceito sozinho e fraco: so vale se vier com outro sinal
@@ -228,6 +240,7 @@ def analisar(palavras: list[dict], duracao: float | None = None) -> dict:
             continue
         ini = _tempo_da_palavra(palavras, b["i"])
         if (atual is not None and ini - atual["fim"] <= 1.5 and
+                b["f"]["t1"] + FOLGA_FIM - atual["ini"] <= JANELA_LISTA_MAX and
                 ({"passos", "lista"} & set(atual["tipos"])) and ({"passos", "lista"} & set(b["tipos"]))):
             atual["tipos"] += b["tipos"]
             atual["achados"] += b["achados"]
@@ -251,7 +264,8 @@ def analisar(palavras: list[dict], duracao: float | None = None) -> dict:
             continue
         t0 = m["ini"]
         t1 = max(m["fim"] + FOLGA_FIM, t0 + JANELA_MIN)
-        t1 = min(t1, t0 + JANELA_MAX, duracao or t1)
+        enumeracao = len(m["frases"]) > 1 and bool({"lista", "passos"} & set(m["tipos"]))
+        t1 = min(t1, t0 + (JANELA_LISTA_MAX if enumeracao else JANELA_MAX), duracao or t1)
         dur = t1 - t0
         if dur < 1.0:
             continue
@@ -296,8 +310,15 @@ def _limitar(momentos: list[dict], duracao: float) -> list[dict]:
         mantidos.append(m)
     if duracao:
         teto = FRACAO_MAX * duracao
-        while mantidos and sum(m["t1"] - m["t0"] for m in mantidos) > teto:
+        while len(mantidos) > 1 and sum(m["t1"] - m["t0"] for m in mantidos) > teto:
             mantidos.remove(min(mantidos, key=lambda m: m["confianca"]))
+        if mantidos and mantidos[0]["t1"] - mantidos[0]["t0"] > max(teto, JANELA_MIN):
+            # video curto: o unico momento fica, com a janela proporcional (nunca menor que JANELA_MIN)
+            m = mantidos[0]
+            m["t1"] = round(m["t0"] + max(teto, JANELA_MIN), 2)
+            if m["layout"] == "tela_dividida" and m["t1"] - m["t0"] < DIVISAO_MIN:
+                m["layout"] = "sobreposicao"
+                m["motivo"] = m["motivo"].replace("cabe a tela dividida", "card pequeno acima da cabeca")
     return sorted(mantidos + pessoa, key=lambda m: m["t0"])
 
 
@@ -312,10 +333,11 @@ def _resumo(momentos: list[dict], duracao: float) -> dict:
             "fracao_do_video": round(ocup / duracao, 2) if duracao else 0.0}
 
 
-def chave(palavras: list[dict]) -> str:
-    """Identifica a transcricao + a versao das regras (cache da analise)."""
+def chave(palavras: list[dict], duracao: float = 0.0) -> str:
+    """Identifica a transcricao, a duracao e as regras (cache da analise)."""
     h = hashlib.sha256()
-    h.update(str(VERSAO).encode())
+    h.update(repr((VERSAO, round(float(duracao or 0.0), 2), JANELA_MIN, JANELA_MAX, JANELA_LISTA_MAX, FOLGA_FIM, DIVISAO_MIN,
+                   INTERVALO_MIN, FRACAO_MAX, GANCHO_ATE, CHAMADA_APOS)).encode())
     h.update(json.dumps([(w.get("text"), w.get("start"), w.get("end")) for w in palavras],
                         ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
     return h.hexdigest()[:16]

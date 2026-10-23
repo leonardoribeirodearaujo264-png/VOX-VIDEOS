@@ -43,6 +43,8 @@ JURIDICO = [
     ("Isso causa muita confusao na hora de receber.", None),
     ("O artigo 477 da CLT trata do pagamento das verbas.", "citacao"),
     ("E uma situacao que ninguem merece passar.", None),
+    ("Se isso aconteceu com voce, nao fique parado esperando.", None),
+    ("Cada dia que passa pode custar caro no final.", None),
     ("Comente aqui embaixo e siga o perfil.", "chamada"),
 ]
 
@@ -84,12 +86,13 @@ def _inicios(w):
 
 def test_enumeracao_em_frases_vizinhas_vira_um_so_momento():
     w = falar(["Primeiro, junte os documentos.", "Segundo, procure um advogado.", "Terceiro, entre com o pedido."],
-              pausa=0.5)
+              pausa=0.5, inicio=4.0)
     res = AF.analisar(w, duracao=30.0)
     ms = [m for m in res["momentos"] if m["layout"] != "so_apresentador"]
     assert len(ms) == 1 and ms[0]["tipo"] in ("passos", "lista")
     assert "Segundo" in ms[0]["literal"] and "Terceiro" in ms[0]["literal"]
-    assert ms[0]["t1"] - ms[0]["t0"] <= AF.JANELA_MAX + 1e-6
+    assert ms[0]["t1"] - ms[0]["t0"] <= AF.JANELA_LISTA_MAX + 1e-6
+    assert ms[0]["t1"] >= w[-1]["end"]                                   # a lista fica ate o ultimo item ser dito
 
 
 def test_valores_so_o_que_a_pessoa_disse():
@@ -97,7 +100,7 @@ def test_valores_so_o_que_a_pessoa_disse():
               inicio=4.0)
     res = AF.analisar(w, duracao=30.0)
     vals = [v for m in res["momentos"] for v in m["valores"]]
-    assert "30" in vals and any("5 mil" in v for v in vals) and any(v.lower().startswith("artigo 477") for v in vals)
+    assert "30 dias" in vals and any("5 mil" in v for v in vals) and any(v.lower().startswith("artigo 477") for v in vals)
     assert any(v.lower().startswith("lei 8.213") for v in vals)
     assert not any("40" in v for v in vals)                              # nada que nao foi dito
 
@@ -246,3 +249,84 @@ def test_fala_curta_ainda_ganha_a_janela_minima():
     w = falar(["30 dias."], inicio=5.0)                                 # a frase dura menos de 1 s
     m = AF.analisar(w, duracao=40.0)["momentos"][0]
     assert m["t1"] - m["t0"] >= AF.JANELA_MIN - 1e-6
+
+
+# ------------------------------------------------ achados da revisao (cada um falhava) ----
+def _elem(frases, dur=60.0, **kw):
+    return [m for m in AF.analisar(falar(frases, **kw), duracao=dur)["momentos"] if m["layout"] != "so_apresentador"]
+
+
+def test_video_curto_nao_perde_o_unico_momento_importante():
+    w = falar(["Oi.", "Existem tres dicas para voce hoje, primeiro estude, segundo pratique, terceiro revise tudo."],
+              inicio=3.0)                                                    # video curto (~8 s) que comeca depois do gancho
+    res = AF.analisar(w)
+    ms = [m for m in res["momentos"] if m["layout"] != "so_apresentador"]
+    assert len(ms) == 1 and ms[0]["tipo"] in ("lista", "passos")
+    assert ms[0]["t1"] - ms[0]["t0"] >= AF.JANELA_MIN - 1e-6
+    assert ms[0]["t1"] - ms[0]["t0"] <= max(AF.FRACAO_MAX * res["duracao"], AF.JANELA_MIN) + 1e-6
+
+
+def test_gancho_nao_engole_a_frase_longa_nem_deixa_card_nos_primeiros_segundos():
+    longa = ("Oi pessoal hoje eu quero falar sobre uma coisa muito importante que acontece com muita gente "
+             "e o prazo de 30 dias para contestar e a multa de 40 por cento do FGTS.")
+    res = AF.analisar(falar([longa]), duracao=40.0)
+    g = [m for m in res["momentos"] if m["tipo"] == "gancho"][0]
+    assert g["t1"] <= AF.GANCHO_ATE + 1e-6
+    assert {"prazo", "numero"} & {m["tipo"] for m in res["momentos"]}      # o resto da frase segue a analise
+    for m in res["momentos"]:
+        if m["layout"] != "so_apresentador":
+            assert m["t0"] >= AF.GANCHO_ATE - 1e-6
+    ms = _elem(["Oi.", "Sao 5 erros que voce comete."], dur=40.0)
+    assert all(m["t0"] >= AF.GANCHO_ATE - 1e-6 for m in ms)
+
+
+def test_enumeracao_longa_nunca_traz_no_literal_o_que_foi_dito_depois_da_janela():
+    w = falar(["Primeiro, junte o contrato de trabalho e todos os holerites dos ultimos meses antes de ir ao sindicato.",
+               "Segundo, reuna os comprovantes de deposito do banco e tambem as guias pagas durante todo o periodo.",
+               "Terceiro, procure um advogado de confianca hoje mesmo para analisar o seu caso com calma."],
+              pausa=0.5, inicio=4.0)
+    ms = [m for m in AF.analisar(w, duracao=90.0)["momentos"] if m["layout"] != "so_apresentador"]
+    assert ms
+    for m in ms:
+        ultimo = m["literal"].split()[-1]
+        fim = max(x["end"] for x in w if x["text"] == ultimo)
+        assert fim <= m["t1"] + 1e-6, (m["literal"], m["t1"], fim)
+
+
+def test_valores_nao_inventam_unidade_nem_palavra_solta():
+    v = lambda t: [x for m in _elem([t], inicio=4.0) for x in m["valores"]]       # noqa: E731
+    assert "2 mil" not in v("Voce tem 2 militares e 3 milagres no processo, em 5 dias.")
+    assert not any(x.lower() in ("lei", "decreto") for x in v("Isso esta na lei. Depois do decreto. Sao 5 vezes."))
+    assert "30 dias" in v("Voce tem 30 dias para pedir.")
+    telefone = v("Em 30 dias ligue 11 99999-8888 para saber mais.")
+    assert not any("99999" in x or "8888" in x for x in telefone)
+
+
+def test_palavras_comuns_do_portugues_nao_viram_gatilho():
+    for frase in ("Segundo o juiz o processo trabalhista segue na terceira vara na segunda-feira.",
+                  "A partir de agora eu fico dentro de casa.", "Eu enquanto advogado digo isso com mais que carinho.",
+                  "Ficou mil vezes mais feliz com isso.", "Mandei um link, ate a clinica."):
+        assert _elem([frase], inicio=4.0) == [], frase
+    assert _elem(["Segundo o STF o prazo e de 30 dias."], inicio=4.0)[0]["tipo"] == "prazo"
+    assert _elem(["Primeiro, junte os documentos."], inicio=4.0)[0]["tipo"] in ("passos", "lista")
+
+
+def test_chamada_so_no_fim_do_video():
+    meio = AF.analisar(falar(["Entao veja o link abaixo de novo.", "Mais uma frase.", "E outra ainda aqui.", "Fim do video."],
+                             inicio=4.0), duracao=40.0)
+    assert not [m for m in meio["momentos"] if m["tipo"] == "chamada"]
+    fim = AF.analisar(falar(["Tudo isso e muito claro.", "Comente aqui embaixo."], inicio=30.0), duracao=40.0)
+    assert [m["tipo"] for m in fim["momentos"] if m["layout"] == "so_apresentador"] == ["chamada"]
+
+
+def test_norma_nao_engole_o_prazo():
+    m = _elem(["Voce tem 30 dias conforme a lei para contestar."], inicio=4.0)[0]
+    assert m["tipo"] == "prazo" and "30 dias" in m["valores"]
+
+
+def test_cache_tambem_depende_da_duracao_e_aguenta_json_estranho(kit):
+    w = falar(["Voce tem 30 dias."])
+    assert AF.chave(w, 30.0) != AF.chave(w, 31.0)
+    vox, trab = kit
+    (trab / "entrada" / "analise.json").write_text("[1, 2]", encoding="utf-8")
+    vox.c_analisar(_A())                                                 # nao quebra: recalcula

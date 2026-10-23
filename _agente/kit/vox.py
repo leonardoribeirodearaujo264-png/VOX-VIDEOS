@@ -331,14 +331,14 @@ def c_analisar(a):
         raise Erro("o video ainda nao foi transcrito (entrada/transcricao.json nao existe)")
     dur = float(projeto()["duracao"])
     cache = TRABALHO / "entrada" / "analise.json"
-    chave = AF.chave(w)
+    chave = AF.chave(w, dur)
     res = None
     if cache.exists():
         try:
             c = json.loads(cache.read_text(encoding="utf-8"))
             if c.get("chave") == chave:
                 res = c["analise"]
-        except (ValueError, KeyError):
+        except (ValueError, KeyError, AttributeError, TypeError):
             res = None
     if res is None:
         res = AF.analisar(w, dur)
