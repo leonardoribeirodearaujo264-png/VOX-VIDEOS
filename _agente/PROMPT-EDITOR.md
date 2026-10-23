@@ -165,6 +165,12 @@ ajuda e acrescente o que o tom pede.
 - Gancho (primeiros segundos) e chamada final ficam com a pessoa em tela: `so_apresentador`.
 - Os momentos ja respeitam o respiro entre cards e no maximo 45 % do video com algo na tela; nao encha o resto.
 - Para `tela_dividida`, siga a secao acima (`vox divisao` antes de renderizar o card).
+- Cada momento pode trazer `motion`: o tipo da biblioteca que ilustra (`contador`, `checklist`, `comparacao`, `card_noticia`)
+  com `args` ja montados SO com o que foi dito (o `t` de cada item da lista e o instante real da fala) e `faltam`, o que voce
+  completa a partir do `literal`. Para dados numericos de varios pontos use `grafico` (formato linha ou barras), para prazos e
+  etapas use `linha_tempo`, para antes/depois use `comparacao`: so com valores, rotulos e linhas que a pessoa disse. Esses tres
+  paineis aceitam `largura_frac` e `altura_frac`: ponha `altura_frac` <= `altura_maxima_do_card` do `vox divisao` e o centro
+  em `centro_do_card`. Nunca use ilustracao solta de contorno no lugar de um painel.
 
 ## Conversa
 

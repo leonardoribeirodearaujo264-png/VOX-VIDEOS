@@ -49,6 +49,9 @@ ARGS = {
     "destaque": {"forma": "circulo", "largura": 0.4, "altura": 0.08},
     "juridico": {"item": "balanca"},
     "transicao": {"tipo": "wipe"},
+    "grafico": {"titulo": "Multa", "pontos": [{"rotulo": "a", "valor": 40}, {"rotulo": "b", "valor": 20}]},
+    "comparacao": {"a_titulo": "Antes", "a_itens": ["um"], "b_titulo": "Depois", "b_itens": ["dois"]},
+    "linha_tempo": {"marcos": [{"rotulo": "Dia 1", "texto": "inicio"}, {"rotulo": "30 dias", "texto": "fim"}]},
 }
 
 

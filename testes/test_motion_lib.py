@@ -78,7 +78,7 @@ def test_catalogo_bate_com_o_root_tsx():
                       - set(motion_lib.INTERNAS.values()))
     assert not sobram_no_root, "composicoes sem tipo no catalogo: %s" % sobram_no_root
     assert set(motion_lib.TIPOS) == {"titulo", "card_noticia", "lower_third", "contador", "checklist",
-                                     "destaque", "juridico", "transicao"}
+                                     "destaque", "juridico", "transicao", "grafico", "comparacao", "linha_tempo"}
 
 
 def test_cada_tipo_tem_os_campos_declarados():
@@ -228,3 +228,46 @@ def test_novo_nome_com_props_e_deterministico():
     assert remotion.novo_nome("juridico", a) == remotion.novo_nome("juridico", a)
     assert remotion.novo_nome("juridico", a).startswith("motion_juridico_") and remotion.novo_nome("juridico", a).endswith(".webm")
     assert remotion.novo_nome("juridico") != remotion.novo_nome("juridico")
+
+
+# ------------------------------------------------ paineis explicativos (padrao da referencia) ----
+P = {"formato": "9:16", "video": {"fps": 30}, "tema": {"cor": "FFFFFF", "cor_destaque": "FFD400"}}
+
+
+def test_grafico_so_aceita_valores_numericos_e_limita_pontos():
+    props = motion_lib.validar("grafico", {"t0": 0, "t1": 4, "formato": "barras", "prefixo": "R$ ",
+                                           "pontos": [{"rotulo": "2023", "valor": 1320}, {"rotulo": "2024", "valor": 1412}]}, P)
+    assert props["formato"] == "barras" and props["decimais"] == 0 and props["prefixo"] == "R$ "
+    assert props["largura_frac"] == 0.9 and props["altura_frac"] == 0.3
+    assert motion_lib.validar("grafico", {"t0": 0, "t1": 4, "pontos": [{"rotulo": "a", "valor": 1.5}, {"rotulo": "b", "valor": 2}]}, P)["decimais"] == 1
+    with pytest.raises(ValueError, match="2 a 8"):
+        motion_lib.validar("grafico", {"t0": 0, "t1": 4, "pontos": [{"rotulo": "a", "valor": 1}]}, P)
+    with pytest.raises(ValueError, match="2 a 8"):
+        motion_lib.validar("grafico", {"t0": 0, "t1": 4, "pontos": [{"rotulo": "a"}, {"rotulo": "b"}]}, P)   # sem valor: nao inventa
+    with pytest.raises(ValueError, match="formato"):
+        motion_lib.validar("grafico", {"t0": 0, "t1": 4, "formato": "pizza",
+                                       "pontos": [{"rotulo": "a", "valor": 1}, {"rotulo": "b", "valor": 2}]}, P)
+
+
+def test_comparacao_e_linha_tempo_validam_lados_e_marcos():
+    props = motion_lib.validar("comparacao", {"t0": 0, "t1": 4, "a_titulo": "Antes", "b_titulo": "Depois",
+                                              "b_itens": ["Sem multa"]}, P)
+    assert props["a_itens"] == [] and props["b_itens"] == ["Sem multa"]
+    with pytest.raises(ValueError, match="maximo e 4"):
+        motion_lib.validar("comparacao", {"t0": 0, "t1": 4, "a_titulo": "A", "b_titulo": "B", "a_itens": list("12345")}, P)
+    with pytest.raises(ValueError, match="a_titulo"):
+        motion_lib.validar("comparacao", {"t0": 0, "t1": 4, "b_titulo": "B"}, P)
+    lt = motion_lib.validar("linha_tempo", {"t0": 0, "t1": 4, "marcos": ["Dia 1", {"rotulo": "30 dias", "texto": "prazo"}]}, P)
+    assert [m["rotulo"] for m in lt["marcos"]] == ["Dia 1", "30 dias"] and lt["marcos"][0]["texto"] == ""
+    with pytest.raises(ValueError, match="2 a 5"):
+        motion_lib.validar("linha_tempo", {"t0": 0, "t1": 4, "marcos": ["so um"]}, P)
+
+
+def test_paineis_cabem_na_faixa_da_tela_dividida():
+    import divisao
+    bx, by, bw, bh = divisao.caixa_elemento(0.40, None)
+    for tipo, args in (("grafico", {"pontos": [{"rotulo": "a", "valor": 1}, {"rotulo": "b", "valor": 2}]}),
+                       ("comparacao", {"a_titulo": "A", "b_titulo": "B"}),
+                       ("linha_tempo", {"marcos": ["a", "b"]})):
+        pr = motion_lib.validar(tipo, {"t0": 0, "t1": 4, **args}, P)
+        assert pr["altura_frac"] <= bh + 1e-6, (tipo, pr["altura_frac"], bh)   # o padrao ja cabe no card da divisao de 40 %

@@ -25,7 +25,7 @@ import json
 import re
 import unicodedata
 
-VERSAO = 2                      # sobe quando o lexico ou as regras mudam (invalida o cache)
+VERSAO = 3                      # sobe quando o lexico ou as regras mudam (invalida o cache)
 
 PAUSA_FRASE = 0.45              # igual ao `vox transcricao`
 JANELA_MIN = 2.0
@@ -276,14 +276,80 @@ def analisar(palavras: list[dict], duracao: float | None = None) -> dict:
         for a in m["achados"]:
             if a[1] not in gat:
                 gat.append(a[1])
-        saida.append({"tipo": tipo, "layout": layout, "t0": round(t0, 2), "t1": round(t1, 2),
-                      "literal": literal, "valores": _valores_citados(literal), "gatilhos": gat,
-                      "motivo": _motivo(tipo, layout, gat),
-                      "confianca": _confianca(m["tipos"], len(m["achados"]), dur)})
+        valores = _valores_citados(literal)
+        item = {"tipo": tipo, "layout": layout, "t0": round(t0, 2), "t1": round(t1, 2),
+                "literal": literal, "valores": valores, "gatilhos": gat,
+                "motivo": _motivo(tipo, layout, gat),
+                "confianca": _confianca(m["tipos"], len(m["achados"]), dur)}
+        # os valores a mais de um numero soltos pedem um grafico, mas o agente rotula (nao ha como saber o que cada um mede)
+        sug = sugerir_motion(tipo, valores, m["frases"], round(t0, 2))
+        if sug:
+            item["motion"] = sug
+        saida.append(item)
 
     saida = _limitar(saida, duracao)
     return {"versao": VERSAO, "duracao": round(float(duracao or 0.0), 2), "momentos": saida,
             "resumo": _resumo(saida, duracao)}
+
+
+def _numero_falado(valor: str) -> dict | None:
+    """"40 por cento" -> {ate: 40, sufixo: "%"}; "R$ 5 mil" -> {ate: 5, prefixo: "R$ ", sufixo: " mil"};
+    "30 dias" -> {ate: 30, sufixo: " dias"}. So devolve o que esta escrito: nada de conta nem arredondamento."""
+    m = re.fullmatch(r"(?i)(R\$\s*)?(\d[\d.,]*)\s*(%|por cento|mil|milh(?:ão|ões)|bilh(?:ão|ões)|reais|"
+                     r"dias?|meses|mês|anos?|semanas?|horas?)?", valor.strip())
+    if not m:
+        return None
+    bruto = m.group(2)
+    try:
+        # "1.412" e "1,5": o ponto e milhar quando vem seguido de 3 digitos; a virgula e decimal
+        num = float(bruto.replace(".", "").replace(",", ".")) if re.search(r"\.\d{3}\b", bruto) else float(bruto.replace(",", "."))
+    except ValueError:
+        return None
+    un = (m.group(3) or "").lower()
+    sufixo = {"%": "%", "por cento": "%"}.get(un, (" " + un) if un else "")
+    out = {"ate": int(num) if num.is_integer() else num}
+    if m.group(1):
+        out["prefixo"] = "R$ "
+    if sufixo:
+        out["sufixo"] = sufixo
+    return out
+
+
+def _itens_da_enumeracao(frases: list[dict], t0: float) -> list[dict]:
+    """Um item por frase falada, com o texto da propria fala (sem a palavra ordinal) e o instante em que
+    foi dito, relativo ao inicio do motion: o item acende na hora certa."""
+    itens = []
+    for f in frases:
+        txt = re.sub(r"(?i)^(?:primeiro|primeira|segundo|segunda|terceiro|terceira|quarto|quarta|quinto|quinta)\s*,?\s*", "",
+                     f["texto"]).strip(" .,;!")
+        if not txt:
+            continue
+        if len(txt) > 40:
+            txt = txt[:40].rsplit(" ", 1)[0]
+        itens.append({"texto": txt[:1].upper() + txt[1:], "t": round(max(0.0, f["t0"] - t0), 2)})
+    return itens
+
+
+def sugerir_motion(tipo: str, valores: list[str], frases: list[dict], t0: float) -> dict | None:
+    """Qual motion da biblioteca ilustra o momento e com que props, usando SO o que foi dito.
+    `faltam` lista o que o agente precisa preencher a partir do `literal` (nunca inventar)."""
+    if tipo in ("numero", "prazo"):
+        for v in valores:
+            n = _numero_falado(v)
+            if n and not re.match(r"(?i)^(art|lei|s[úu]mula|decreto)", v):
+                return {"tipo": "contador", "args": {"de": 0, **n}, "faltam": ["legenda (o que o numero mede, em poucas palavras)"]}
+        return None
+    if tipo in ("lista", "passos"):
+        itens = _itens_da_enumeracao(frases, t0)
+        if len(itens) >= 2:
+            return {"tipo": "checklist", "args": {"itens": itens[:8]}, "faltam": ["titulo (opcional)"]}
+        return None
+    if tipo == "comparacao":
+        return {"tipo": "comparacao", "args": {}, "faltam": ["a_titulo", "a_itens", "b_titulo", "b_itens (do que foi dito)"]}
+    if tipo == "citacao":
+        return {"tipo": "card_noticia", "args": {"variante": "manchete"},
+                "faltam": ["titulo (a norma exatamente como falada)", "veiculo (o orgao citado, se houve)"]}
+    return None
 
 
 def _motivo(tipo: str, layout: str, gat: list[str]) -> str:

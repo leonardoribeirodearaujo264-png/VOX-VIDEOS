@@ -330,3 +330,60 @@ def test_cache_tambem_depende_da_duracao_e_aguenta_json_estranho(kit):
     vox, trab = kit
     (trab / "entrada" / "analise.json").write_text("[1, 2]", encoding="utf-8")
     vox.c_analisar(_A())                                                 # nao quebra: recalcula
+
+
+# ------------------------------------------------ do que foi dito para a animacao da biblioteca ----
+def test_numero_falado_so_converte_o_que_esta_escrito():
+    f = AF._numero_falado
+    assert f("40 por cento") == {"ate": 40, "sufixo": "%"}
+    assert f("R$ 5 mil") == {"ate": 5, "prefixo": "R$ ", "sufixo": " mil"}
+    assert f("30 dias") == {"ate": 30, "sufixo": " dias"}
+    assert f("1.412") == {"ate": 1412}
+    assert f("1,5") == {"ate": 1.5}
+    assert f("artigo 477") is None
+
+
+def test_prazo_e_numero_viram_contador_com_a_unidade_dita():
+    m = _elem(["Voce tem 30 dias para contestar."], inicio=4.0)[0]
+    assert m["motion"]["tipo"] == "contador" and m["motion"]["args"] == {"de": 0, "ate": 30, "sufixo": " dias"}
+    m = _elem(["A multa do FGTS e de 40 por cento sobre o saldo."], inicio=4.0)[0]
+    assert m["motion"]["args"]["ate"] == 40 and m["motion"]["args"]["sufixo"] == "%"
+    assert "legenda" in m["motion"]["faltam"][0]                          # o que o numero mede e do agente, com a fala na mao
+
+
+def test_enumeracao_vira_checklist_com_o_instante_de_cada_item():
+    w = falar(["Primeiro, junte o contrato de trabalho.", "Segundo, reuna os holerites.", "Terceiro, procure um advogado."],
+              pausa=0.5, inicio=4.0)
+    m = [x for x in AF.analisar(w, duracao=60.0)["momentos"] if x["layout"] != "so_apresentador"][0]
+    itens = m["motion"]["args"]["itens"]
+    assert m["motion"]["tipo"] == "checklist" and [i["texto"] for i in itens] == [
+        "Junte o contrato de trabalho", "Reuna os holerites", "Procure um advogado"]
+    assert itens[0]["t"] == 0.0 and itens[1]["t"] > itens[0]["t"] and itens[2]["t"] > itens[1]["t"]
+    # cada item acende quando a frase comeca de verdade
+    inicio_f2 = next(x["start"] for x in w if x["text"] == "Segundo,")
+    assert itens[1]["t"] == pytest.approx(inicio_f2 - m["t0"], abs=0.02)
+
+
+def test_sugestao_nunca_inventa_texto_e_cabe_na_biblioteca():
+    """O que sai em `motion.args` passa pela validacao do catalogo (mesma que o `vox motion` usa)."""
+    sys.path.insert(0, str(RAIZ / "backend"))
+    import motion_lib
+    p = {"formato": "9:16", "video": {"fps": 30}, "tema": {}}
+    w = falar(["Hoje vamos falar de outra coisa.", "Voce tem 30 dias.", "Primeiro, junte o contrato.", "Segundo, procure um advogado."],
+              inicio=4.0)
+    for m in AF.analisar(w, duracao=60.0)["momentos"]:
+        sug = m.get("motion")
+        if not sug or sug["tipo"] not in ("contador", "checklist"):
+            continue
+        props = motion_lib.validar(sug["tipo"], {**sug["args"], "t0": m["t0"], "t1": m["t1"]}, p)
+        assert props["segundos"] == pytest.approx(m["t1"] - m["t0"], abs=0.01)
+        falado = m["literal"].lower()
+        for it in sug["args"].get("itens", []):
+            assert it["texto"].lower().rstrip(".,") in falado             # texto do item vem da fala
+
+
+def test_comparacao_e_citacao_pedem_que_o_agente_preencha():
+    m = _elem(["A diferenca entre demissao e pedido de demissao muda tudo."], inicio=4.0)[0]
+    assert m["motion"]["tipo"] == "comparacao" and m["motion"]["args"] == {} and "a_titulo" in m["motion"]["faltam"]
+    m = _elem(["O artigo 477 da CLT trata das verbas."], inicio=4.0)[0]
+    assert m["motion"]["tipo"] == "card_noticia" and "titulo" in m["motion"]["faltam"][0]

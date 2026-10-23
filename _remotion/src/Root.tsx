@@ -9,6 +9,9 @@ import {CardNoticia, cardNoticiaSchema} from './CardNoticia';
 import {Destaque, destaqueSchema} from './Destaque';
 import {Juridico, juridicoSchema} from './Juridico';
 import {Transicao, transicaoSchema} from './Transicao';
+import {Grafico, graficoSchema} from './Grafico';
+import {Comparacao, comparacaoSchema} from './Comparacao';
+import {LinhaTempo, linhaTempoSchema} from './LinhaTempo';
 import {carregarFontes} from './fontes';
 import {LegendasPremium} from './legendas/LegendaPremium';
 import type {BlocoLegenda} from './legendas/tipos';
@@ -97,6 +100,15 @@ export const RemotionRoot: React.FC = () => (
       defaultProps={{pacote: 'themes', estilo: 'kinetic-01', palavras: [], largura: 1080, altura: 1920,
                      segundos: 5, fps: 30} as PropsLegendaPacote}
       calculateMetadata={metadados}
+      width={1080} height={1920} fps={30} durationInFrames={150} />
+    <Composition id="Grafico" component={com(Grafico)} schema={graficoSchema}
+      defaultProps={graficoSchema.parse({})} calculateMetadata={metadados}
+      width={1080} height={1920} fps={30} durationInFrames={150} />
+    <Composition id="Comparacao" component={com(Comparacao)} schema={comparacaoSchema}
+      defaultProps={comparacaoSchema.parse({})} calculateMetadata={metadados}
+      width={1080} height={1920} fps={30} durationInFrames={150} />
+    <Composition id="LinhaTempo" component={com(LinhaTempo)} schema={linhaTempoSchema}
+      defaultProps={linhaTempoSchema.parse({})} calculateMetadata={metadados}
       width={1080} height={1920} fps={30} durationInFrames={150} />
     <Composition id="Transicao" component={com(Transicao)} schema={transicaoSchema}
       defaultProps={transicaoSchema.parse({segundos: 0.5, y: 0.5})} calculateMetadata={metadados}

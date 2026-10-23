@@ -285,6 +285,64 @@ def _checklist(args: dict, p: dict) -> dict:
     return props
 
 
+def _painel(tipo: str, args: dict, p: dict) -> dict:
+    """Base dos paineis explicativos (grafico, comparacao, linha do tempo): o card ocupa
+    `largura_frac` x `altura_frac` do quadro e cabe na faixa da tela dividida (`vox divisao`)."""
+    props = _base(tipo, args, p)
+    props.update(titulo=_texto(args, "titulo", 30, tipo=tipo),
+                 largura_frac=_numero(args, "largura_frac", 0.3, 1, 0.9, tipo=tipo),
+                 altura_frac=_numero(args, "altura_frac", 0.12, 0.6, 0.3, tipo=tipo))
+    return props
+
+
+def _grafico(args: dict, p: dict) -> dict:
+    props = _painel("grafico", args, p)
+    pontos = []
+    for it in (args.get("pontos") or []):
+        if not isinstance(it, dict) or it.get("valor") is None:
+            continue
+        pontos.append({"rotulo": _texto(it, "rotulo", 16, tipo="grafico"),
+                       "valor": _numero(it, "valor", -1e12, 1e12, None, tipo="grafico")})
+    if not (2 <= len(pontos) <= 8):
+        raise ValueError("grafico precisa de 2 a 8 `pontos`: [{rotulo, valor}] com os valores que a pessoa DISSE (%d recebidos)" % len(pontos))
+    decimais = _numero(args, "decimais", 0, 2, None, tipo="grafico")
+    if decimais is None:
+        decimais = 0 if all(float(x["valor"]).is_integer() for x in pontos) else 1
+    props.update(pontos=pontos, decimais=int(decimais),
+                 formato=_opcao(args, _pad("grafico", p), "formato", ("linha", "barras"), "linha", tipo="grafico"),
+                 prefixo=_texto(args, "prefixo", 8, tipo="grafico", manter_espacos=True),
+                 sufixo=_texto(args, "sufixo", 12, tipo="grafico", manter_espacos=True))
+    return props
+
+
+def _comparacao(args: dict, p: dict) -> dict:
+    props = _painel("comparacao", args, p)
+    lados = {}
+    for k in ("a", "b"):
+        nome = _texto(args, k + "_titulo", 22, obrigatorio=True, tipo="comparacao")
+        itens = [_texto({"i": t}, "i", 38, tipo="comparacao") for t in (args.get(k + "_itens") or []) if str(t).strip()]
+        if len(itens) > 4:
+            raise ValueError("comparacao: `%s_itens` tem %d linhas; o maximo e 4" % (k, len(itens)))
+        lados[k + "_titulo"], lados[k + "_itens"] = nome, itens
+    props.update(lados)
+    return props
+
+
+def _linha_tempo(args: dict, p: dict) -> dict:
+    props = _painel("linha_tempo", args, p)
+    marcos = []
+    for it in (args.get("marcos") or []):
+        if isinstance(it, str):
+            it = {"rotulo": it}
+        if not isinstance(it, dict) or not str(it.get("rotulo") or "").strip():
+            continue
+        marcos.append({"rotulo": _texto(it, "rotulo", 16, tipo="linha_tempo"), "texto": _texto(it, "texto", 40, tipo="linha_tempo")})
+    if not (2 <= len(marcos) <= 5):
+        raise ValueError("linha_tempo precisa de 2 a 5 `marcos`: [{rotulo, texto}] (%d recebidos)" % len(marcos))
+    props["marcos"] = marcos
+    return props
+
+
 def _destaque(args: dict, p: dict) -> dict:
     pad = _pad("destaque", p)
     props = _base("destaque", args, p)
@@ -428,6 +486,54 @@ TIPOS: dict[str, dict] = {
             "largura_frac": {"type": "number", "minimum": 0.2, "maximum": 1},
         }, ["itens"]),
         "props": _checklist,
+    },
+    "grafico": {
+        "composicao": "Grafico",
+        "descricao": ("Grafico animado em painel de vidro, no padrao dos videos de referencia: `formato` linha (a curva se desenha) "
+                      "ou barras (crescem em cascata), ultimo ponto em destaque. Use SO valores que a pessoa disse na fala "
+                      "(`vox analisar` traz em `valores`); nunca calcule nem invente. Cabe na faixa da tela dividida: "
+                      "largura_frac x altura_frac do quadro (veja `altura_maxima_do_card` do `vox divisao`)."),
+        "tam": (0.9, 0.3), "y_padrao": 0.2,
+        "args": _args({
+            "titulo": {"type": "string", "maxLength": 30},
+            "formato": {"type": "string", "enum": ["linha", "barras"]},
+            "pontos": {"type": "array", "minItems": 2, "maxItems": 8, "items": {"type": "object", "properties": {
+                "rotulo": {"type": "string", "maxLength": 16}, "valor": {"type": "number"}}, "required": ["rotulo", "valor"]}},
+            "prefixo": {"type": "string", "maxLength": 8}, "sufixo": {"type": "string", "maxLength": 12},
+            "decimais": {"type": "integer", "minimum": 0, "maximum": 2},
+            "largura_frac": {"type": "number", "minimum": 0.3, "maximum": 1},
+            "altura_frac": {"type": "number", "minimum": 0.12, "maximum": 0.6},
+        }, ["pontos"]),
+        "props": _grafico,
+    },
+    "comparacao": {
+        "composicao": "Comparacao",
+        "descricao": ("Dois lados lado a lado com pilula VS (antes/depois, A contra B): o lado B em cor de destaque, ate 4 linhas curtas "
+                      "por lado. Use so o que a pessoa disse. Cabe na faixa da tela dividida (largura_frac x altura_frac do quadro)."),
+        "tam": (0.92, 0.3), "y_padrao": 0.2,
+        "args": _args({
+            "titulo": {"type": "string", "maxLength": 30},
+            "a_titulo": {"type": "string", "maxLength": 22}, "b_titulo": {"type": "string", "maxLength": 22},
+            "a_itens": {"type": "array", "maxItems": 4, "items": {"type": "string", "maxLength": 38}},
+            "b_itens": {"type": "array", "maxItems": 4, "items": {"type": "string", "maxLength": 38}},
+            "largura_frac": {"type": "number", "minimum": 0.3, "maximum": 1},
+            "altura_frac": {"type": "number", "minimum": 0.12, "maximum": 0.6},
+        }, ["a_titulo", "b_titulo"]),
+        "props": _comparacao,
+    },
+    "linha_tempo": {
+        "composicao": "LinhaTempo",
+        "descricao": ("Linha do tempo horizontal para prazos e etapas: de 2 a 5 marcos (rotulo grande como '30 dias' e texto curto) "
+                      "que aparecem em ordem, o ultimo aceso. Use so prazos e etapas que a pessoa disse. Cabe na faixa da tela dividida."),
+        "tam": (0.92, 0.3), "y_padrao": 0.2,
+        "args": _args({
+            "titulo": {"type": "string", "maxLength": 30},
+            "marcos": {"type": "array", "minItems": 2, "maxItems": 5, "items": {"type": "object", "properties": {
+                "rotulo": {"type": "string", "maxLength": 16}, "texto": {"type": "string", "maxLength": 40}}, "required": ["rotulo"]}},
+            "largura_frac": {"type": "number", "minimum": 0.3, "maximum": 1},
+            "altura_frac": {"type": "number", "minimum": 0.12, "maximum": 0.6},
+        }, ["marcos"]),
+        "props": _linha_tempo,
     },
     "destaque": {
         "composicao": "Destaque",
