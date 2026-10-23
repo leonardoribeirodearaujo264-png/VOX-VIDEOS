@@ -105,17 +105,40 @@ def _divisoes_para_editor(ed: dict, motion: list, elementos: list) -> list:
     """Tela dividida da versao -> `divisoes` do project.json (mesmo formato que o editor e o render leem).
 
     Usa `divisoes_resolvidas` (com `oy` e `y_pct_legenda` ja calculados pelo `vox montar`); se so houver o
-    `divisoes` bruto, entra o bruto e o editor recalcula. Sem divisao na versao, a lista fica VAZIA: o
-    projeto nao pode mostrar as divisoes de outra versao. Cada camada que cruza uma divisao ganha
-    `divisao: id` (o editor poda a divisao que nenhuma camada usa mais)."""
+    `divisoes` bruto, entra o bruto: o render e a legenda comum recalculam `oy` e a posicao da legenda (a premium
+    tambem, em `legenda_premium.planos_nas_divisoes`). Sem divisao na versao, a lista fica VAZIA: o
+    projeto nao pode mostrar as divisoes de outra versao (sair do modo a mao restaura as de antes). Cada camada
+    que cruza uma divisao ganha `divisao: id`; a divisao e `fixa`, entao o `podar` do chat so a tira se a pessoa
+    pedir (o `podar` apagava a divisao sem camada ligada)."""
     brutas = ed.get("divisoes_resolvidas") or ed.get("divisoes") or []
     divs = []
     for i, d in enumerate(brutas):
-        if not isinstance(d, dict) or d.get("t0") is None or d.get("t1") is None:
+        if not isinstance(d, dict):
             continue
-        item = {k: d[k] for k in ("t0", "t1", "altura", "cor", "oy", "y_pct_legenda", "pessoa", "cenario") if k in d}
-        item["id"] = str(d.get("id") or "dv%d" % (i + 1))
-        item["t0"], item["t1"] = float(item["t0"]), float(item["t1"])
+        try:
+            t0, t1 = float(d["t0"]), float(d["t1"])
+            altura = float(d["altura"]) if d.get("altura") is not None else 0.40
+        except (KeyError, TypeError, ValueError):
+            continue                                                # divisao sem tempo ou com numero ruim: nao entra
+        if not (0 <= t0 < t1):
+            continue
+        item = {"id": str(d.get("id") or "dv%d" % (i + 1)), "t0": t0, "t1": t1, "altura": altura,
+                # `fixa`: veio da versao; o `podar` do chat nao a apaga so porque nenhuma camada a referencia
+                # (uma divisao so de cor, ou uma camada que cruza duas, ficariam sem vinculo)
+                "fixa": True}
+        cor = str(d.get("cor") or "").lstrip("#")
+        if re.fullmatch(r"[0-9A-Fa-f]{6}", cor):                    # vai para o filtro do ffmpeg: so hexadecimal
+            item["cor"] = cor.upper()
+        for k in ("oy", "y_pct_legenda"):
+            try:
+                if d.get(k) is not None:
+                    item[k] = float(d[k])
+            except (TypeError, ValueError):
+                pass
+        if d.get("pessoa") == "cima":
+            item["pessoa"] = "cima"
+        if d.get("cenario"):
+            item["cenario"] = str(d["cenario"])
         divs.append(item)
     for c in list(motion) + list(elementos):
         for d in divs:
@@ -234,6 +257,40 @@ def _de_midia(trab: Path, pasta_projeto: Path, nome: str | None, asset: str | No
     return "assets/" + dst.name
 
 
+def _divisoes_para_edicao(projeto: dict) -> tuple[list, list]:
+    """Divisoes do editor -> `divisoes` bruto da edicao.json, so as que o `vox montar` aceita (9:16, ao menos 1 s,
+    faixa de 35 a 50 % da tela). O que ele recusaria nao e gravado em silencio: volta um aviso para as `notas`."""
+    try:
+        import divisao as D
+        amin, amax = D.ALTURA_MIN, D.ALTURA_MAX
+    except Exception:  # sem o motor no caminho (teste isolado)
+        amin, amax = 0.35, 0.50
+    divs, avisos = [], []
+    for d in sorted((x for x in (projeto.get("divisoes") or []) if isinstance(x, dict)),
+                    key=lambda x: float(x.get("t0") or 0)):
+        try:
+            t0, t1 = float(d["t0"]), float(d["t1"])
+            altura = float(d["altura"]) if d.get("altura") is not None else 0.40
+        except (KeyError, TypeError, ValueError):
+            continue
+        onde = "%s–%s s" % (_seg(t0), _seg(t1))
+        if t1 - t0 < 1.0:
+            avisos.append("tela dividida de %s ficou de fora (menos de 1 s)" % onde)
+            continue
+        if altura >= 1.0:
+            avisos.append("tela dividida cobrindo a tela inteira (%s) ficou de fora: a versão aceita faixa de 35 a 50 %%" % onde)
+            continue
+        item = {"t0": t0, "t1": t1, "altura": round(min(amax, max(amin, altura)), 4)}
+        if re.fullmatch(r"[0-9A-Fa-f]{6}", str(d.get("cor") or "").lstrip("#")):
+            item["cor"] = str(d["cor"]).lstrip("#").upper()
+        if d.get("pessoa") == "cima":
+            item["pessoa"] = "cima"
+        if d.get("cenario"):
+            item["cenario"] = str(d["cenario"])
+        divs.append(item)
+    return divs, avisos
+
+
 def editor_para_edicao(projeto: dict, base_ed: dict, trab, pasta_projeto) -> dict:
     """edicao.json nova (origem "mao") a partir do project.json do editor."""
     trab, pasta_projeto = Path(trab), Path(pasta_projeto)
@@ -275,9 +332,7 @@ def editor_para_edicao(projeto: dict, base_ed: dict, trab, pasta_projeto) -> dic
         camadas.append(c)
     camadas.sort(key=lambda c: (ordem.get(c.get("id"), 10 ** 6), float(c.get("t0") or 0)))
     ed["camadas"] = camadas
-    divs = [{k: d[k] for k in ("t0", "t1", "altura", "cor", "pessoa", "cenario") if d.get(k) is not None}
-            for d in sorted((projeto.get("divisoes") or []), key=lambda d: float(d.get("t0") or 0))
-            if isinstance(d, dict) and d.get("t0") is not None and d.get("t1") is not None]
+    divs, avisos_div = _divisoes_para_edicao(projeto)
     if divs:
         ed["divisoes"] = divs                  # o `vox montar` recalcula `oy` e a legenda com o rosto de cada trecho
 
@@ -319,6 +374,8 @@ def editor_para_edicao(projeto: dict, base_ed: dict, trab, pasta_projeto) -> dic
     base = (projeto.get("modo_mao") or {}).get("base") or (base_ed or {}).get("versao")
     ed.update({"origem": "mao", "base": base, "pedido": "ajuste à mão",
                "notas": diferencas(base_ed or {}, ed, base)})
+    if avisos_div:
+        ed["notas"] += ("; " if not ed["notas"].startswith("sem mudanças") else " | ") + "; ".join(avisos_div)
     return ed
 
 
@@ -347,6 +404,19 @@ def _cobertura_falta(manter: list, trechos: list) -> list[tuple[float, float]]:
             pedacos = novo
         falta += [(x, y) for x, y in pedacos if y - x >= 0.05]
     return falta
+
+
+def _chave_divisoes(ed: dict) -> list:
+    """As divisoes de uma edicao em forma comparavel: ordenadas, com a altura padrao e so "cima" como pessoa
+    (o bruto pode omitir a altura e dizer "baixo"; o que volta do editor sempre traz a altura)."""
+    out = []
+    for d in ed.get("divisoes") or []:
+        try:
+            out.append((round(float(d["t0"]), 2), round(float(d["t1"]), 2),
+                        round(float(d.get("altura") if d.get("altura") is not None else 0.40), 3), d.get("pessoa") == "cima"))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return sorted(out)
 
 
 def diferencas(base_ed: dict, ed: dict, base: str | None = None) -> str:
@@ -384,10 +454,7 @@ def diferencas(base_ed: dict, ed: dict, base: str | None = None) -> str:
         if (float(c.get("t0") or 0), float(c.get("t1") or 0)) != (float(b.get("t0") or 0), float(b.get("t1") or 0)):
             partes.append("%s agora em %s–%s s" % (_nome(c), _seg(c.get("t0") or 0), _seg(c.get("t1") or 0)))
 
-    bd = [(round(float(d["t0"]), 2), round(float(d["t1"]), 2), d.get("altura"), d.get("pessoa"))
-          for d in (base_ed.get("divisoes") or [])]
-    nd = [(round(float(d["t0"]), 2), round(float(d["t1"]), 2), d.get("altura"), d.get("pessoa"))
-          for d in (ed.get("divisoes") or [])]
+    bd, nd = _chave_divisoes(base_ed), _chave_divisoes(ed)
     if bd != nd:
         partes.append("tela dividida mudada (%d trecho%s)" % (len(nd), "" if len(nd) == 1 else "s"))
 

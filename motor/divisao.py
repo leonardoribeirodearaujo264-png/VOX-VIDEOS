@@ -208,7 +208,7 @@ def podar(p: dict) -> list | None:
         for e in p.get(lista) or []:
             if isinstance(e, dict) and e.get("divisao"):
                 usados.add(str(e["divisao"]))
-    novas = [d for d in divs if str(d.get("id")) in usados]
+    novas = [d for d in divs if d.get("fixa") or str(d.get("id")) in usados]   # `fixa`: veio de uma versao (versao_mao)
     return novas if len(novas) != len(divs) else None
 
 

@@ -205,25 +205,65 @@ def test_aliases_do_remotion_funcionam_tambem_em_commonjs():
 
 
 # ------------------------------------------------ tela dividida: a legenda premium sobe para a divisa ----
+import divisao as DV  # noqa: E402
+
+
+def _centro(y_pct):
+    """`y_pct_legenda` e o PE da legenda; `posicao.y` do Remotion e o CENTRO do bloco."""
+    return round(y_pct / 100.0 - DV.BLOCO_LEGENDA / 2, 4)
+
+
 def test_bloco_dentro_da_divisao_ganha_a_posicao_da_divisa_e_o_resto_fica():
     divs = [{"id": "dv1", "t0": 0.5, "t1": 2.0, "y_pct_legenda": 58.0}]
     planos = lp.planos_nas_divisoes(PLANOS, FALA, divs)
-    assert planos[0]["posicao"] == {"x": 0.5, "y": 0.58}            # primeira palavra em 0,67 s: dentro
-    assert "posicao" not in planos[1]                                 # comeca em 2,33 s: fora
+    assert planos[0]["posicao"] == {"x": 0.5, "y": _centro(58.0)}      # o bloco (0,67 a 2,3 s) esta quase todo na divisao
+    assert "posicao" not in planos[1]                                   # 2,33 a 4,4 s: fora
     b = lp.montar_blocos(FALA, planos)
-    assert b[0]["posicao"] == {"x": 0.5, "y": 0.58} and "posicao" not in b[1]
+    assert b[0]["posicao"] == {"x": 0.5, "y": _centro(58.0)} and "posicao" not in b[1]
+
+
+def test_o_pe_da_legenda_fica_na_divisa_e_nao_o_centro():
+    """Pessoa em cima, faixa de 35 %: o pe da legenda e 63 %; o centro do bloco sobe meia altura de bloco."""
+    pos = lp.planos_nas_divisoes(PLANOS, FALA, [{"t0": 0, "t1": 9, "y_pct_legenda": 63.0}])[0]["posicao"]
+    assert pos["y"] + DV.BLOCO_LEGENDA / 2 == pytest.approx(0.63, abs=1e-3)
+
+
+def test_bloco_que_comeca_antes_da_divisao_mas_fica_quase_todo_dentro_sobe_tambem():
+    fala = [_w("a", 4.8, 5.0), _w("b", 5.0, 5.5), _w("c", 5.5, 6.0), _w("d", 6.0, 6.5)]
+    planos = [{"estilo": "brilho-laranja", "de": 0, "ate": 3, "destaque": 1}]
+    out = lp.planos_nas_divisoes(planos, fala, [{"t0": 5.0, "t1": 11.0, "y_pct_legenda": 58.0}])
+    assert out[0]["posicao"]["y"] == _centro(58.0)                       # antes so a primeira palavra (4,8 s) decidia
+    # o bloco que so encosta na divisao (menos que ela cobre) nao e movido
+    fora = lp.planos_nas_divisoes(planos, fala, [{"t0": 6.5, "t1": 11.0, "y_pct_legenda": 58.0}])
+    assert "posicao" not in fora[0]
+
+
+def test_com_duas_divisoes_vale_a_que_mais_cobre_o_bloco():
+    fala = [_w("a", 4.0, 4.5), _w("b", 4.5, 5.0), _w("c", 5.0, 7.0)]
+    planos = [{"estilo": "brilho-laranja", "de": 0, "ate": 2, "destaque": 1}]
+    divs = [{"t0": 3.0, "t1": 5.0, "y_pct_legenda": 50.0}, {"t0": 5.0, "t1": 9.0, "y_pct_legenda": 70.0}]
+    assert lp.planos_nas_divisoes(planos, fala, divs)[0]["posicao"]["y"] == _centro(70.0)
 
 
 def test_posicao_gravada_pela_pessoa_ou_pela_ia_vale_mais_que_a_divisa():
     planos = [{**PLANOS[0], "posicao": {"x": 0.3, "y": 0.4}}, PLANOS[1]]
     out = lp.planos_nas_divisoes(planos, FALA, [{"t0": 0, "t1": 9, "y_pct_legenda": 55.0}])
-    assert out[0]["posicao"] == {"x": 0.3, "y": 0.4} and out[1]["posicao"] == {"x": 0.5, "y": 0.55}
+    assert out[0]["posicao"] == {"x": 0.3, "y": 0.4} and out[1]["posicao"] == {"x": 0.5, "y": _centro(55.0)}
 
 
-def test_sem_divisao_ou_sem_y_o_resultado_e_identico():
+def test_divisao_so_com_o_bruto_calcula_a_legenda_como_o_caminho_do_ass():
+    """Versao salva a mao e ainda sem render: so `t0`, `t1`, `altura`. A premium nao pode ficar de fora."""
+    bruto = {"t0": 0, "t1": 9, "altura": 0.40}
+    esperado = DV.y_pct_legenda(0.40, None, DV.enquadramento(0.40, None, None), None)
+    assert lp.planos_nas_divisoes(PLANOS, FALA, [bruto])[0]["posicao"]["y"] == _centro(esperado)
+    cima = {**bruto, "pessoa": "cima"}
+    e2 = DV.y_pct_legenda(0.40, None, DV.enquadramento(0.40, None, "cima"), "cima")
+    assert lp.planos_nas_divisoes(PLANOS, FALA, [cima])[0]["posicao"]["y"] == _centro(e2)
+
+
+def test_sem_divisao_o_resultado_e_identico():
     assert lp.planos_nas_divisoes(PLANOS, FALA, None) is PLANOS
     assert lp.planos_nas_divisoes(PLANOS, FALA, []) is PLANOS
-    assert lp.planos_nas_divisoes(PLANOS, FALA, [{"t0": 0, "t1": 9}]) is PLANOS      # divisao sem y_pct_legenda
 
 
 def test_preview_e_saida_usam_as_divisoes_do_projeto(tmp_path):
@@ -234,7 +274,7 @@ def test_preview_e_saida_usam_as_divisoes_do_projeto(tmp_path):
     if not lp.eh_premium(p):
         pytest.skip("o estilo de teste nao e premium neste catalogo")
     prev = lp.blocos_preview(p, tr)
-    assert prev[0]["posicao"] == {"x": 0.5, "y": 0.61} and "posicao" not in prev[1]
+    assert prev[0]["posicao"] == {"x": 0.5, "y": _centro(61.0)} and "posicao" not in prev[1]
     saida = lp.blocos_saida(p, tr, [[0.0, 5.0]])
-    assert saida[0]["posicao"] == {"x": 0.5, "y": 0.61}
+    assert saida[0]["posicao"] == {"x": 0.5, "y": _centro(61.0)}
     assert "posicao" not in lp.blocos_preview({**p, "divisoes": []}, tr)[0]

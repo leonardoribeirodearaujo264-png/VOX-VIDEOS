@@ -230,18 +230,38 @@ def planos_nas_divisoes(planos: list[dict], palavras: list[dict], divisoes: list
     """Durante uma tela dividida a legenda sobe para a divisa (`y_pct_legenda` da divisao): sem isso a legenda
     premium ficava no y de sempre, em cima do card ou do rosto. O bloco cuja PRIMEIRA palavra cai dentro da
     divisao (tempo da fonte) ganha `posicao`; uma posicao que a pessoa ou a IA ja gravou no plano vale mais."""
-    divs = [d for d in (divisoes or []) if isinstance(d, dict) and d.get("y_pct_legenda") is not None
-            and d.get("t0") is not None and d.get("t1") is not None]
+    divs = [d for d in (divisoes or []) if isinstance(d, dict) and d.get("t0") is not None and d.get("t1") is not None]
     if not divs:
         return planos
+    import divisao as D
     out = []
     for pl in planos:
-        if pl.get("posicao") or not (0 <= pl["de"] < len(palavras)):
+        if pl.get("posicao") or not (0 <= pl["de"] < min(len(palavras), pl["ate"] + 1)):
             out.append(pl)
             continue
         ini = float(palavras[pl["de"]].get("start", 0))
-        d = next((d for d in divs if float(d["t0"]) - 1e-6 <= ini < float(d["t1"])), None)
-        out.append({**pl, "posicao": {"x": 0.5, "y": round(float(d["y_pct_legenda"]) / 100.0, 4)}} if d else pl)
+        fim = float(palavras[min(pl["ate"], len(palavras) - 1)].get("end", ini))
+        # a divisao que mais cobre o bloco (nao so a que cobre a primeira palavra)
+        melhor, cobre = None, 0.0
+        for d in divs:
+            c = min(fim, float(d["t1"])) - max(ini, float(d["t0"]))
+            if c > cobre:
+                melhor, cobre = d, c
+        if melhor is None:
+            out.append(pl)
+            continue
+        y = melhor.get("y_pct_legenda")
+        if y is None:                                       # so o bruto: calcula como o caminho do ASS (rosto suposto)
+            try:
+                altura = float(melhor.get("altura") or 0.40)
+                pes = melhor.get("pessoa")
+                y = D.y_pct_legenda(altura, None, D.enquadramento(altura, None, pes), pes)
+            except (TypeError, ValueError):
+                out.append(pl)
+                continue
+        # `y_pct_legenda` e o PE da legenda (o ASS alinha embaixo); `posicao.y` do Remotion e o CENTRO do bloco
+        centro = max(D.BLOCO_LEGENDA / 2, float(y) / 100.0 - D.BLOCO_LEGENDA / 2)
+        out.append({**pl, "posicao": {"x": 0.5, "y": round(centro, 4)}})
     return out
 
 

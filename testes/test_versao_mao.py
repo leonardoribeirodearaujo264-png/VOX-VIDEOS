@@ -195,3 +195,53 @@ def test_versao_sem_divisao_nao_ganha_a_chave(tmp_path):
     proj = {**p, **versao_mao.edicao_para_editor(trab, d, ed, p)}
     volta = versao_mao.editor_para_edicao(proj, ed, trab, d)
     assert "divisoes" not in volta and "divisoes_resolvidas" not in volta
+
+
+# ------------------------------------------------ achados da revisao da integracao ----
+def test_divisao_da_versao_e_fixa_e_o_podar_do_chat_nao_a_apaga():
+    import divisao
+    d = {"divisoes": [{"id": "dv1", "t0": 5, "t1": 9, "fixa": True},          # so cor, nenhuma camada
+                      {"id": "dv2", "t0": 12, "t1": 15},                       # solta: o podar apaga
+                      {"id": "dv3", "t0": 20, "t1": 24}],
+         "motion": [{"id": "m1", "t0": 20, "t1": 24, "divisao": "dv3"}]}
+    assert [x["id"] for x in divisao.podar(d)] == ["dv1", "dv3"]
+
+
+def test_divisao_de_so_cor_chega_fixa_e_sobrevive(tmp_path):
+    d, p, trab, ed = _base(tmp_path)
+    ed = {**ed, "camadas": [], "divisoes": [{"t0": 5.0, "t1": 9.0, "altura": 0.4}]}
+    patch = versao_mao.edicao_para_editor(trab, d, ed, p)
+    assert patch["divisoes"][0]["fixa"] is True and patch["divisoes"][0]["id"] == "dv1"
+
+
+def test_valores_ruins_da_edicao_nao_entram_no_projeto(tmp_path):
+    d, p, trab, ed = _base(tmp_path)
+    ed = {**ed, "divisoes": [{"t0": "x", "t1": 3},                                     # tempo que nao e numero
+                             {"t0": 8, "t1": 4},                                       # fim antes do inicio
+                             {"t0": 5, "t1": 9, "altura": "alta"},                     # altura que nao e numero
+                             {"t0": 12, "t1": 15, "cor": "000000,drawtext=text=x"},    # cor que iria para o filtro do ffmpeg
+                             {"t0": 20, "t1": 24, "cor": "#0b0b0f"}]}
+    divs = versao_mao.edicao_para_editor(trab, d, ed, p)["divisoes"]
+    assert [x["t0"] for x in divs] == [12.0, 20.0]
+    assert "cor" not in divs[0] and divs[1]["cor"] == "0B0B0F"
+    assert all(x["altura"] == 0.4 for x in divs)
+
+
+def test_comparacao_de_notas_ignora_altura_omitida_pessoa_baixo_e_ordem():
+    base = {"divisoes": [{"t0": 20, "t1": 24, "pessoa": "baixo"}, {"t0": 5, "t1": 9}]}
+    volta = {"divisoes": [{"t0": 5.0, "t1": 9.0, "altura": 0.4}, {"t0": 20.0, "t1": 24.0, "altura": 0.4}]}
+    assert versao_mao.diferencas(base, volta, "v3").startswith("sem mudanças")
+    mudou = {"divisoes": [{"t0": 5.0, "t1": 9.0, "altura": 0.45}, {"t0": 20.0, "t1": 24.0, "altura": 0.4}]}
+    assert "tela dividida mudada (2 trechos)" in versao_mao.diferencas(base, mudou, "v3")
+
+
+def test_volta_nao_grava_divisao_que_o_montar_recusa_e_avisa_nas_notas(tmp_path):
+    d, p, trab, ed = _com_divisoes(tmp_path)
+    proj = {**p, **versao_mao.edicao_para_editor(trab, d, ed, p)}
+    proj["divisoes"] = [{"id": "a", "t0": 5.0, "t1": 11.0, "altura": 0.4},
+                        {"id": "b", "t0": 12.0, "t1": 12.5, "altura": 0.4},          # menos de 1 s
+                        {"id": "c", "t0": 14.0, "t1": 18.0, "altura": 1.0},          # cobrir a tela inteira
+                        {"id": "d", "t0": 20.0, "t1": 24.0, "altura": 0.6}]          # fora da faixa: limita a 0,50
+    volta = versao_mao.editor_para_edicao(proj, ed, trab, d)
+    assert [(x["t0"], x["altura"]) for x in volta["divisoes"]] == [(5.0, 0.4), (20.0, 0.5)]
+    assert "menos de 1 s" in volta["notas"] and "cobrindo a tela inteira" in volta["notas"]

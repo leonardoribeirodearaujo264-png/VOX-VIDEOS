@@ -976,8 +976,8 @@ export const TAM_MOTION = {
  *  nas props (`largura_frac` x `altura_frac`, o que o Remotion desenhou); os outros usam a tabela do tipo. */
 export function tamDoMotion(m) {
   const lf = Number(m?.props?.largura_frac), af = Number(m?.props?.altura_frac);
-  if (lf > 0 && af > 0) return [lf, af];
-  return TAM_MOTION[m?.tipo] || [0.6, 0.15];
+  const [w, h] = TAM_MOTION[m?.tipo] || [0.6, 0.15];
+  return [lf > 0 ? lf : w, af > 0 ? af : h];
 }
 
 function semTransform(css) {
