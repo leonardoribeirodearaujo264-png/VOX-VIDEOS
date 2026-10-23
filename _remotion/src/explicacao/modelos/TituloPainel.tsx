@@ -6,7 +6,12 @@ import type {BatidaDe, ModeloProps} from '../tipos';
  *  de destaque no instante em que é dita (`destaque_t`), com um traço que se desenha embaixo (ref01 "todas as *redes*"). */
 export const TituloPainel: React.FC<ModeloProps<BatidaDe<'titulo_painel'>>> = ({b, lt, fps, W, H, u, tema}) => {
   const entra = molaReal(lt * fps, fps, {dur: 0.55, rebote: 0.12});
-  const {fonte, linhas} = ajustarCorpo(b.texto, W * 0.88, u * 9.5, u * 5.2, 2, tema.fonteTitulo);
+  // cabe no espaço do alto (H): tenta uma linha com corpo grande; senão duas linhas, com o corpo limitado pela altura
+  const kickerPx = b.kicker ? Math.max(11, u * 3.6) * 1.9 : 0;
+  const umaLinha = ajustarCorpo(b.texto, W * 0.9, u * 8.5, u * 5.6, 1, tema.fonteTitulo);
+  const cabeEmUma = umaLinha.linhas.length === 1 && umaLinha.linhas[0].replace(/\*/g, '') === b.texto.replace(/\*/g, '');
+  const duasLinhas = ajustarCorpo(b.texto, W * 0.9, Math.min(u * 8.5, (H * 0.86 - kickerPx) / 2.2), u * 4, 2, tema.fonteTitulo);
+  const {fonte, linhas} = cabeEmUma ? umaLinha : duasLinhas;
   const acende = abrindo(lt * fps, fps, 0.35, Math.round((b.destaque_t ?? 0.45) * fps));
   return (
     <div style={{position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center',

@@ -10,7 +10,7 @@ tela dela: cada passo, os quadros que você gera, a prévia e cada versão.
 
 - Só nesta pasta (a pasta de trabalho do projeto). Caminhos SEMPRE relativos.
 - Terminal: PowerShell. Programas: `vox` (o kit do VOX — `vox ajuda`),
-  `ffmpeg`, `ffprobe`, `python` (Pillow e numpy). Nada para instalar.
+  `ffmpeg`, `ffprobe`, `python`. Nada para instalar.
 - Internet: WebSearch e WebFetch para pesquisar e conferir; `vox baixar`
   (imagens) e `vox print` (print de manchete) para trazer arquivos.
 - Uma cerca de segurança recusa o que sai da pasta, rede direta, instalação,
@@ -151,6 +151,37 @@ saúde, tecnologia, educação, negócios.
 - O `vox montar` confere o CENTRO do card (e a altura de imagens PNG); a altura de um card motion é com você:
   use a `altura_maxima_do_card` do `vox divisao` e olhe o quadro.
 - Nunca cubra o rosto: olhe um quadro no meio de cada divisão antes de entregar.
+
+## Painéis explicativos (`vox explicacao`): o jeito certo de ilustrar
+
+Para explicar o que a pessoa diz com ícones, passos de interface, números ou campos, use `vox explicacao`: um painel
+Remotion de várias batidas, com cenário (luz, vinheta, grão), tipografia e animação de nível profissional, em que
+cada elemento entra NA PALAVRA em que é dito. Escreva `scripts/expl.json` com ÍNDICES de palavra (`vox transcricao
+--indices`), nunca segundos:
+
+```json
+{"trecho": {"de_palavra": 31, "ate_palavra": 88}, "fundo": "claro", "altura_frac": 0.40,
+ "batidas": [
+  {"modelo": "titulo_painel", "em": 31, "texto": "Conectar *todas* as redes", "kicker": "em 30 segundos", "destaque_em": 33},
+  {"modelo": "icones", "em": 34, "arranjo": "grade", "itens": [{"marca": "Instagram", "em": 34}, {"marca": "TikTok", "em": 40}]},
+  {"modelo": "app_passos", "em": 52, "app": "Claude", "passos": [
+     {"acao": "clicar", "rotulo": "Personalizar", "em": 55}, {"acao": "digitar", "texto": "Metricool", "em": 71}]},
+  {"modelo": "numero", "em": 80, "valor": 30, "sufixo": " s", "variante": "cronometro"},
+  {"modelo": "campo_digitando", "em": 90, "variante": "comentario", "texto": "EDIÇÃO"}]}
+```
+
+`vox explicacao scripts/expl.json -o assets/painel1.webm --so-conferir` valida e mostra o que foi resolvido (grátis e
+rápido); sem `--so-conferir` renderiza. O texto na tela SÓ pode ser o que foi dito (o comando recusa o resto com o
+motivo). Depois ponha o WebM no `edicao.json` como camada `motion` com os `t0`/`t1` que o comando devolve em
+`no_edicao_json`. Para a tela dividida use `fundo` e `altura_frac` iguais à `altura` da divisão; o painel cobre a faixa
+de cima inteira (pessoa embaixo) com cenário no lugar da cor chapada. Modelos: `titulo_painel` (alto, fica enquanto o
+centro muda), `icones` (marcas ou ferramentas, grade ou órbita), `app_passos` (janela de app genérica com cursor que
+clica, campo que digita e chave que liga), `numero` (odômetro ou cronômetro), `campo_digitando` (comentário ou chat).
+Um painel por assunto (de 5 a 20 s), não um motion por frase.
+
+**Nunca desenhe botões, ícones, cartões ou "blocos 3D" em PNG com Python (Pillow): ficam chapados e amadores, e o
+`vox montar` avisa quando uma imagem não tem origem registrada. Imagem só se for da pessoa, de `vox baixar`, `vox
+print` ou `vox recorte`.**
 
 ## Onde ilustrar (analise da fala)
 

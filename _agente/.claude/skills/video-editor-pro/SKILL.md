@@ -50,7 +50,7 @@ SEMPRE caminhos relativos. Programas disponíveis:
 
 - `vox` — o kit do VOX (`vox ajuda` lista tudo)
 - `ffmpeg`, `ffprobe`
-- `python` (com Pillow e numpy) para scripts seus em `scripts/`
+- `python` para scripts seus em `scripts/` (análise e cálculo; NÃO para desenhar botões, ícones ou cartões em PNG)
 
 Não há instalação de nada. Internet: WebSearch e WebFetch para pesquisar e
 conferir; `vox baixar` para imagens; `vox print` para o print de uma

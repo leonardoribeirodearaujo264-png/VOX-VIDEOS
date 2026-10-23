@@ -286,6 +286,24 @@ def _conferir_camadas_nas_divisoes(divs: list[dict], camadas: list[dict]) -> Non
                        by, by + bh, cx0, cy0, ("; altura maxima do card %.0f%% da tela" % (bh * 100)) if c.get("_alt") else ""))
 
 
+def _imagens_registradas(trab: Path) -> set[str]:
+    """Imagens com origem conhecida: as que `vox baixar`, `vox print` e `vox recorte` gravam em assets/fontes.json
+    e as da propria pessoa (pasta entrada/ e midia/). Uma imagem fora disso foi gerada por script."""
+    out: set[str] = set()
+    f = Path(trab) / "assets" / "fontes.json"
+    try:
+        for e in json.loads(f.read_text(encoding="utf-8")):
+            if isinstance(e, dict) and e.get("arquivo"):
+                out.add(str(e["arquivo"]).replace("\\", "/"))
+    except (OSError, ValueError):
+        pass
+    for pasta in ("entrada", "midia"):
+        d = Path(trab) / pasta
+        if d.is_dir():
+            out |= {pasta + "/" + p.name for p in d.iterdir() if p.is_file()}
+    return out
+
+
 def montar(trab: Path, arquivo: Path, previa: bool = False, avisar=None, destino: Path | None = None,
            codificacao: dict | None = None) -> dict:
     """`destino`: renderiza nessa pasta (exportacao de uma versao que ja existe),
@@ -361,6 +379,7 @@ def montar(trab: Path, arquivo: Path, previa: bool = False, avisar=None, destino
         q["audio_trechos"] = [dict(t) for t in (aud.get("trechos") or [])]
 
     # ---- camadas ----
+    registradas = _imagens_registradas(trab)
     pngs, motions, resolvidas, calculadas = {}, {}, [], []
     for i, c in enumerate(ed.get("camadas") or []):
         arq = _dentro(trab, c["arquivo"])
@@ -382,6 +401,10 @@ def montar(trab: Path, arquivo: Path, previa: bool = False, avisar=None, destino
             from PIL import Image
             with Image.open(arq) as im:
                 prop = im.height / max(1, im.width)
+            if str(c["arquivo"]).replace("\\", "/") not in registradas:
+                avisar("passo", "ATENCAO: a imagem %s nao tem origem registrada (vox baixar, print, recorte ou arquivo da pessoa). "
+                                "Se foi desenhada por script (botoes, icones, cartoes em PNG), nao use: o painel certo e "
+                                "`vox explicacao` (Remotion, com as palavras certas na hora certa)." % c["arquivo"])
             q["elementos"].append({"id": cid, "arquivo": arq.name, "t0": t0, "t1": t1,
                                    "x": float(c.get("x", 0.5)), "y": float(c.get("y", 0.3)),
                                    "escala": float(c.get("largura", 0.6)), "proporcao": prop,

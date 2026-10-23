@@ -1,12 +1,16 @@
 # Motion graphics no VOX
 
 Motor: o **Remotion** que a própria pessoa instalou no VOX (quando não está
-instalado, `vox motions` avisa — aí use imagem feita em Python/Pillow).
+instalado, `vox motions` avisa — aí diga à pessoa que precisa instalar; NÃO improvise com PNG desenhado em Python).
+
+**Para explicar o que a pessoa fala (ícones, passos de interface, números, campos) use `vox explicacao`** (painel
+de várias batidas, ver PROMPT-EDITOR.md): é o padrão de qualidade das referências.
 
 ## Como gerar
 
 1. `vox motions` — catálogo: `titulo`, `card_noticia`, `lower_third`,
-   `contador`, `checklist`, `destaque`, `juridico`, `transicao`, com os campos.
+   `contador`, `checklist`, `grafico`, `comparacao`, `linha_tempo`, `explicacao`, `destaque`, `juridico`,
+   `transicao`, com os campos.
 2. Escreva as props num arquivo (no PowerShell, JSON na linha de comando
    perde as aspas):
 
@@ -42,11 +46,11 @@ props iguais saem na hora).
 - Nunca dois elementos novos ao mesmo tempo. Um, pausa, o próximo.
 - No máximo 3–4 motions num vídeo de 30–60 s.
 
-## Feito por você (Python)
+## Imagens
 
-Para algo fora do catálogo (selo, moldura, texto especial), gere PNG com
-transparência com Pillow (`python scripts/selo.py` → `assets/selo.png`) e
-use como camada `imagem`. Fontes do VOX: `vox info` diz quais existem.
+Imagem como camada só se for da pessoa, de `vox baixar`, `vox print` ou `vox recorte` (têm origem registrada).
+NUNCA desenhe botões, ícones, cartões ou selos em PNG com Pillow: ficam chapados e amadores. Selo e moldura
+especiais: peça um motion (`titulo`, `explicacao`). Fontes do VOX: `vox info` diz quais existem.
 Easing sempre cúbico; máximo 2 cores de acento; ~40% de espaço vazio.
 
 **Clareza > efeito.** Se a animação não deixa a informação mais clara, ela

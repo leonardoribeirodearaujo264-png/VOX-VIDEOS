@@ -58,7 +58,7 @@ export const Explicacao: React.FC<ExplicacaoProps> = ({
   const entra = molaReal(frame, fps, {dur: duracaoEntrada * 1.3, rebote: 0.06});
   const janelas = janelasDasBatidas(batidas, segundos);
   const temTitulo = janelas.some((j) => j.lugar === 'topo');
-  const alturaTopo = temTitulo ? H * 0.27 : 0;
+  const alturaTopo = temTitulo ? H * 0.30 : 0;
   const arredondar = lugar === 'cartao' ? H * 0.06 : 0;
 
   return (
