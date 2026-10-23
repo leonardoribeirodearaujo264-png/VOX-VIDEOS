@@ -1,0 +1,17 @@
+{
+  "t0": 0,
+  "t1": 7.5,
+  "fundo": "claro",
+  "altura_frac": 0.4,
+  "batidas": [
+    {"modelo": "app_passos", "t": 0.2, "app": "Claude", "passos": [
+      {"acao": "abrir", "t": 0.2},
+      {"acao": "clicar", "rotulo": "Personalizar", "t": 1.3},
+      {"acao": "clicar", "rotulo": "Conectores", "t": 2.3},
+      {"acao": "clicar", "rotulo": "Adicionar", "t": 3.3},
+      {"acao": "digitar", "rotulo": "Nome", "texto": "Metricool", "t": 4.1},
+      {"acao": "digitar", "rotulo": "URL", "texto": "https://app.metricool.com/mcp", "t": 5.2},
+      {"acao": "clicar", "rotulo": "Conectar", "t": 6.5}
+    ]}
+  ]
+}
