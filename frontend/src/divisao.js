@@ -21,7 +21,7 @@ export const RESERVA_LEGENDA_CIMA = 0.14;
 export const FOLGA_CABELO = 0.15;
 export const TOPO_CABELO_MIN = 0.01;
 export const FOLGA_LEGENDA_CIMA = 0.02;
-export const BLOCO_LEGENDA = 0.06;
+export const BLOCO_LEGENDA = 0.11;
 export const LEGENDA_SOB_O_CARD = 0.88;
 export const ROSTO_SUPOSTO_H = 0.25;
 

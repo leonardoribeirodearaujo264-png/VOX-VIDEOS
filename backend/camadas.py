@@ -384,7 +384,8 @@ def relatorio_quadro(p: dict, ctx: dict, t: float) -> dict:
     if len(muitos) > 2:
         conflitos.append({"tipo": "densidade", "texto": "%d camadas visuais ao mesmo tempo (regra: no maximo 2 alem da legenda e do @)" % len(muitos)})
     return {"instante": round(t, 2), "rosto": rosto,
-            "tela_dividida": ({"id": div.get("id"), "altura": div.get("altura"), "t0": div.get("t0"), "t1": div.get("t1")}
+            "tela_dividida": ({"id": div.get("id"), "altura": div.get("altura"), "t0": div.get("t0"), "t1": div.get("t1"),
+                               "pessoa": "cima" if div.get("pessoa") == "cima" else "baixo"}
                               if div else None),
             "na_tela": [{"id": _id(tipo, cam), "rotulo": _rotulo(tipo, cam), "caixa": cx} for tipo, cam, cx in caixas],
             "conflitos": conflitos}

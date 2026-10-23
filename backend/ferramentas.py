@@ -978,6 +978,8 @@ def posicionar(ctx: dict, p: dict, t0: float, t1: float, w: float, h: float,
     import arranjo
     import divisao as _dv0
     import rosto as _rosto
+    if pessoa not in (None, "baixo", "cima"):
+        raise ErroFerramenta("pessoa: use \"baixo\" (padrao) ou \"cima\"; recebi %r" % (pessoa,))
     larg, alt = {"16:9": (1920, 1080), "1:1": (1080, 1080)}.get(p.get("formato") or "9:16", (1080, 1920))
     trilha = None
     try:
@@ -1034,6 +1036,9 @@ def posicionar(ctx: dict, p: dict, t0: float, t1: float, w: float, h: float,
             if _dv.eh_cima(pes):
                 # a faixa de baixo foi pedida/herdada: o resultado diz isso (e o card respeita a area segura)
                 r["pessoa"] = "cima"
+                if abs(d["y_pct_legenda"] - _dv.LEGENDA_SOB_O_CARD * 100.0) < 1e-6:
+                    notas.append("o rosto ocupa o espaco acima da divisa: a legenda fica ABAIXO do card, na area que a "
+                                 "interface do app cobre")
             # Na faixa de cima nao ha rosto (a pessoa foi para a de baixo):
             # o lado pedido vale, preso as margens. Antes o card voltava
             # sempre ao centro e "joga para a direita" virava forcar a
@@ -1137,7 +1142,8 @@ def _adicionar_motion(args: dict, p: dict, dur: float, ctx: dict) -> tuple[str, 
                             % int(round(100 * (1 - visivel)))) + recusa_atras
             arr = posicionar(ctx, p, t0, t1, tam_mo[0], tam_mo[1] * float(props.get("escala") or 1.0), preferido=pref,
                              forcar=bool(args.get("forcar_posicao")) or fixo,
-                             cobrir=bool(args.get("cobrir")) or props.get("variante") == "tela_cheia")
+                             cobrir=bool(args.get("cobrir")) or props.get("variante") == "tela_cheia",
+                             pessoa=args.get("pessoa"))
     if recusa_atras:
         arr["nota"] = recusa_atras + (arr.get("nota") or "")
     if arr.get("modo") == "tela_dividida" and arr.get("altura"):
@@ -1145,8 +1151,16 @@ def _adicionar_motion(args: dict, p: dict, dur: float, ctx: dict) -> tuple[str, 
         # cartao `print` com imagem passava dela nas folhas de 12/10/2026.
         # Encolhe ate 80% (abaixo disso e erro de layout, nao solucao).
         import divisao as _dv2
-        cabe = float(arr["altura"]) - 2 * _dv2.FOLGA_ELEMENTO
+        em_cima = _dv2.eh_cima(arr.get("pessoa"))
+        # pessoa em cima: o card vive na faixa de baixo e TERMINA na area segura (a interface do app cobre os 20% finais)
+        cabe = (_dv2.caixa_elemento(arr["altura"], "cima")[3] if em_cima
+                else float(arr["altura"]) - 2 * _dv2.FOLGA_ELEMENTO)
         alt_el = tam_mo[1] * float(props.get("escala") or 1.0)
+        if em_cima and alt_el * 0.8 > cabe + 1e-9:
+            raise ErroFerramenta(
+                "este %s (%.0f%% da altura) nao cabe na faixa de baixo com a pessoa em cima: a area segura deixa so %.0f%%. "
+                "Use um elemento menor (ex.: variante lateral, contador, icone) ou deixe a pessoa embaixo."
+                % (tipo, alt_el * 100, cabe * 100))
         if alt_el > cabe:
             esc = max(0.8, round(float(props.get("escala") or 1.0) * cabe / alt_el, 3))
             props["escala"] = esc
@@ -1408,6 +1422,13 @@ def _executar(nome: str, args: dict, ctx: dict) -> tuple[str, dict]:
         pref = (float(pref[0]), float(pref[1])) if all(isinstance(v, (int, float)) for v in pref) else None
         arr = posicionar(ctx, p, t0, t1, tam / larg_t, tam / alt_t, preferido=pref,
                          forcar=bool(args.get("forcar_posicao")), pessoa=args.get("pessoa"))
+        if arr.get("pessoa") == "cima" and arr.get("modo") == "tela_dividida":
+            import divisao as _dv3
+            cabe_el = _dv3.caixa_elemento(arr["altura"], "cima")[3]
+            if (tam / alt_t) * arr["escala"] > cabe_el + 1e-9:
+                raise ErroFerramenta("este icone (%.0f%% da altura) nao cabe na faixa de baixo com a pessoa em cima: a area "
+                                     "segura deixa so %.0f%%. Use um tamanho menor ou deixe a pessoa embaixo."
+                                     % (tam / alt_t * arr["escala"] * 100, cabe_el * 100))
         tema = p.get("tema") or {}
         anim_pad = (p.get("animacao_padrao") or {}).get("icone") or {}
         novo = {**elementos.ELEMENTO_PADRAO,

@@ -46,7 +46,7 @@ RESERVA_LEGENDA_CIMA = 0.14   # espaco abaixo do rosto, acima da divisa, para a 
 FOLGA_CABELO = 0.15           # o cabelo sobe ~15 % da altura do rosto acima da caixa do detector
 TOPO_CABELO_MIN = 0.01        # o cabelo nao encosta na borda de cima
 FOLGA_LEGENDA_CIMA = 0.02     # o pe da legenda fica um pouco acima da divisa
-BLOCO_LEGENDA = 0.06          # altura de um bloco de legenda de 1-2 linhas
+BLOCO_LEGENDA = 0.11          # altura de um bloco de legenda de 2 linhas (o pior caso dos presets)
 LEGENDA_SOB_O_CARD = 0.88     # sem espaco acima da divisa, a legenda desce para baixo do card
 ROSTO_SUPOSTO_H = 0.25        # sem trilha, o rosto supoe-se com 25 % da altura
 
@@ -224,6 +224,10 @@ def criar_ou_juntar(divisoes, t0: float, t1: float, altura: float, cor: str | No
     dela ja estao na faixa certa e trocar a pessoa de lado as deixaria no lugar errado."""
     divs = [dict(d) for d in (divisoes or [])]
     a = _r4(min(ALTURA_MAX, max(ALTURA_MIN, float(altura)))) if float(altura) < 1.0 else 1.0
+    cruzadas = [d for d in divs if float(d.get("t0", 0)) < t1 and float(d.get("t1", 0)) > t0]
+    if len({eh_cima(d.get("pessoa")) for d in cruzadas}) > 1:
+        raise ValueError("este trecho cruza telas divididas com a pessoa em lados diferentes (uma em cima e outra embaixo); "
+                         "escolha um trecho que fique dentro de uma delas")
     for d in divs:
         if float(d.get("t0", 0)) < t1 and float(d.get("t1", 0)) > t0:
             if pessoa is not None and eh_cima(pessoa) != eh_cima(d.get("pessoa")):
