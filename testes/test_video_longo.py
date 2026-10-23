@@ -360,6 +360,14 @@ def test_pendente_diz_quanto_falta(tmp_path):
     assert p["blocos"] == 4 and p["prontos"] == 1 and p["fracao"] == 0.25
 
 
+def _sem_atraso_de_audio(monkeypatch):
+    """O envelope le o atraso do audio com o ffprobe; estes testes trocam o
+    Popen do processo inteiro e so querem provar o cache, nao o atraso (que
+    tem testes proprios em test_envelope_atraso.py)."""
+    import transcribe_local
+    monkeypatch.setattr(transcribe_local, "audio_start_time", lambda *a, **k: 0.0)
+
+
 class _PcmFalso:
     """Duble do Popen do ffmpeg: devolve PCM s16le mono 16 kHz com um
     silencio de 1,0 a 2,5 s dentro de 4 s de "som"."""
@@ -405,6 +413,7 @@ def test_silencios_usa_o_cache_e_nao_roda_o_ffmpeg_de_novo(tmp_path, monkeypatch
         chamou["n"] += 1
         return _PcmFalso()
     monkeypatch.setattr(motor.subprocess, "Popen", popen)
+    _sem_atraso_de_audio(monkeypatch)
     primeiro = motor.silencios(src, -32.0, 0.8, duracao=4.0, cache=cache)
     segundo = motor.silencios(src, -32.0, 0.8, duracao=4.0, cache=cache)
     assert primeiro == segundo == [[1.0, 2.5]]
@@ -429,6 +438,7 @@ def test_cache_de_silencio_morre_quando_o_arquivo_muda(tmp_path, monkeypatch):
         chamou["n"] += 1
         return _PcmFalso()
     monkeypatch.setattr(motor.subprocess, "Popen", popen)
+    _sem_atraso_de_audio(monkeypatch)
     motor.silencios(src, -32.0, 0.8, duracao=4.0, cache=cache)
     import os, time
     src.write_bytes(b"outro video completamente diferente, maior")

@@ -143,6 +143,31 @@ describe("opções de exportação", () => {
   });
 });
 
+describe("conferência do arquivo exportado", () => {
+  const modal = (resultado) => renderToStaticMarkup(
+    <ModalProgresso tarefa={{ estado: "ok", resultado, etapas: [] }}
+      projeto={PROJ} aoFechar={() => {}} aoAbrirPasta={() => {}} aoNova={() => {}} />);
+
+  it("diferença achada aparece escrita, como alerta, com o que fazer", () => {
+    const h = modal({ ...RESULTADO, conferencia: ["o áudio termina 0,40 s antes do vídeo"] });
+    expect(h).toContain("data-conferencia");
+    expect(h).toContain('role="alert"');
+    expect(h).toContain("uma diferença");
+    expect(h).toContain("o áudio termina 0,40 s antes do vídeo");
+    expect(h).toContain("Assista o vídeo antes de enviar");
+  });
+
+  it("várias diferenças são contadas", () => {
+    const h = modal({ ...RESULTADO, conferencia: ["a", "b"] });
+    expect(h).toContain("2 diferenças");
+  });
+
+  it("arquivo que bate não mostra aviso nenhum", () => {
+    expect(modal({ ...RESULTADO, conferencia: [] })).not.toContain("data-conferencia");
+    expect(modal(RESULTADO)).not.toContain("data-conferencia");
+  });
+});
+
 describe("salvar como", () => {
   it("o vídeo pronto tem Salvar como... no rodapé, ao lado de Abrir pasta", () => {
     const h = renderToStaticMarkup(
@@ -225,5 +250,123 @@ describe("contador da exportação", () => {
       .toBe("⏱ 00:10 · 0,0 s de 30,0 s do vídeo · calculando quanto falta…");
     expect(textoContador({ ...t, eta_s: 40 }, 1001)).toContain("falta menos de 1 min");
     expect(textoContador(null, 0)).toBeNull();
+  });
+});
+
+describe("exportar uma parte", () => {
+  const COM_SERIE = { ...PROJ, video: { duracao: 35.36, fps: 30 }, cortes: [], serie: { pontos: [14.3] } };
+  const modal = (extra = {}) => renderToStaticMarkup(
+    <ModalExportar projeto={COM_SERIE} capacidades={{}} aoFechar={() => {}} aoExportar={() => {}} {...extra} />);
+
+  it("com 2 partes o modal oferece vídeo inteiro e cada parte com a duração", () => {
+    const h = modal();
+    expect(h).toContain("data-exportar-partes");
+    expect(h).toContain("Vídeo inteiro");
+    expect(h).toContain("PARTE 1 · 0:14");
+    expect(h).toContain("PARTE 2 · 0:21");
+    expect(h).toContain("FINALIZAR E GERAR VÍDEO");           // o padrão continua sendo o vídeo inteiro
+  });
+
+  it("sem série, ou exportando uma versão da IA, a escolha não aparece", () => {
+    expect(modal({ projeto: { ...COM_SERIE, serie: {} } })).not.toContain("data-exportar-partes");
+    expect(modal({ versao: "v2", duracaoVersao: 20 })).not.toContain("data-exportar-partes");
+  });
+
+  it("o resultado de uma parte: rótulo, endereço do arquivo e nome para salvar", () => {
+    const r = { ...RESULTADO, parte: 2 };
+    expect(rotuloExportado(r, PROJ)).toBe("Exportado: Meu vídeo, parte 2");
+    expect(urlExportado(r, PROJ, 5)).toBe("/api/projetos/p1/midia/render?parte=2&t=5");
+    expect(nomeArquivoExportado(r, PROJ)).toBe("Meu vídeo-parte-2.mp4");
+    expect(nomeArquivoExportado(RESULTADO, PROJ)).toBe("Meu vídeo-final.mp4");
+  });
+});
+
+describe("exportar todas as partes", () => {
+  const COM_SERIE = { ...PROJ, video: { duracao: 35.36, fps: 30 }, cortes: [], serie: { pontos: [14.3, 28.6667] } };
+  const LOTE = [
+    { ...RESULTADO, arquivo: "Meu-video-parte-1.mp4", parte: 1, duracao: 14.3 },
+    { ...RESULTADO, arquivo: "Meu-video-parte-2.mp4", parte: 2, duracao: 14.4 },
+    { ...RESULTADO, arquivo: "Meu-video-parte-3.mp4", parte: 3, duracao: 6.7 },
+  ];
+  const progresso = (tarefa) => renderToStaticMarkup(
+    <ModalProgresso tarefa={tarefa} projeto={COM_SERIE} aoFechar={() => {}} aoAbrirPasta={() => {}} aoNova={() => {}} />);
+
+  it("o modal oferece 'Todas as partes (3 arquivos)' ao lado do vídeo inteiro e de cada parte", () => {
+    const h = renderToStaticMarkup(<ModalExportar projeto={COM_SERIE} capacidades={{}} aoFechar={() => {}} aoExportar={() => {}} />);
+    expect(h).toContain("Todas as partes (3 arquivos)");
+    expect(h).toContain("Vídeo inteiro");
+    expect(h).toContain("PARTE 3 · 0:06");
+  });
+
+  it("o rótulo do resultado conta as partes", () => {
+    expect(rotuloExportado({ lote: LOTE }, PROJ)).toBe("Exportado: Meu vídeo, 3 partes");
+  });
+
+  it("pronto: uma linha por arquivo, cada uma com Salvar como, e sem o vídeo único", () => {
+    const h = progresso({ estado: "ok", progresso: 1, etapas: [], resultado: { lote: LOTE } });
+    expect(h).toContain("data-lote-pronto");
+    for (const n of [1, 2, 3]) expect(h).toContain(`data-parte-pronta="${n}"`);
+    expect(h).toContain("Meu-video-parte-2.mp4");
+    expect((h.match(/Salvar como\.\.\./g) || []).length).toBe(3);        // um por arquivo; o do rodapé não aparece
+    expect(h).not.toContain("data-video-exportado");
+  });
+
+  it("rodando: o título mostra a parte atual", () => {
+    const h = progresso({ estado: "rodando", progresso: 0.4, etapas: [], lote: { atual: 2, total: 3, feitos: [LOTE[0]] } });
+    expect(h).toContain("Parte 2 de 3");
+  });
+
+  it("erro no meio: diz quais partes já saíram", () => {
+    const h = progresso({ estado: "erro", erro: "Parte 2: ffmpeg caiu", etapas: [], lote: { atual: 2, total: 3, feitos: [LOTE[0]] } });
+    expect(h).toContain("Parte 2: ffmpeg caiu");
+    expect(h).toContain("data-lote-feitas");
+    expect(h).toContain("parte 1");
+  });
+
+  it("vídeo único (sem lote) segue como antes: vídeo e Salvar como do rodapé", () => {
+    const h = progresso({ estado: "ok", progresso: 1, etapas: [], resultado: RESULTADO });
+    expect(h).toContain("data-video-exportado");
+    expect(h).toContain("data-salvar-como");
+    expect(h).not.toContain("data-lote-pronto");
+  });
+});
+
+describe("cancelar a exportação", () => {
+  const prog = (tarefa, extra = {}) => renderToStaticMarkup(
+    <ModalProgresso tarefa={tarefa} projeto={PROJ} aoFechar={() => {}} aoAbrirPasta={() => {}} aoNova={() => {}} aoCancelar={() => {}} {...extra} />);
+
+  it("rodando: botão Cancelar; no lote, 'Cancelar o lote'", () => {
+    expect(prog({ estado: "rodando", progresso: 0.3, etapas: [] })).toContain("data-rodape-cancelar");
+    expect(prog({ estado: "rodando", progresso: 0.3, etapas: [] })).toMatch(/>Cancelar</);
+    expect(prog({ estado: "rodando", progresso: 0.3, etapas: [], lote: { atual: 1, total: 2, feitos: [] } })).toContain("Cancelar o lote");
+  });
+
+  it("sem aoCancelar (versão da IA, por exemplo) o botão não aparece", () => {
+    expect(prog({ estado: "rodando", progresso: 0.3, etapas: [] }, { aoCancelar: undefined })).not.toContain("data-rodape-cancelar");
+  });
+
+  it("pronto, erro e cancelada não têm botão de cancelar", () => {
+    expect(prog({ estado: "ok", progresso: 1, etapas: [], resultado: RESULTADO })).not.toContain("data-rodape-cancelar");
+    expect(prog({ estado: "erro", erro: "x", etapas: [] })).not.toContain("data-rodape-cancelar");
+    expect(prog({ estado: "cancelada", etapas: [] })).not.toContain("data-rodape-cancelar");
+  });
+
+  it("cancelada: título próprio, o que ficou pronto e Fechar; sem barra de progresso", () => {
+    const h = prog({ estado: "cancelada", etapas: [], mensagem: "Cancelado na parte 2 de 3",
+      lote: { atual: 2, total: 3, feitos: [{ parte: 1, arquivo: "v-parte-1.mp4" }] } });
+    expect(h).toContain("EXPORTAÇÃO CANCELADA");
+    expect(h).toContain("data-cancelada");
+    expect(h).toContain("Cancelado na parte 2 de 3");
+    expect(h).toContain("v-parte-1.mp4");
+    expect(h).toContain("Abrir pasta");
+    expect(h).toContain("Fechar");
+    expect(h).not.toContain("PREPARANDO SEU VÍDEO");
+  });
+
+  it("cancelada sem nada pronto: sem 'Abrir pasta' e sem lista", () => {
+    const h = prog({ estado: "cancelada", etapas: [] });
+    expect(h).not.toContain("Abrir pasta");
+    expect(h).not.toContain("data-lote-feitas");
+    expect(h).toContain("A exportação foi cancelada.");
   });
 });

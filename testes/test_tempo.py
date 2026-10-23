@@ -233,3 +233,33 @@ def test_select_do_video_e_meio_aberto_no_fim():
 def test_sem_fps_nao_da_select_por_quadro():
     assert tempo.select_por_quadro([[0.0, 1.0]], 3.0, 0) is None
     assert tempo.quadros_mantidos([[0.0, 1.0]], 3.0, 0) == []
+
+
+# ------------------------------------------------------------ recortar ----
+RECORTES = [c for c in CASOS["recortes"] if "nome" in c]
+
+
+@pytest.mark.parametrize("c", RECORTES, ids=ids(RECORTES))
+def test_recortar(c):
+    r = tempo.recortar(c["cortes"], c["duracao"], c["ini"], c["fim"])
+    assert len(r) == len(c["esperado"])
+    for (a, b), (ea, eb) in zip(r, c["esperado"]):
+        assert a == pytest.approx(ea, abs=TOL)
+        assert b == pytest.approx(eb, abs=TOL)
+
+
+def test_recortar_as_partes_somam_a_duracao_de_saida_inteira():
+    cortes = [[0, 10], [14, 25], [28, 35.36]]
+    limites = [0, 14.31, 28.66, 35.36]
+    soma = 0.0
+    for i in range(len(limites) - 1):
+        for a, b in tempo.recortar(cortes, 35.36, limites[i], limites[i + 1]):
+            soma += b - a
+    assert soma == pytest.approx(tempo.duracao_saida(cortes, 35.36), abs=TOL)
+
+
+def test_recortar_nao_altera_os_cortes_recebidos():
+    cortes = [{"id": "a", "inicio": 0, "fim": 10, "ativo": True}]
+    copia = json.loads(json.dumps(cortes))
+    tempo.recortar(cortes, 20, 2, 8)
+    assert cortes == copia

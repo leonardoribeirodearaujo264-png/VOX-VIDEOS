@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { modalAberto } from "../modalAberto.js";
 import { MARGEM_LATERAL, SEGURA_BASE, SEGURA_TOPO } from "../arranjo.js";
 
 /**
@@ -135,7 +136,7 @@ export default function CaixaTransformacao({
     if (!selecionada || travada) return undefined;
     const tecla = (e) => {
       if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
-      if (digitando(e)) return;
+      if (digitando(e) || modalAberto()) return;
       e.preventDefault();
       const passo = (e.shiftKey ? 10 : 1) / (e.key === "ArrowLeft" || e.key === "ArrowRight" ? palco.l : palco.a);
       const d = { ArrowLeft: [-passo, 0], ArrowRight: [passo, 0], ArrowUp: [0, -passo], ArrowDown: [0, passo] }[e.key];

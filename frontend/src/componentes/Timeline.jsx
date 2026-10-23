@@ -1,16 +1,31 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as Ic from "../icones.jsx";
 import { IconeBotao, tempo } from "../ui.jsx";
 import { montarBlocos } from "../legenda.js";
 import { trechos as fatiar } from "../cortes.js";
 import { assinaturas, novidades } from "../aovivo.js";
 import MenuAdicionar from "./MenuAdicionar.jsx";
+import FaixaSerie from "./FaixaSerie.jsx";
+import { modalAberto } from "../modalAberto.js";
+import { partesDaSerie } from "../serie.js";
 import * as AT from "../audio_trechos.js";
 import * as T from "../tempo.js";
+import {
+  ZOOM_MIN, avisoDeMidia, direcaoDaTecla, fatorDaRoda, planoLegivel, proximoZoom, scrollAoZoomar,
+  scrollParaAgulha, zoomPorFator,
+} from "../timelineZoom.js";
 
 // Trilhas mais altas: com 44/30/26 as tres ficavam espremidas num notebook
 // e a de legenda encostava na borda da janela.
-const ALTURA = { V1: 58, A1: 38, CC: 34, EL: 34 };
+// CC com 44 px: o texto do bloco de legenda ocupa ate 2 linhas (antes uma so,
+// cortada). V1 e A1 cederam 10 px para isso caber SEM aumentar a timeline: com
+// zoom a barra de rolagem de 9 px aparece e come o fundo da area (medido: 12 px
+// a menos que o necessario com CC = 46 e V1/A1 = 58/38).
+const ALTURA = { V1: 52, A1: 34, CC: 44, EL: 34 };
+
+const BOTAO_ZOOM = `rounded-r1 border border-zinc-700 bg-zinc-800/70 px-2 py-1 text-[11px] text-zinc-300
+  transition hover:bg-zinc-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400`;
+const DESATIVADO = "cursor-not-allowed opacity-40 hover:bg-zinc-800/70";
 
 // Quanto tempo o destaque fica aceso. Curto demais e a pessoa pisca e perde;
 // longo demais e, numa rodada de IA com oito acoes, a timeline fica acesa de
@@ -55,25 +70,40 @@ function useDestaque(atual, ms = DESTAQUE_MS) {
 const ACESO = "ring-2 ring-amber-300 ring-offset-1 ring-offset-[#0d0d10] z-10";
 
 /** Miniaturas (tira) e onda do audio: carregadas uma vez por projeto e
- *  refeitas quando o proxy muda. Falha vira so a ausencia: a timeline
- *  continua funcionando com os clipes lisos. */
+ *  refeitas quando o proxy muda. A timeline continua funcionando com os clipes
+ *  lisos, mas a falha NAO some calada: `erroTira` / `erroOnda` dizem por que
+ *  (a barra mostra o aviso). */
 function useTiraEOnda(api, pid, proxyPronto) {
   const [tira, setTira] = useState(null);
   const [onda, setOnda] = useState(null);
+  const [erroTira, setErroTira] = useState(null);
+  const [erroOnda, setErroOnda] = useState(null);
   useEffect(() => {
-    if (!api || !pid || !proxyPronto) { setTira(null); setOnda(null); return; }
+    if (!api || !pid || !proxyPronto) {
+      setTira(null); setOnda(null); setErroTira(null); setErroOnda(null);
+      return undefined;
+    }
     let vivo = true;
-    let tentativas = 0;
-    const buscarTira = () => api.tira(pid).then((t) => {
+    // o proxy mudou: o que estava na tela e da versao antiga, e uma falha nova
+    // nao pode aparecer ao lado de uma onda/tira velha
+    setTira(null);
+    setOnda(null);
+    setErroTira(null);
+    setErroOnda(null);
+    // A rota /tira GERA a tira na hora; `pronta: false` e falha de verdade
+    // (fonte ausente ou ffmpeg que nao conseguiu), nao "ainda gerando". Antes
+    // a tela repetia o pedido 20 vezes (cada uma rodando o ffmpeg de novo) e
+    // depois desistia calada.
+    api.tira(pid).then((t) => {
       if (!vivo) return;
       if (t?.pronta) setTira(t);
-      else if (tentativas++ < 20) setTimeout(buscarTira, 3000);
-    }).catch(() => { /* sem tira: clipe liso */ });
-    buscarTira();
-    api.onda(pid).then((o) => { if (vivo && o?.picos?.length) setOnda(o); }).catch(() => { /* sem onda */ });
+      else setErroTira(t?.erro || "o VOX não conseguiu gerar; detalhes no log");
+    }).catch((e) => { if (vivo) setErroTira(e?.message || "falha ao gerar"); });
+    api.onda(pid).then((o) => { if (vivo && o?.picos?.length) setOnda(o); })
+      .catch((e) => { if (vivo) setErroOnda(e?.message || "falha ao ler o áudio"); });
     return () => { vivo = false; };
   }, [api, pid, proxyPronto]);
-  return { tira, onda };
+  return { tira, onda, erroTira, erroOnda };
 }
 
 /** Timeline com regua, playhead e quatro trilhas. Os blocos de legenda sao os
@@ -84,13 +114,94 @@ export default function Timeline({
   selecao, aoSelecionar, ops, menu, api, trilhas, aoMudarTrilhas, aoSoltar, aoMais,
   // aoMudarAudio({audio_trechos, trilhas}): patch da trilha A1 desvinculada
   aoMudarAudio,
+  // abre o diálogo "Adicionar parte n" (sem a prop, o botão não aparece)
+  aoAdicionarParte,
 }) {
   const faixa = useRef(null);
   const [larg, setLarg] = useState(900);
+  const [larguraMedida, setLarguraMedida] = useState(false);
   const [zoom, setZoom] = useState(1);
   const dur = projeto?.video?.duracao || 1;
   const tr = { V1: {}, A1: {}, EL: {}, CC: {}, ...(trilhas || {}) };
-  const { tira, onda } = useTiraEOnda(api, projeto?.id, !!projeto?.etapas?.proxy);
+  const { tira, onda, erroTira, erroOnda } = useTiraEOnda(api, projeto?.id, !!projeto?.etapas?.proxy);
+  const avisoMidia = avisoDeMidia({ erroTira, erroOnda });
+
+  // ---- zoom: a escala muda, mas o instante sob o mouse (ou o centro da vista)
+  // continua no mesmo lugar da tela; a rolagem nova e aplicada DEPOIS do render,
+  // quando a largura do conteudo ja e a nova.
+  const zoomRef = useRef(zoom);            // o zoom "de agora", atualizado NA HORA (nao so no commit)
+  const rolagemPendente = useRef(null);
+  const manual = useRef(false);            // a pessoa mexeu: o zoom automatico sai de cena
+  const rolouAMao = useRef(0);             // quando (ms) a pessoa rolou com a roda: a agulha nao puxa de volta
+  const raiz = useRef(null);
+  useLayoutEffect(() => {
+    if (rolagemPendente.current !== null && faixa.current) {
+      faixa.current.scrollLeft = rolagemPendente.current;
+    }
+    rolagemPendente.current = null;
+  }, [zoom]);
+  const mudarZoom = useCallback((valor, ancoraX) => {
+    const el = faixa.current;
+    const z0 = zoomRef.current;
+    const z1 = typeof valor === "function" ? valor(z0) : valor;
+    if (z1 === z0) return;                 // nada mudou (ja no limite): nao conta como "a pessoa mexeu"
+    manual.current = true;
+    zoomRef.current = z1;                  // dois eventos antes do commit (roda, tecla repetida) leem o certo
+    if (el) {
+      rolagemPendente.current = scrollAoZoomar({
+        scrollLeft: el.scrollLeft, ancoraX: ancoraX ?? el.clientWidth / 2,
+        pxAntes: (larg * z0) / dur, pxDepois: (larg * z1) / dur,
+      });
+    }
+    setZoom(z1);
+  }, [larg, dur]);
+  const mudarZoomRef = useRef(mudarZoom);
+  useEffect(() => { mudarZoomRef.current = mudarZoom; }, [mudarZoom]);
+
+  // + e - aproximam e afastam (a dica dos botoes ja prometia): sem Ctrl, que e
+  // o zoom do navegador, e sem tirar a tecla de quem esta digitando
+  useEffect(() => {
+    const aoTeclar = (e) => {
+      if (modalAberto()) return;
+      const d = direcaoDaTecla(e);
+      if (!d) return;
+      e.preventDefault();
+      mudarZoomRef.current((z) => proximoZoom(z, d));
+    };
+    window.addEventListener("keydown", aoTeclar);
+    return () => window.removeEventListener("keydown", aoTeclar);
+  }, []);
+
+  // Roda do mouse (listener nativo na timeline inteira: o do React e passivo e
+  // nao deixaria impedir o zoom da pagina):
+  //  - Ctrl + roda: zoom contino ancorado no ponteiro (o pinch do touchpad chega
+  //    assim, com deltaY pequeno). Vale na timeline toda, nao so sobre a faixa:
+  //    fora dela o navegador dava zoom na PAGINA inteira.
+  //  - roda vertical sobre a faixa: rola na horizontal (a faixa so rola assim, e
+  //    agora o projeto abre com zoom).
+  useEffect(() => {
+    const el = raiz.current;
+    if (!el) return undefined;
+    const aoRodar = (e) => {
+      const f = faixa.current;
+      if (!f) return;
+      if (e.ctrlKey) {
+        e.preventDefault();
+        const fator = fatorDaRoda(e);
+        if (fator === 1) return;
+        const ancora = Math.min(f.clientWidth, Math.max(0, e.clientX - f.getBoundingClientRect().left));
+        mudarZoomRef.current((z) => zoomPorFator(z, fator), ancora);
+        return;
+      }
+      if (f.contains(e.target) && !e.deltaX && e.deltaY && f.scrollWidth > f.clientWidth) {
+        e.preventDefault();
+        f.scrollLeft += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+        rolouAMao.current = Date.now();
+      }
+    };
+    el.addEventListener("wheel", aoRodar, { passive: false });
+    return () => el.removeEventListener("wheel", aoRodar);
+  }, []);
 
   useLayoutEffect(() => {
     const el = faixa.current;
@@ -99,7 +210,7 @@ export default function Timeline({
     // faixa monta escondida ou com largura zero, o clientWidth lido fora do
     // callback devolve o valor velho e a timeline fica numa escala errada --
     // 35s inteiros comprimidos em 18px, com uma marca so na regua.
-    const medir = (w) => { if (w > 0) setLarg(w); };
+    const medir = (w) => { if (w > 0) { setLarg(w); setLarguraMedida(true); } };
     medir(el.clientWidth);
     const ro = new ResizeObserver((entradas) => {
       for (const e of entradas) medir(e.contentRect.width);
@@ -130,15 +241,40 @@ export default function Timeline({
     };
   }, [mover]);
 
+  // A vista acompanha a agulha: tocando, ou indo para outro ponto pelo
+  // transporte, ela nao pode sair da tela. Enquanto a pessoa arrasta a agulha
+  // com o mouse nao rola (ela ja esta olhando para onde esta).
+  useEffect(() => {
+    const el = faixa.current;
+    // quem rolou com a roda ha pouco esta olhando outro trecho: nao puxa de volta
+    if (!el || arrastando.current || Date.now() - rolouAMao.current < 3000) return;
+    const n = scrollParaAgulha({
+      scrollLeft: el.scrollLeft, visivel: el.clientWidth,
+      xAgulha: (tempoAtual * larg * zoomRef.current) / dur,
+    });
+    if (n !== null) el.scrollLeft = n;
+    // so o instante dispara: no zoom a ancora (mouse/centro) manda, e puxar de
+    // volta para a agulha desfaria a posicao que a pessoa escolheu
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tempoAtual]);
+
   // passo da regua: o maior intervalo "redondo" que ainda deixa >=60px
   const passo = [0.5, 1, 2, 5, 10, 15, 30, 60, 120].find((s) => s * px >= 60) || 300;
   const marcas = [];
   for (let t = 0; t <= dur + 0.001; t += passo) marcas.push(t);
 
-  const blocos = palavras?.length && preset
-    ? montarBlocos(palavras, preset.max_palavras) : [];
+  // memo: o componente re-renderiza a cada tick da agulha e a conta (agrupar
+  // palavras, ordenar duracoes) nao precisa se repetir
+  const blocos = useMemo(
+    () => (palavras?.length && preset ? montarBlocos(palavras, preset.max_palavras) : []),
+    [palavras, preset]);
+  const planoZoom = useMemo(() => planoLegivel({ blocos, larg, dur }), [blocos, larg, dur]);
 
   const faixas = fatiar(cortes, dur);
+  const partesSerie = useMemo(
+    () => (projeto?.serie?.pontos?.length ? partesDaSerie({ serie: projeto.serie, cortes, dur }) : []),
+    [projeto?.serie, cortes, dur],
+  );
   // sem isto o botao ficava habilitado em t=0 e simplesmente nao fazia nada
   const podeDividir = !tr.V1.travada && faixas.some(
     (c) => tempoAtual > c.inicio + 0.05 && tempoAtual < c.fim - 0.05);
@@ -148,6 +284,48 @@ export default function Timeline({
   // O que acabou de mudar. Com a IA editando, isto acende ação por ação --
   // os cortes aparecendo, o elemento entrando, a trilha de legenda trocando.
   const aceso = useDestaque(assinaturas(projeto, faixas, blocos));
+
+  // Zoom legivel ao abrir o projeto: com o video inteiro na largura os blocos de
+  // legenda ficavam com ~30 px (medido: 42 de 42 com o texto cortado). Vale uma
+  // vez por projeto, depois de medir a faixa e de haver legenda, e sai de cena
+  // assim que a pessoa mexe no zoom ("Ajustar" volta a ver o video todo). So
+  // aplica quando DA para ler (video curto/medio): em video longo o zoom ideal
+  // passa do teto, o bloco continuaria ilegivel e se perderia a visao geral.
+  // Projeto novo comeca ajustado, nunca herda o zoom do anterior.
+  const projetoDoZoom = useRef(null);
+  const zoomAutomatico = useRef(false);
+  const idProjeto = projeto?.id;
+  const duracaoReal = projeto?.video?.duracao;
+  useEffect(() => {
+    if (projetoDoZoom.current !== idProjeto) {
+      projetoDoZoom.current = idProjeto;
+      zoomAutomatico.current = false;
+      manual.current = false;
+      rolagemPendente.current = null;
+      if (zoomRef.current !== ZOOM_MIN) { zoomRef.current = ZOOM_MIN; setZoom(ZOOM_MIN); }
+    }
+    if (!idProjeto || !duracaoReal || !larguraMedida || manual.current || zoomAutomatico.current || !blocos.length) return;
+    zoomAutomatico.current = true;                    // uma tentativa por projeto, aplicada ou nao
+    if (!planoZoom.alcancado) return;
+    zoomRef.current = planoZoom.zoom;
+    // se a agulha nao esta no comeco (a timeline remontou), a vista vai para ela
+    rolagemPendente.current = scrollParaAgulha({
+      scrollLeft: 0, visivel: faixa.current?.clientWidth ?? larg,
+      xAgulha: (tempoAtual * larg * planoZoom.zoom) / dur,
+    }) ?? 0;
+    setZoom(planoZoom.zoom);
+    // so o projeto, a medida e a chegada da legenda disparam (nao o tick da agulha)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [idProjeto, duracaoReal, larguraMedida, blocos.length, larg, dur]);
+
+  // botoes de zoom: estados e textos (o "Legivel" explica por que esta parado)
+  const noAjuste = zoom === ZOOM_MIN;
+  const noLegivel = planoZoom.alcancado && Math.abs(zoom - planoZoom.zoom) < 0.05;
+  const legivelDesativado = !planoZoom.alcancado || noLegivel;
+  const tituloLegivel = !blocos.length ? "Transcreva para ter legendas na timeline"
+    : !planoZoom.alcancado ? "Vídeo longo: nem no zoom máximo o texto das legendas fica legível. Aproxime só onde precisar (Ctrl + roda)."
+      : noLegivel ? "Já está no zoom em que dá para ler as legendas"
+        : "Zoom em que o texto das legendas dá para ler";
 
   const mudarTrilha = (nome, campo) => aoMudarTrilhas?.({ ...tr, [nome]: { ...tr[nome], [campo]: !tr[nome][campo] } });
 
@@ -190,6 +368,7 @@ export default function Timeline({
     // fase de CAPTURA: roda antes do atalho do App (S = dividir V1,
     // Delete = excluir corte) e o impede de agir junto
     const tecla = (e) => {
+      if (modalAberto()) return;
       const alvo = e.target;
       if (alvo && (alvo.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(alvo.tagName))) return;
       if (e.ctrlKey || e.metaKey || e.altKey || !acoesA.current.pronto) return;
@@ -272,7 +451,7 @@ export default function Timeline({
   };
 
   return (
-    <section className="flex h-full flex-col bg-[#0d0d10]" data-timeline>
+    <section ref={raiz} className="flex h-full flex-col bg-[#0d0d10]" data-timeline>
       <div className="flex shrink-0 items-center gap-1.5 border-b border-zinc-800 px-3 py-1.5">
         {menu && <MenuAdicionar {...menu} />}
         <span className="mx-1 text-[11px] font-semibold uppercase tracking-[.14em] text-zinc-500">
@@ -287,6 +466,8 @@ export default function Timeline({
             {aceso.size} mudança{aceso.size === 1 ? "" : "s"} agora
           </span>
         )}
+        {/* grupos: [adicionar] | [cortar] | [audio] | cursor | [zoom] */}
+        <span className="mx-1 h-5 w-px bg-zinc-800" aria-hidden="true" />
         <IconeBotao icone={Ic.Tesoura}
           dica={v1Travada ? "Trilha de vídeo travada: destrave para cortar"
             : podeDividir ? "Dividir no cursor (S)"
@@ -309,6 +490,14 @@ export default function Timeline({
           className="rounded-r1 border border-zinc-700 bg-zinc-800/70 px-2 py-1
             text-[11px] text-zinc-300 transition hover:bg-zinc-700
             disabled:opacity-30">Fim aqui</button>
+        {aoAdicionarParte && (
+          <button onClick={aoAdicionarParte} data-adicionar-parte
+            title="Divide o vídeo em partes (PARTE 1, PARTE 2...) dentro da mesma edição"
+            className="rounded-r1 border border-pink-800/70 bg-pink-950/30 px-2 py-1
+              text-[11px] text-pink-200 transition hover:bg-pink-900/40">
+            + Parte {Math.max(partesSerie.length, 1) + 1}
+          </button>
+        )}
         {cortes.length > 0 && (
           <button onClick={() => { aoMudarCortes([]); aoSelecionar(null); }} disabled={v1Travada}
             title="Volta o vídeo inteiro, sem cortes"
@@ -371,17 +560,39 @@ export default function Timeline({
             )}
           </div>
         )}
-        <span className="font-mono text-[11px] text-zinc-500">
-          cursor em {tempoAtual.toFixed(2)}s
+        <span className="ml-1 border-l border-zinc-800 pl-2 font-mono text-[11px] text-zinc-500" data-cursor-fonte
+          title="Posição do cursor no vídeo ORIGINAL (tempo da fonte). Os cortes e a régua usam esse tempo; o transporte do player mostra o tempo da saída, já sem os trechos cortados.">
+          cursor (fonte) {tempoAtual.toFixed(2)}s
         </span>
+        {avisoMidia && (
+          <span role="alert" data-aviso-midia className="truncate text-[11px] text-amber-300" title={avisoMidia}>
+            {avisoMidia}
+          </span>
+        )}
         <div className="flex-1" />
-        <IconeBotao icone={Ic.Menos} dica="Menos zoom (-)"
-          onClick={() => setZoom((z) => Math.max(1, z / 1.6))} />
-        <span className="w-10 text-center font-mono text-[11px] text-zinc-500">
-          {zoom.toFixed(1)}x
-        </span>
-        <IconeBotao icone={Ic.Mais} dica="Mais zoom (+)"
-          onClick={() => setZoom((z) => Math.min(40, z * 1.6))} />
+        {/* zoom: Ajustar mostra o video todo; Legivel poe o bloco de legenda
+            mediano em ~70 px. Ctrl + roda tambem aproxima e afasta. */}
+        <div className="flex items-center gap-1 border-l border-zinc-800 pl-2" data-zoom-barra
+          role="group" aria-label="Zoom da timeline">
+          {/* aria-disabled (e nao `disabled`): o botao clicado nao some do foco
+              do teclado; o clique e ignorado e o titulo diz por que */}
+          <button type="button" aria-disabled={noAjuste}
+            onClick={() => { if (!noAjuste) mudarZoom(ZOOM_MIN); }}
+            title={noAjuste ? "Já está mostrando o vídeo inteiro" : "Mostra o vídeo inteiro na largura da timeline"}
+            className={`${BOTAO_ZOOM} ${noAjuste ? DESATIVADO : ""}`}>Ajustar</button>
+          <button type="button" aria-disabled={legivelDesativado}
+            onClick={() => { if (!legivelDesativado) mudarZoom(planoZoom.zoom); }}
+            title={tituloLegivel}
+            className={`${BOTAO_ZOOM} ${legivelDesativado ? DESATIVADO : ""}`}>Legível</button>
+          <IconeBotao icone={Ic.Menos} dica="Menos zoom (-, ou Ctrl + roda)"
+            onClick={() => mudarZoom((z) => proximoZoom(z, -1))} />
+          <span className="w-10 text-center font-mono text-[11px] text-zinc-500"
+            aria-label={`Zoom atual: ${zoom.toFixed(1)} vezes`}>
+            {zoom.toFixed(1)}x
+          </span>
+          <IconeBotao icone={Ic.Mais} dica="Mais zoom (+, ou Ctrl + roda)"
+            onClick={() => mudarZoom((z) => proximoZoom(z, 1))} />
+        </div>
       </div>
 
       {/* Clicar em qualquer ponto move o playhead, nao so na regua de 24px.
@@ -579,7 +790,7 @@ export default function Timeline({
             <Trilha altura={ALTURA.CC}
               className={`${aceso.has("legenda") ? ACESO + " rounded" : ""} ${tr.CC.oculta ? "opacity-40" : ""}`}>
               {blocos.length === 0 && (
-                <span className="pl-2 text-[11px] leading-[26px] text-zinc-600">
+                <span className="pl-2 text-[11px] leading-[42px] text-zinc-600">
                   transcreva para ver os blocos de legenda
                 </span>
               )}
@@ -589,13 +800,18 @@ export default function Timeline({
                   className="absolute top-0 h-full overflow-hidden rounded-sm border
                     border-emerald-400/40 bg-emerald-500/25 px-1 hover:bg-emerald-500/40"
                   style={{ left: emX(b.inicio), width: Math.max(2, emX(b.fim - b.inicio)) }}>
-                  <span className="truncate text-[11px] leading-[24px] text-emerald-100">
+                  {/* ate 2 linhas; so vira reticencias quando o texto nao cabe
+                      (o `truncate` antigo nao funcionava num span: cortava seco) */}
+                  <span className="line-clamp-2 break-words pt-[5px] text-[11px] leading-[17px] text-emerald-100">
                     {b.palavras.map((w) => w.text).join(" ")}
                   </span>
                 </div>
               ))}
             </Trilha>
           </div>
+
+          {/* partes da serie: linhas nos pontos + chips "PARTE n" (so com 2 partes ou mais) */}
+          <FaixaSerie partes={partesSerie} formato={projeto?.serie?.selo?.formato} emX={emX} aoIr={aoMudarTempo} />
 
           {/* playhead */}
           <div className="pointer-events-none absolute top-0 bottom-0 z-30 w-px bg-emerald-400"

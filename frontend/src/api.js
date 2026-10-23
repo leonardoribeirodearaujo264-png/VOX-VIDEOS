@@ -141,6 +141,8 @@ export const api = {
   remotionRemover: () => j("/api/remotion", { method: "DELETE" }),
   cancelarTarefa: (tid) => j(`/api/tarefas/${tid}/cancelar`, { method: "POST" }),
   motionEstados: (id) => j(`/api/projetos/${id}/motion`),
+  // selos da serie (PARTE n / Continua) para a previa: o mesmo WebM do export
+  selos: (id) => j(`/api/projetos/${id}/selos`),
   motionRender: (id, mid, corpo = {}) => j(`/api/projetos/${id}/motion/${mid}/render`, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(corpo),
   }),

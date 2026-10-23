@@ -43,6 +43,8 @@ import grafo  # noqa: E402
 import ia  # noqa: E402
 import ia_edicao  # noqa: E402
 import remotion  # noqa: E402
+import selos  # noqa: E402
+import partes  # noqa: E402
 import layout  # noqa: E402
 import legenda_premium  # noqa: E402
 import locais  # noqa: E402
@@ -451,6 +453,7 @@ def dados_video(path: Path) -> dict:
 
 PROJETO_BASE = {
     "revisao": 0,
+    "serie": {},             # partes do video: {pontos:[tempo da fonte], selo:{formato,continua}}
     "divisoes": [],          # tela dividida (motor/divisao.py): [{id, t0, t1, altura, cor, oy, cenario?}]
     "tela_dividida": {"cor": "0B0B0F", "altura": 0.4, "usa_cenario": False},   # como o modelo divide a tela
     "formato": "9:16",
@@ -1116,7 +1119,7 @@ def cancelar_proxy(pid: str):
 
 
 @app.get("/api/projetos/{pid}/midia/{tipo}")
-def midia(pid: str, tipo: str):
+def midia(pid: str, tipo: str, parte: int | None = None):
     p = ler(pid)
     d = proj_dir(pid)
     cabecalhos = {}
@@ -1134,7 +1137,8 @@ def midia(pid: str, tipo: str):
     elif tipo == "original":
         f = d / "source" / p["video"]["arquivo"]
     elif tipo == "render":
-        f = d / "renders" / "final.mp4"
+        # ?parte=N: o arquivo da parte N (<projeto>-parte-N.mp4); sem ele, o final.mp4
+        f = d / "renders" / (partes.nome_arquivo(com_padroes(p), parte) if parte else "final.mp4")
     else:
         raise HTTPException(404, "tipo invalido")
     if not f.exists():
@@ -1470,6 +1474,47 @@ def trilha_rosto(pid: str, t=None) -> dict | None:
     except rosto.RostoIndisponivel as e:
         logging.getLogger("vox").warning("trilha de rosto indisponivel: %s", e)
         return None
+
+
+def _rosto_ou_nada(pid: str):
+    """A trilha de rosto, ou None se nao der (o selo fica na posicao padrao e a exportacao segue)."""
+    try:
+        return trilha_rosto(pid)
+    except Exception as e:  # noqa: BLE001 - posicionar o selo nunca derruba a exportacao
+        logging.getLogger("vox").warning("selo sem trilha de rosto: %s", e)
+        return None
+
+
+@app.get("/api/projetos/{pid}/selos")
+def selos_da_previa(pid: str):
+    """Os selos da serie (PARTE n / Continua) para a previa do player: o MESMO WebM do
+    export, renderizado pela fila do Remotion (e pelo cache) na primeira vez. A tela pergunta de
+    novo enquanto algum estiver em `fila`/`renderizando`. Janelas pelos cortes do projeto."""
+    p = com_padroes(ler(pid))
+    d = proj_dir(pid)
+    ativos = sorted([float(c["inicio"]), float(c["fim"])] for c in (p.get("cortes") or []) if c.get("ativo", True))
+    if not (p.get("serie") or {}).get("pontos"):
+        return {"selos": [], "rosto_pendente": False}
+    # a trilha de rosto so entra se ja estiver calculada (a tela a pede ao abrir o projeto);
+    # calcular aqui poderia segurar esta resposta por minutos num video longo
+    pronta = cache_rosto(pid).exists()
+    try:
+        itens_ = selos.itens(p, cortes=ativos, rosto=_rosto_ou_nada(pid) if pronta else None)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    licenca = None
+    try:
+        licenca = cofre.chave_remotion()
+    except Exception:  # noqa: BLE001 - sem chave o Remotion renderiza igual
+        pass
+
+    def enfileirar(mid, it, destino):
+        remotion.FILA.enfileirar(pid, mid, "titulo", it["props"], destino, licenca)
+
+    saida = selos.para_previa(itens_, d, pid, nome_do_arquivo=lambda pr: remotion.novo_nome("titulo", pr),
+                              situacao=remotion.FILA.situacao, enfileirar=enfileirar,
+                              disponivel=remotion.disponivel())
+    return {"selos": saida, "rosto_pendente": not pronta}
 
 
 @app.get("/api/projetos/{pid}/rosto")
@@ -1954,7 +1999,14 @@ def exportar(pid: str, opcoes: dict | None = None):
     p = com_padroes(ler(pid))
     src = d / "source" / p["video"]["arquivo"]
     tr = d / "captions" / "transcript.json"
-    saida = d / "renders" / "final.mp4"
+    # "parte": exporta so a parte N da serie como <projeto>-parte-N.mp4 (o final.mp4 nao muda)
+    parte = opcoes.get("parte")
+    if parte is not None:
+        try:
+            parte = partes.validar(p, parte)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+    saida = d / "renders" / (partes.nome_arquivo(p, parte) if parte else "final.mp4")
     saida.parent.mkdir(parents=True, exist_ok=True)
 
     etapas = ETAPAS_EXPORTAR
@@ -1977,7 +2029,7 @@ def exportar(pid: str, opcoes: dict | None = None):
             antes = {}
         if antes.get("chave") == chave and saida.is_file() and not motor.problemas_mp4(saida):
             t.etapa(6, "nada mudou desde a última exportação: usando o vídeo pronto")
-            return {**(antes.get("resultado") or {"arquivo": "final.mp4", "pasta": str(saida.parent)}),
+            return {**(antes.get("resultado") or {"arquivo": saida.name, "pasta": str(saida.parent)}),
                     "reaproveitado": True}
         guardado.unlink(missing_ok=True)
 
@@ -2017,9 +2069,18 @@ def exportar(pid: str, opcoes: dict | None = None):
             blocos = motor.manter(float(q["video"]["duracao"]), trechos,
                                   float(a["silencio_margem"]))
 
+        # exportar so uma parte: o motor recebe apenas os trechos dela e as camadas
+        # que ficam inteiras em outra parte saem da conta. `q_cru` e o projeto de
+        # verdade: o que for gravado daqui para a frente nunca pode ser o filtrado.
+        q_cru, blocos_cheio = q, blocos
+        if parte:
+            blocos = partes.blocos_da_parte(blocos_cheio, q.get("serie"), float(q["video"]["duracao"]), parte)
+            q = partes.so_da_parte(q_cru, blocos)
+
         t.etapa(3, "escrevendo a legenda palavra a palavra")
         ass = motor.ass_do_projeto(q, tr, d / "captions" / "legenda.ass",
-                                   larg, alt, blocos=blocos) if quer_legenda else None
+                                   larg, alt, blocos=blocos,
+                                   na_grade=True) if quer_legenda else None
 
         t.etapa(4, "montando a marca d'água e o tratamento de áudio")
         marca_png = None
@@ -2116,6 +2177,17 @@ def exportar(pid: str, opcoes: dict | None = None):
 
         q["motion"] = _esperar_motion(pid, q, t)
         caminhos_motion, avisos = arquivos_motion(q, d)
+        # selos da serie (PARTE n / Continua): saem da serie e dos trechos mantidos
+        # desta exportacao; nao ficam no project.json. Sem Remotion, avisa e segue.
+        q_grafo = q
+        if (q.get("serie") or {}).get("pontos"):
+            t.etapa(4, "desenhando os selos das partes")
+            selos_prontos, selos_cam, selos_av = selos.preparar(
+                q, d, remotion.renderizar, licenca=cofre.chave_remotion(),
+                cortes=blocos_cheio or [], parte=parte, rosto=_rosto_ou_nada(pid))
+            caminhos_motion.update(selos_cam)
+            avisos = [*avisos, *selos_av]
+            q_grafo = {**q, "motion": [*(q.get("motion") or []), *selos_prontos]}
         for av in avisos:
             t.etapa(4, av)
         # legenda premium: camada do Remotion no lugar do ASS (que o
@@ -2133,7 +2205,7 @@ def exportar(pid: str, opcoes: dict | None = None):
         if q["video"].get("hdr") and not q["video"].get("transferencia"):
             q["video"]["transferencia"] = motor.transferencia(src)   # projeto de antes do campo
         entradas, vf, _compondo = grafo.montar(
-            q, ass, marca_png, blocos, larg, alt, caminho_matte,
+            q_grafo, ass, marca_png, blocos, larg, alt, caminho_matte,
             caminho_fundo, cenas_ok, ganho_cm,
             fontsdir=FONTES_DIR,
             pngs_elementos=pngs_el,
@@ -2146,7 +2218,7 @@ def exportar(pid: str, opcoes: dict | None = None):
             try:
                 q["video"]["audio_inicio"] = dados_video(src).get(
                     "audio_inicio", 0.0)
-                gravar(pid, q)
+                gravar(pid, q_cru)      # `video` e o mesmo dicionario nos dois
             except Exception:
                 q["video"]["audio_inicio"] = 0.0
         af = motor.filtro_audio(
@@ -2231,13 +2303,26 @@ def exportar(pid: str, opcoes: dict | None = None):
         if not info["largura"] or info["duracao"] < 0.3:
             raise RuntimeError("o arquivo final saiu inválido")
         motor.exigir_mp4_compativel(saida)
+        # a duracao planejada: os quadros que o select mantem, no fps da fonte
+        # (sem corte, a duracao da fonte). Fora da tolerancia vira aviso escrito.
+        fps_plano = float(q["video"].get("fps") or 30)
+        dur_plano = float(q["video"]["duracao"])
+        esperado_s = (tempo.duracao_saida_em_quadros(blocos, dur_plano, fps_plano) / fps_plano
+                      if blocos else dur_plano)
+        conferencia = motor.conferir_duracao_saida(saida, esperado_s, fps_plano)
+        for c in conferencia:
+            print("[exportar] conferencia: %s" % c, file=sys.stderr, flush=True)
         q = com_padroes(ler(pid))
-        q["etapas"]["render"] = True
-        q["ultimo_render"] = {"arquivo": "final.mp4", **info,
-                              "encoder": escolhido,
-                              "em": datetime.now().isoformat(timespec="seconds")}
+        feito = {"arquivo": saida.name, **info, "encoder": escolhido,
+                 "em": datetime.now().isoformat(timespec="seconds")}
+        if parte:
+            # uma parte nao e "o render do projeto": final.mp4 e etapas.render ficam como estao
+            q["ultimo_render_partes"] = {**(q.get("ultimo_render_partes") or {}), str(parte): feito}
+        else:
+            q["etapas"]["render"] = True
+            q["ultimo_render"] = feito
         gravar(pid, q)
-        if q.get("modo_mao"):
+        if q.get("modo_mao") and not parte:
             # versao a mao: o render vira o final.mp4 da versao salva
             # (CONTRATO-VERSAO-MAO.md). Falhar aqui nao desfaz a exportacao.
             try:
@@ -2248,12 +2333,15 @@ def exportar(pid: str, opcoes: dict | None = None):
                     agente_versao_mao.ligar_render(d, saida)
             except Exception as e:  # noqa: BLE001 -- o arquivo exportado ja esta pronto
                 avisos.append("a versão à mão não recebeu o render: %s" % e)
-        r = {"arquivo": "final.mp4", **info, "encoder": escolhido,
-             "pasta": str(saida.parent), "avisos": avisos}
+        r = {"arquivo": saida.name, **info, "encoder": escolhido,
+             "pasta": str(saida.parent), "avisos": avisos, "conferencia": conferencia}
         if opcoes.get("_versao"):
             r["versao"] = opcoes["_versao"]
-        if not avisos:
+        if parte:
+            r["parte"] = parte
+        if not avisos and not conferencia:
             # so guarda para reaproveitar quando saiu completo (sem motion faltando)
+            # e conferido: arquivo com ressalva nao e devolvido "na hora" da proxima vez
             guardado.write_text(json.dumps({"chave": chave, "resultado": r}, ensure_ascii=False), encoding="utf-8")
         return r
 
@@ -2262,7 +2350,7 @@ def exportar(pid: str, opcoes: dict | None = None):
 
 # o que NAO muda o video exportado (contadores, estado de tela, cache)
 _EXPORT_IGNORAR = {"revisao", "atualizado_em", "criado_em", "etapas", "proxy", "preview", "transcricao",
-                   "ultimo_render", "nome", "id", "analise", "galeria"}
+                   "ultimo_render", "ultimo_render_partes", "nome", "id", "analise", "galeria"}
 _MOTION_VOLATIL = {"estado", "progresso", "render_s", "erro", "fila_em", "situacao"}
 
 
@@ -2275,7 +2363,7 @@ def _chave_exportacao(q: dict, d: Path, src: Path, tr: Path, opcoes: dict) -> st
     limpo = {k: v for k, v in q.items() if k not in _EXPORT_IGNORAR}
     limpo["motion"] = [{k: v for k, v in m.items() if k not in _MOTION_VOLATIL}
                        for m in (q.get("motion") or []) if isinstance(m, dict)]
-    limpo["_opcoes"] = {k: v for k, v in (opcoes or {}).items() if k in ("qualidade", "fps", "hardware", "_versao")}
+    limpo["_opcoes"] = {k: v for k, v in (opcoes or {}).items() if k in ("qualidade", "fps", "hardware", "_versao", "parte")}
     h.update(json.dumps(limpo, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8"))
     arquivos = [src, tr]
     if (d / "midia").is_dir():
@@ -3946,6 +4034,12 @@ def salvar_como(pid: str, corpo: dict | None = None):
         if not re.fullmatch(r"v\d{1,4}", versao):
             raise HTTPException(400, "versão inválida")
         origem = agente_trabalho.pasta(proj_dir(_pid_agente(pid))) / "versoes" / versao / "final.mp4"
+    elif corpo.get("parte") is not None:
+        try:
+            n = partes.validar(com_padroes(ler(pid)), corpo["parte"])
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        origem = proj_dir(pid) / "renders" / partes.nome_arquivo(com_padroes(ler(pid)), n)
     else:
         origem = proj_dir(pid) / "renders" / "final.mp4"
     if not origem.is_file():

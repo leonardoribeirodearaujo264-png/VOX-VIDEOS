@@ -194,3 +194,45 @@ def test_export_nao_mede_silencio_quando_ja_ha_corte():
     antes = "\n".join(c[:c.index("motor.silencios(")].splitlines()[-3:])
     assert "elif" in antes, (
         "o silencio e medido mesmo quando os cortes vao mandar")
+
+
+# ------------------------------------------- legenda na grade de quadros ----
+def test_exportacao_poe_os_cortes_na_grade_de_quadros_como_o_select(tmp_path):
+    """O video e cortado por NUMERO DE QUADRO (tempo.select_por_quadro), que
+    arredonda cada borda para um quadro. A legenda era remapeada com a borda
+    crua (ate meio quadro de erro por corte, acumulando nos videos longos).
+    `na_grade=True` faz o ASS usar as mesmas bordas que o select."""
+    import motor
+    fps = 30.0
+    fora_da_grade = [[0.013, 2.027], [5.021, 8.011]]          # 1/3 de quadro fora
+    p = projeto()
+    p["video"]["fps"] = fps
+
+    cru = tempos_do_ass(motor.ass_do_projeto(
+        p, transcript(tmp_path), tmp_path / "cru.ass", blocos=fora_da_grade))
+    grade = tempos_do_ass(motor.ass_do_projeto(
+        p, transcript(tmp_path), tmp_path / "grade.ass", blocos=fora_da_grade, na_grade=True))
+    esperado = tempos_do_ass(motor.ass_do_projeto(
+        p, transcript(tmp_path), tmp_path / "ref.ass",
+        blocos=tempo.tempos_mantidos(fora_da_grade, DUR, fps)))
+
+    assert grade == esperado                                   # = o que o select entrega
+    assert grade != cru                                        # e a correcao muda alguma coisa
+
+
+def test_na_grade_sem_fps_do_video_usa_30_como_o_grafo(tmp_path):
+    """grafo.py usa `v.get("fps") or 30` para o select: a legenda tem de
+    usar o mesmo padrao, senao as duas regras divergem."""
+    import motor
+    p = projeto()                                              # sem fps
+    fora = [[0.013, 2.027], [5.021, 8.011]]
+    a = tempos_do_ass(motor.ass_do_projeto(p, transcript(tmp_path), tmp_path / "a.ass",
+                                           blocos=fora, na_grade=True))
+    p["video"]["fps"] = 30
+    b = tempos_do_ass(motor.ass_do_projeto(p, transcript(tmp_path), tmp_path / "b.ass",
+                                           blocos=fora, na_grade=True))
+    assert a == b
+
+
+def test_a_rota_de_exportar_pede_a_legenda_na_grade():
+    assert "na_grade=True" in _corpo_export()

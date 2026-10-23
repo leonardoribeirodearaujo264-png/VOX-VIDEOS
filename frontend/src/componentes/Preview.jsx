@@ -23,6 +23,7 @@ import { deveRecarregar } from "./AvisoPreparando.jsx";
 import LegendasPremium from "./LegendasPremium.jsx";
 import { FPS_PADRAO } from "../legendaPremium.js";
 import { api } from "../api.js";
+import { selosNaTela, tempoNoSelo } from "../previaDosSelos.js";
 
 const FORMATOS = { "9:16": 9 / 16, "16:9": 16 / 9, "1:1": 1 };
 
@@ -32,7 +33,7 @@ export default function Preview({
   projeto, preset, palavras, urlVideo, aoMudarPreset, aoMudarMarca,
   selecao, aoSelecionar, tempoAtual, aoMudarTempo, tocando, aoTocar,
   fundo, cenas, marca, aoEstadoRecorte, aoTranscrever,
-  elementos, elEspiado, aoMudarElemento, aoApagarSelecao, elementos3d, motion,
+  elementos, elEspiado, aoMudarElemento, aoApagarSelecao, elementos3d, motion, selos,
   aoMudar3d, aoMudarMotion, rosto, mostrarRosto, aoMostrarRosto,
   qualidade, aoMudarQualidade, refazendo, infoProxy, mudo, aoSoltar,
   prontoAte = null, semVideo = "gerando pré-visualização…",
@@ -123,8 +124,14 @@ export default function Preview({
     const el = palco.current;
     if (!el) return;
     const medir = () => {
-      const { width, height } = el.getBoundingClientRect();
-      if (!width || !height) return;
+      const r = el.getBoundingClientRect();
+      // O que cabe e a area de DENTRO do padding: medindo a caixa inteira o
+      // video saia 24 px mais alto que o espaco (medido: 446 num palco de 422
+      // uteis) e os 12 px de baixo ficavam escondidos sob o transporte.
+      const cs = getComputedStyle(el);
+      const width = r.width - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+      const height = r.height - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0);
+      if (!(width > 0) || !(height > 0)) return;
       let a = height, l = a * razao;
       if (l > width) { l = width; a = l / razao; }
       if (zoom !== "auto") { const f = parseFloat(zoom); l *= f; a *= f; }
@@ -435,38 +442,9 @@ export default function Preview({
 
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-[#0b0b0d]">
-      {/* barra superior */}
-      <div className="flex shrink-0 items-center gap-2 border-b border-zinc-800 px-3 py-1.5">
-        <Selecao valor={formato} aoMudar={() => { }} opcoes={[{ v: formato, r: formato }]} />
-        <Selecao valor={zoom} aoMudar={setZoom}
-          opcoes={[{ v: "auto", r: "Ajustar" }, { v: "0.5", r: "50%" },
-          { v: "0.75", r: "75%" }, { v: "1", r: "100%" }]} />
-        {/* A copia de edicao e o que o player mostra -- o controle fica aqui,
-            ao lado do video, para ficar claro que e isto que muda a imagem na
-            tela, e nao a qualidade do arquivo exportado. */}
-        <Selecao valor={qualidade || "alta"} aoMudar={aoMudarQualidade}
-          opcoes={[{ v: "rapida", r: "Prévia: leve" },
-          { v: "equilibrada", r: "Prévia: equilibrada" },
-          { v: "alta", r: "Prévia: alta" }]} />
-        <button onClick={aoMostrarRosto} title={rosto ? "mostrar/esconder a caixa do rosto detectado" : "trilha de rosto ainda não calculada"}
-          className={`rounded px-1.5 py-0.5 text-[11px] ${mostrarRosto ? "bg-sky-500/30 text-sky-200" : "text-zinc-500 hover:text-zinc-300"}`}>
-          rosto{rosto ? "" : " ?"}
-        </button>
-        {refazendo && (
-          <span className="text-[11px] text-emerald-400">refazendo…</span>
-        )}
-        {infoProxy?.largura && !refazendo && (
-          <span className="font-mono text-[11px] text-zinc-600"
-            title="Resolução da cópia de edição. A exportação usa o arquivo original.">
-            {infoProxy.largura}×{infoProxy.altura}
-          </span>
-        )}
-        <div className="flex-1" />
-        <IconeBotao icone={Ic.Alvo} dica="Área segura" ativo={areaSegura}
-          onClick={() => setAreaSegura((v) => !v)} />
-        <IconeBotao icone={Ic.Grade} dica="Grade" ativo={grade}
-          onClick={() => setGrade((v) => !v)} />
-      </div>
+      {/* A barra de cima (zoom, previa, rosto, area segura, grade) foi para a
+          mesma linha do transporte, la embaixo: ganha ~45 px de altura para o
+          video. */}
 
       {/* palco */}
       <div ref={palco} className="relative grid min-h-0 flex-1 place-items-center overflow-hidden p-3"
@@ -653,6 +631,14 @@ export default function Preview({
             );
           })}
 
+          {/* Selos da serie (PARTE n / Continua): o mesmo WebM que a exportacao compoe. So
+              aparecem; nao se arrastam nem se selecionam (a posicao e automatica). */}
+          {selosNaTela(selos, tempoAtual).map((s) => (
+            <div key={s.id} data-selo-previa={s.id} style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
+              <VideoMotion url={s.url} t={tempoNoSelo(s, tempoAtual, projeto?.cortes, projeto?.video?.duracao || 0)} tocando={tocando} />
+            </div>
+          ))}
+
           {/* Elementos 3D: o poster (quadro do `parado` com o texto na face),
               no lugar e no tamanho em que o ffmpeg compoe os .webm. */}
           {(elementos3d || []).map((el) => {
@@ -796,8 +782,40 @@ export default function Preview({
             style={{ left: `${Math.min(100, Math.max(0, tempoAtual / dur * 100))}%` }} />
         </div>
       )}
-      {/* transporte */}
-      <div className="flex shrink-0 items-center justify-center gap-2 border-t border-zinc-800 px-3 py-2">
+      {/* transporte + controles do player numa linha so: [exibicao] [transporte] [guias].
+          Em janela estreita a linha quebra (os grupos das pontas descem), como antes. */}
+      <div className="flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 border-t border-zinc-800 px-3 py-2"
+        data-barra-player>
+      <div className="order-1 mr-auto flex min-w-0 items-center gap-2" data-exibicao>
+        {/* O formato de saida se escolhe na Midia e em Propriedades. Aqui havia
+            um seletor com UMA opcao que nao fazia nada (controle falso). */}
+        {/* "100%" era igual a "Ajustar" (as duas multiplicam o tamanho que cabe
+            por 1): so ficam as opcoes que mudam o tamanho de verdade. */}
+        <Selecao valor={zoom} aoMudar={setZoom}
+          opcoes={[{ v: "auto", r: "Ajustar à tela" }, { v: "0.75", r: "75% do ajuste" },
+          { v: "0.5", r: "50% do ajuste" }]} />
+        {/* A copia de edicao e o que o player mostra -- o controle fica aqui,
+            ao lado do video, para ficar claro que e isto que muda a imagem na
+            tela, e nao a qualidade do arquivo exportado. */}
+        <Selecao valor={qualidade || "alta"} aoMudar={aoMudarQualidade}
+          opcoes={[{ v: "rapida", r: "Prévia: leve" },
+          { v: "equilibrada", r: "Prévia: equilibrada" },
+          { v: "alta", r: "Prévia: alta" }]} />
+        <button onClick={aoMostrarRosto} title={rosto ? "mostrar/esconder a caixa do rosto detectado" : "trilha de rosto ainda não calculada"}
+          className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] ${mostrarRosto ? "bg-sky-500/30 text-sky-200" : "text-zinc-500 hover:text-zinc-300"}`}>
+          rosto{rosto ? "" : " ?"}
+        </button>
+        {refazendo && (
+          <span className="shrink-0 text-[11px] text-emerald-400">refazendo…</span>
+        )}
+        {infoProxy?.largura && !refazendo && (
+          <span className="truncate font-mono text-[11px] text-zinc-600"
+            title="Resolução da cópia de edição. A exportação usa o arquivo original.">
+            {infoProxy.largura}×{infoProxy.altura}
+          </span>
+        )}
+      </div>
+      <div className="order-2 flex items-center justify-center gap-2" data-transporte>
         <IconeBotao icone={Ic.Inicio} dica="Início" onClick={() => aoMudarTempo(0)} />
         <IconeBotao icone={Ic.Antes} dica="Frame anterior (←)" onClick={() => passoFrame(-1)} />
         <button onClick={() => aoTocar(!tocando)} title="Reproduzir (Espaço)"
@@ -818,6 +836,13 @@ export default function Preview({
             {" "}/ {tempo(T.duracaoSaida(cortes, dur), true, fps)}
           </span>
         </span>
+      </div>
+      <div className="order-3 ml-auto flex items-center gap-1" data-guias>
+        <IconeBotao icone={Ic.Alvo} dica="Área segura" ativo={areaSegura}
+          onClick={() => setAreaSegura((v) => !v)} />
+        <IconeBotao icone={Ic.Grade} dica="Grade" ativo={grade}
+          onClick={() => setGrade((v) => !v)} />
+      </div>
       </div>
     </section>
   );

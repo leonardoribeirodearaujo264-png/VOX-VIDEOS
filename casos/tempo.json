@@ -608,5 +608,257 @@
         7
       ]
     ]
-  }
+  },
+  "recortes": [
+    {
+      "_nota": "recortar(cortes, duracao, ini, fim): os trechos MANTIDOS que caem dentro de [ini, fim], em tempo da FONTE, sem mudar o que o corte ja decidiu. E o que uma parte da serie exporta. Valores calculados a mao."
+    },
+    {
+      "nome": "sem cortes: o recorte e o proprio intervalo",
+      "duracao": 35.36,
+      "cortes": [],
+      "ini": 14.31,
+      "fim": 35.36,
+      "esperado": [
+        [
+          14.31,
+          35.36
+        ]
+      ]
+    },
+    {
+      "nome": "parte 1 de um video cortado em tres trechos",
+      "duracao": 35.36,
+      "cortes": [
+        [
+          0.0,
+          10.0
+        ],
+        [
+          14.0,
+          25.0
+        ],
+        [
+          28.0,
+          35.36
+        ]
+      ],
+      "ini": 0.0,
+      "fim": 14.31,
+      "esperado": [
+        [
+          0.0,
+          10.0
+        ],
+        [
+          14.0,
+          14.31
+        ]
+      ]
+    },
+    {
+      "nome": "parte 2: o ponto cai dentro de um trecho",
+      "duracao": 35.36,
+      "cortes": [
+        [
+          0.0,
+          10.0
+        ],
+        [
+          14.0,
+          25.0
+        ],
+        [
+          28.0,
+          35.36
+        ]
+      ],
+      "ini": 14.31,
+      "fim": 35.36,
+      "esperado": [
+        [
+          14.31,
+          25.0
+        ],
+        [
+          28.0,
+          35.36
+        ]
+      ]
+    },
+    {
+      "nome": "ponto no buraco: a parte comeca no proximo trecho",
+      "duracao": 35.36,
+      "cortes": [
+        [
+          0.0,
+          10.0
+        ],
+        [
+          14.0,
+          25.0
+        ],
+        [
+          28.0,
+          35.36
+        ]
+      ],
+      "ini": 26.5,
+      "fim": 35.36,
+      "esperado": [
+        [
+          28.0,
+          35.36
+        ]
+      ]
+    },
+    {
+      "nome": "fim no buraco: termina no trecho anterior",
+      "duracao": 35.36,
+      "cortes": [
+        [
+          0.0,
+          10.0
+        ],
+        [
+          14.0,
+          25.0
+        ],
+        [
+          28.0,
+          35.36
+        ]
+      ],
+      "ini": 0.0,
+      "fim": 12.0,
+      "esperado": [
+        [
+          0.0,
+          10.0
+        ]
+      ]
+    },
+    {
+      "nome": "intervalo todo dentro de um buraco: nenhum trecho",
+      "duracao": 35.36,
+      "cortes": [
+        [
+          0.0,
+          10.0
+        ],
+        [
+          14.0,
+          25.0
+        ],
+        [
+          28.0,
+          35.36
+        ]
+      ],
+      "ini": 11.0,
+      "fim": 13.0,
+      "esperado": []
+    },
+    {
+      "nome": "intervalo vazio",
+      "duracao": 35.36,
+      "cortes": [
+        [
+          0.0,
+          10.0
+        ],
+        [
+          14.0,
+          25.0
+        ],
+        [
+          28.0,
+          35.36
+        ]
+      ],
+      "ini": 20.0,
+      "fim": 20.0,
+      "esperado": []
+    },
+    {
+      "nome": "intervalo invertido",
+      "duracao": 35.36,
+      "cortes": [
+        [
+          0.0,
+          10.0
+        ],
+        [
+          14.0,
+          25.0
+        ],
+        [
+          28.0,
+          35.36
+        ]
+      ],
+      "ini": 20.0,
+      "fim": 10.0,
+      "esperado": []
+    },
+    {
+      "nome": "intervalo maior que o video; trecho inativo nao conta",
+      "duracao": 35.36,
+      "cortes": [
+        {
+          "inicio": 0.0,
+          "fim": 10.0,
+          "ativo": true
+        },
+        {
+          "inicio": 14.0,
+          "fim": 25.0,
+          "ativo": false
+        }
+      ],
+      "ini": -5.0,
+      "fim": 100.0,
+      "esperado": [
+        [
+          0.0,
+          10.0
+        ]
+      ]
+    },
+    {
+      "nome": "sobra menor que o EPS nao conta",
+      "duracao": 35.36,
+      "cortes": [
+        [
+          0.0,
+          10.0
+        ]
+      ],
+      "ini": 9.9995,
+      "fim": 20.0,
+      "esperado": []
+    },
+    {
+      "nome": "cortes sobrepostos viram um so antes de recortar",
+      "duracao": 35.36,
+      "cortes": [
+        [
+          0.0,
+          10.0
+        ],
+        [
+          8.0,
+          20.0
+        ]
+      ],
+      "ini": 5.0,
+      "fim": 15.0,
+      "esperado": [
+        [
+          5.0,
+          15.0
+        ]
+      ]
+    }
+  ]
 }

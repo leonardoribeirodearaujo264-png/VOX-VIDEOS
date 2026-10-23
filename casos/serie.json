@@ -1,0 +1,180 @@
+{
+  "_nota": "Casos de partesDaSerie: frontend/src/serie.js e backend/selos.py leem este arquivo (paridade). Cada parte: [n, ini, fim, saida].",
+  "partes": [
+    {
+      "nome": "sem serie",
+      "serie": null,
+      "cortes": [],
+      "dur": 35.36,
+      "partes": [
+        [
+          1,
+          0.0,
+          35.36,
+          35.36
+        ]
+      ]
+    },
+    {
+      "nome": "um ponto, sem cortes",
+      "serie": {
+        "pontos": [
+          14.3
+        ]
+      },
+      "cortes": [],
+      "dur": 35.36,
+      "partes": [
+        [
+          1,
+          0.0,
+          14.3,
+          14.3
+        ],
+        [
+          2,
+          14.3,
+          35.36,
+          21.06
+        ]
+      ]
+    },
+    {
+      "nome": "dois pontos fora de ordem e repetidos",
+      "serie": {
+        "pontos": [
+          28.6667,
+          14.3,
+          14.3
+        ]
+      },
+      "cortes": [],
+      "dur": 35.36,
+      "partes": [
+        [
+          1,
+          0.0,
+          14.3,
+          14.3
+        ],
+        [
+          2,
+          14.3,
+          28.6667,
+          14.3667
+        ],
+        [
+          3,
+          28.6667,
+          35.36,
+          6.6933
+        ]
+      ]
+    },
+    {
+      "nome": "cortes dentro das partes",
+      "serie": {
+        "pontos": [
+          22.8
+        ]
+      },
+      "cortes": [
+        [
+          0,
+          10
+        ],
+        [
+          14,
+          35.36
+        ]
+      ],
+      "dur": 35.36,
+      "partes": [
+        [
+          1,
+          0.0,
+          22.8,
+          18.8
+        ],
+        [
+          2,
+          22.8,
+          35.36,
+          12.56
+        ]
+      ]
+    },
+    {
+      "nome": "ponto fora do video e ponto na borda",
+      "serie": {
+        "pontos": [
+          0,
+          99,
+          35.36,
+          10
+        ]
+      },
+      "cortes": [],
+      "dur": 35.36,
+      "partes": [
+        [
+          1,
+          0.0,
+          10.0,
+          10.0
+        ],
+        [
+          2,
+          10.0,
+          35.36,
+          25.36
+        ]
+      ]
+    },
+    {
+      "nome": "parte inteira cortada",
+      "serie": {
+        "pontos": [
+          20
+        ]
+      },
+      "cortes": [
+        [
+          0,
+          10
+        ]
+      ],
+      "dur": 35.36,
+      "partes": [
+        [
+          1,
+          0.0,
+          20.0,
+          10.0
+        ],
+        [
+          2,
+          20.0,
+          35.36,
+          0.0
+        ]
+      ]
+    },
+    {
+      "nome": "pontos que nao sao lista",
+      "serie": {
+        "pontos": "14.3"
+      },
+      "cortes": [],
+      "dur": 35.36,
+      "partes": [
+        [
+          1,
+          0.0,
+          35.36,
+          35.36
+        ]
+      ]
+    }
+  ]
+}

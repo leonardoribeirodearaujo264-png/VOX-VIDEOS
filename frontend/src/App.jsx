@@ -32,6 +32,12 @@ import BibliotecaMotion, { useCatalogoMotion } from "./componentes/BibliotecaMot
 import GavetaIA from "./componentes/GavetaIA.jsx";
 import { BarraModoMao, BarraVersoes, PlayerVersao, TimelineVersao, prepararModoMao, sairDoModoMao } from "./componentes/VersaoIA.jsx";
 import PainelPropriedades from "./componentes/PainelPropriedades.jsx";
+import Apresentacao from "./componentes/Apresentacao.jsx";
+import DialogoParte from "./componentes/DialogoParte.jsx";
+import { exportarPartes, foiCancelada } from "./loteDePartes.js";
+import { avisoDosSelos, proximaConsulta } from "./previaDosSelos.js";
+import { partesDaSerie } from "./serie.js";
+import { resumirProjeto } from "./resumoProjeto.js";
 import { caixaLegenda, encaixar as encaixarCamada, uniao as uniaoRosto } from "./arranjo.js";
 import { ModalExportar, ModalProgresso, escolherExportacao } from "./componentes/ModalExportar.jsx";
 import { AvisoProjetoAntigo } from "./componentes/AvisoProjetoAntigo.jsx";
@@ -414,6 +420,9 @@ export default function App() {
     historico.current = { pilha: [JSON.stringify(p)], pos: 0 };
     sincronizarHistorico();
     setSujo(false);
+    // as palavras do projeto ANTERIOR nao podem servir ao novo enquanto a
+    // transcricao dele nao chega (a timeline mede o zoom pelos blocos de legenda)
+    setPalavras([]);
     api.transcricao(id).then((t) => setPalavras(t.words || [])).catch(() => setPalavras([]));
     api.versoes(id).then(setVersoes).catch(() => setVersoes([]));
     setRosto(null);
@@ -534,6 +543,35 @@ export default function App() {
     url: m.arquivo && m.estado === "ok" ? api.arquivo(projeto.id, "midia", m.arquivo) : null,
   })), [projeto?.motion, projeto?.id]);
 
+  // selos da serie (PARTE n / Continua) na previa: o servidor devolve o estado de cada WebM (o
+  // mesmo que a exportacao compoe) e a tela pergunta de novo enquanto algum renderiza. So
+  // pergunta com o projeto salvo: o servidor calcula pelo que esta no disco.
+  const [selosPrevia, setSelosPrevia] = useState([]);
+  const chaveSelos = JSON.stringify([projeto?.id, projeto?.serie, (projeto?.cortes || []).map((c) => [c.inicio, c.fim, c.ativo])]);
+  useEffect(() => {
+    const id = projeto?.id;
+    if (!id || !projeto?.serie?.pontos?.length) { setSelosPrevia([]); return undefined; }
+    if (sujo || salvando) return undefined;
+    let vivo = true, timer = null, tentativasRosto = 0;
+    const buscar = async () => {
+      try {
+        const d = await api.selos(id);
+        if (!vivo) return;
+        setSelosPrevia(d.selos || []);
+        const espera = proximaConsulta(d, tentativasRosto);
+        if (d.rosto_pendente) tentativasRosto += 1;
+        if (espera) timer = setTimeout(buscar, espera);
+      } catch { /* sem o selo na previa: a exportacao nao depende disto */ }
+    };
+    timer = setTimeout(buscar, 300);
+    return () => { vivo = false; clearTimeout(timer); };
+  }, [chaveSelos, sujo, salvando]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const selosVivos = useMemo(() => selosPrevia.map((s) => ({
+    ...s, url: s.arquivo ? api.arquivo(projeto?.id, "midia", s.arquivo) : null,
+  })), [selosPrevia, projeto?.id]);
+  const avisoSelos = avisoDosSelos(selosPrevia);
+  useEffect(() => { if (avisoSelos) avisar(avisoSelos, "erro"); }, [avisoSelos, avisar]);
+
   // Enquanto houver motion na fila ou renderizando, pergunta ao backend a
   // cada 2 s e atualiza SO o campo `motion` -- sem historico e sem salvar,
   // porque quem gravou o resultado foi a fila, no disco.
@@ -631,18 +669,37 @@ export default function App() {
     finally { setOcupado(null); }
   }, [projeto, avisar]);
 
+  // "Cancelar" da tela de progresso: para a tarefa que roda agora e impede o lote de seguir
+  const exportacaoCancelada = useRef(false);
+  const cancelarExportacao = useCallback(async (t) => {
+    exportacaoCancelada.current = true;
+    try { if (t?.id) await api.cancelarTarefa(t.id); } catch { /* ja terminou: o lote ainda para */ }
+  }, []);
+
   const exportar = useCallback(async (opc) => {
     if (sujo) await gravar(projeto);
+    exportacaoCancelada.current = false;
     setModal("progresso");
     // a exportação segue a seleção: versão tocando na barra -> o vídeo dela;
     // sem versão (editor ou modo à mão) -> a exportação normal do editor
     const escolha = escolherExportacao({ versaoIA, modoMao: projeto.modo_mao });
     try {
-      const t0 = escolha.tipo === "versao"
-        ? await api.exportarVersao(projeto.id, escolha.versao, opc)
-        : await api.exportar(projeto.id, opc);
-      const t = await acompanhar(t0.id, setTarefa, 400);
-      setTarefa(t);
+      let t;
+      if (opc?.parte === "todas" && escolha.tipo !== "versao") {
+        // um arquivo por parte, uma exportação depois da outra
+        const { parte: _todas, ...resto } = opc;
+        const numeros = partesDaSerie({ serie: projeto.serie, cortes: projeto.cortes || [], dur: projeto.video?.duracao || 0 }).map((p) => p.n);
+        t = await exportarPartes({
+          exportar: (o) => api.exportar(projeto.id, o), acompanhar: (id, aoAtualizar) => acompanhar(id, aoAtualizar, 400),
+          numeros, opcoes: resto, aoAtualizar: setTarefa, cancelado: () => exportacaoCancelada.current,
+        });
+      } else {
+        const t0 = escolha.tipo === "versao"
+          ? await api.exportarVersao(projeto.id, escolha.versao, opc)
+          : await api.exportar(projeto.id, opc);
+        t = await acompanhar(t0.id, setTarefa, 400);
+      }
+      setTarefa(foiCancelada(t) && t.estado !== "cancelada" ? { ...t, estado: "cancelada" } : t);
       if (t.estado === "ok") {
         aplicarProjeto(await api.projeto(projeto.id));
         // no modo à mão a exportação liga o final.mp4 à versão à mão: a
@@ -902,17 +959,31 @@ export default function App() {
       excluir: excluirSelecionado,
       excluirSelecionado,
       ripple: () => idSel && aplicar(Cortes.ripple(cortes, dur, idSel)),
-      definirInicio: () => aplicar(Cortes.definirInicio(cortes, dur, tempoAtual)),
-      definirFim: () => aplicar(Cortes.definirFim(cortes, dur, tempoAtual)),
+      // `null` = nada sobraria: o botao nao pode ficar mudo, a pessoa precisa
+      // saber por que o clique nao fez nada
+      definirInicio: () => {
+        const r = Cortes.definirInicio(cortes, dur, tempoAtual);
+        if (!r) avisar("Não há trecho mantido depois do cursor: mova o cursor para dentro de um trecho para cortar o início aqui.", "erro");
+        else aplicar(r);
+      },
+      definirFim: () => {
+        const r = Cortes.definirFim(cortes, dur, tempoAtual);
+        if (!r) avisar("Não há trecho mantido antes do cursor: mova o cursor para dentro de um trecho para cortar o fim aqui.", "erro");
+        else aplicar(r);
+      },
     };
   }, [projeto?.video?.duracao, projeto?.cortes, projeto?.elementos, projeto?.elementos3d, projeto?.motion,
-      selecao, tempoAtual, mudar]);
+      selecao, tempoAtual, mudar, avisar]);
+
+  // resumo para o painel da direita quando nada esta selecionado
+  const resumo = useMemo(() => (projeto ? resumirProjeto({ projeto, palavras }) : null), [projeto, palavras]);
 
   // ----------------------------------------------------------- atalhos ----
   useEffect(() => {
     const k = (e) => {
       // regra firme: com o foco num campo de texto, NENHUM atalho dispara
       if (digitando(e)) return;
+      if (modal === "apresentacao" || modal === "parte") return;   // nenhum atalho de edição por baixo destas telas
       const ctrl = e.ctrlKey || e.metaKey;
       if (ctrl && e.key.toLowerCase() === "s") { e.preventDefault(); gravar(projeto); return; }
       if (ctrl && e.key.toLowerCase() === "z") {
@@ -923,6 +994,7 @@ export default function App() {
       if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault(); ops.excluir();
       }
+      if (e.key.toLowerCase() === "v" && !ctrl && !modal) { e.preventDefault(); setModal("apresentacao"); return; }
       if (e.key.toLowerCase() === "s" && !ctrl) { e.preventDefault(); ops.dividir(); }
       if (e.key.toLowerCase() === "i" && !ctrl) { e.preventDefault(); ops.definirInicio(); }
       if (e.key.toLowerCase() === "o" && !ctrl) { e.preventDefault(); ops.definirFim(); }
@@ -942,7 +1014,7 @@ export default function App() {
     };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
-  }, [projeto, gravar, andarHistorico, ops]);
+  }, [projeto, gravar, andarHistorico, ops, modal]);
   const camadaSelecionadaRef = useRef(false);
   useEffect(() => {
     camadaSelecionadaRef.current = !!selecao && /^(elemento:|3d:|motion:|marca$|legenda$)/.test(selecao);
@@ -1088,6 +1160,7 @@ export default function App() {
   const fecharProjeto = useCallback(() => {
     setTocando(false); setSelecao(null); setGaveta(null); setBiblioteca(null);
     setProjeto(null);
+    setPalavras([]);
     recarregarLista();
   }, [recarregarLista]);
 
@@ -1257,6 +1330,7 @@ export default function App() {
         saude, projeto, sujo, salvando, navegavel, andarHistorico, configIA,
         aoSalvar: () => gravar(projeto),
         aoExportar: () => setModal("exportar"),
+        aoApresentar: () => setModal("apresentacao"),
         aoConfigurar: () => setModal("config"),
         aoRenomear: renomear,
         atualizacao,
@@ -1493,6 +1567,7 @@ export default function App() {
                       elementos={elOcultos ? [] : (projeto.elementos || [])} elEspiado={elEspiado}
                       elementos3d={elOcultos ? [] : tresDVivos}
                       motion={elOcultos ? [] : motionVivo}
+                      selos={selosVivos}
                       aoMudar3d={mudar3d} aoMudarMotion={mudarMotion}
                       rosto={rosto} mostrarRosto={mostrarRosto} aoMostrarRosto={() => setMostrarRosto((v) => !v)}
                       aoMudarElemento={mudarElemento}
@@ -1523,7 +1598,8 @@ export default function App() {
                       aoDuplicar={camadaSel && camadaSel.tipo !== "marca" && camadaSel.tipo !== "legenda" ? duplicarCamadaSel : null}
                       formato={projeto.formato || "9:16"} formatos={caps?.formatos}
                       aoFormato={(f) => { mudar({ formato: f }); avisar(`formato ${f}`); }}
-                      aoAbrirBiblioteca={setBiblioteca} />
+                      aoAbrirBiblioteca={setBiblioteca}
+                      resumo={resumo} aoTranscrever={transcrever} transcrevendo={ocupado === "transcrever"} bloqueado={!!ocupado} />
                   </aside>
                 )}
               </div>
@@ -1541,6 +1617,7 @@ export default function App() {
                   selecao={selecao} aoSelecionar={setSelecao} ops={ops}
                   api={api} trilhas={trilhasVivas} aoMudarTrilhas={(t) => mudar({ trilhas: t })}
                   aoMudarAudio={(patch) => mudar(patch)}
+                  aoAdicionarParte={() => { setTocando(false); setModal("parte"); }}
                   aoSoltar={soltarItem}
                   aoMais={(t) => { setTempoAtual(t); setBiblioteca("motion"); }}
                   menu={{
@@ -1610,6 +1687,13 @@ export default function App() {
             aoAtivacao={(a) => { setModal(null); setAtivacao(a); }} />
         </div>
       )}
+      {modal === "parte" && projeto && (
+        <DialogoParte projeto={projeto} palavras={palavras} tempoAtual={tempoAtual}
+          aoAplicar={(serie) => mudar({ serie })} aoFechar={() => setModal(null)} />
+      )}
+      {modal === "apresentacao" && projeto && (
+        <Apresentacao projeto={projeto} resumo={resumo} aoFechar={() => setModal(null)} />
+      )}
       {modal === "exportar" && (
         <ModalExportar projeto={projeto} capacidades={caps} versao={versaoIA}
           duracaoVersao={versoesIA.find((v) => v.versao === versaoIA)?.duracao ?? edicaoIA?.duracao_saida}
@@ -1633,6 +1717,7 @@ export default function App() {
       {modal === "progresso" && (
         <ModalProgresso tarefa={tarefa} projeto={projeto} versao={versaoIA}
           aoFechar={() => { setModal(null); setTarefa(null); }}
+          aoCancelar={cancelarExportacao}
           aoAbrirPasta={() => api.abrirPasta(projeto.id)}
           aoNova={() => { setModal("exportar"); setTarefa(null); }} />
       )}
@@ -1703,7 +1788,7 @@ function funde(dst, src) {
 }
 
 export function Cabecalho({ saude, projeto, sujo, salvando, navegavel, andarHistorico,
-  configIA, aoSalvar, aoExportar, aoConfigurar, aoRenomear, atualizacao, gaveta, aoGaveta }) {
+  configIA, aoSalvar, aoExportar, aoApresentar, aoConfigurar, aoRenomear, atualizacao, gaveta, aoGaveta }) {
   const [editandoNome, setEditandoNome] = useState(false);
   const [nome, setNome] = useState("");
   const confirmar = () => {
@@ -1774,6 +1859,7 @@ export function Cabecalho({ saude, projeto, sujo, salvando, navegavel, andarHist
         <Ic.Faisca t={13} />
         Editar com IA
       </button>
+      <IconeBotao icone={Ic.Olho} dica="Apresentar ao cliente (V)" onClick={aoApresentar} disabled={!projeto} />
       <Botao variante="forte" icone={Ic.Exportar} onClick={aoExportar}
         disabled={!projeto} dica="Gera o MP4 final">Exportar</Botao>
       <IconeBotao icone={Ic.Engrenagem}

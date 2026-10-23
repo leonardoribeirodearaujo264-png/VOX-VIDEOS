@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 import * as Ic from "../icones.jsx";
 import { Botao, Linha, Selecao } from "../ui.jsx";
 import * as T from "../tempo.js";
+import { partesDaSerie, rotuloDaParte } from "../serie.js";
+import { formatarDuracao } from "../resumoProjeto.js";
+import { rotuloDoLote } from "../loteDePartes.js";
 
 /** O que o botão "Exportar" gera: a versão escolhida na barra de versões
  *  (vira o vídeo dela) ou, sem versão tocando, o editor -- que no modo à mão
@@ -14,6 +17,8 @@ export function escolherExportacao({ versaoIA, modoMao } = {}) {
 /** A linha "Exportado: …" do vídeo pronto. */
 export function rotuloExportado(resultado, projeto) {
   if (resultado?.versao) return `Exportado: ${resultado.versao}`;
+  if (resultado?.lote) return `Exportado: ${projeto?.nome || "projeto"}, ${resultado.lote.length} partes`;
+  if (resultado?.parte) return `Exportado: ${projeto?.nome || "projeto"}, ${rotuloDaParte(resultado.parte, resultado.parte).toLowerCase()}`;
   if (projeto?.modo_mao) return "Exportado: edição à mão";
   return `Exportado: ${projeto?.nome || "projeto"}`;
 }
@@ -23,6 +28,7 @@ export function urlExportado(resultado, projeto, selo = 0) {
   if (resultado?.versao) {
     return `/api/projetos/${projeto.id}/agente/arquivo/versoes/${encodeURIComponent(resultado.versao)}/final.mp4?t=${selo}`;
   }
+  if (resultado?.parte) return `/api/projetos/${projeto.id}/midia/render?parte=${resultado.parte}&t=${selo}`;
   return `/api/projetos/${projeto.id}/midia/render?t=${selo}`;
 }
 
@@ -77,6 +83,7 @@ export function tituloExportando(versao, projeto) {
 export function nomeArquivoExportado(resultado, projeto) {
   const limpar = (t) => String(t || "").replace(/[\\/:*?"<>|]+/g, "").replace(/\s+/g, " ").trim();
   const base = limpar(projeto?.nome) || "video";
+  if (resultado?.parte) return `${base}-parte-${resultado.parte}.mp4`;
   const versao = limpar(resultado?.versao) || (projeto?.modo_mao ? "edicao-a-mao" : "final");
   return `${base}-${versao}.mp4`;
 }
@@ -112,10 +119,10 @@ export async function salvarComo(url, nome, janela = globalThis.window) {
 /** "Salvar como..." de verdade: o VOX abre a janela "Salvar como" do Windows
  *  e copia o vídeo para onde a pessoa escolher. Na janela do VOX o download
  *  do navegador não existe -- o botão antigo não fazia nada (13/10/2026). */
-export async function salvarNoComputador(pid, versao, nome, buscar = globalThis.fetch) {
+export async function salvarNoComputador(pid, versao, nome, buscar = globalThis.fetch, parte = null) {
   const r = await buscar(`/api/projetos/${pid}/salvar-como`, {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ versao: versao || null, nome }),
+    body: JSON.stringify({ versao: versao || null, nome, ...(parte ? { parte } : {}) }),
   });
   if (!r.ok) throw new Error("não foi possível salvar");
   const d = await r.json();
@@ -129,10 +136,19 @@ export function ModalExportar({ projeto, capacidades, versao, duracaoVersao, aoF
   const fpsSalvo = String(projeto?.render?.fps || "");
   const [fps, setFps] = useState(opcFps.some((o) => o.v === fpsSalvo) ? fpsSalvo : opcFps[0].v);
 
+  // so o editor (nao uma versao da IA) exporta por partes
+  const partes = versao ? [] : partesDaSerie({ serie: projeto?.serie, cortes: projeto?.cortes || [], dur: projeto?.video?.duracao || 0 });
+  const temPartes = partes.length > 1;
+  const [parte, setParte] = useState("");           // "" = o video inteiro
+
   const dim = { "9:16": "1080 × 1920", "16:9": "1920 × 1080", "1:1": "1080 × 1080" };
   const duracao = versao
     ? Number(duracaoVersao) || 0
-    : T.duracaoSaida(projeto?.cortes || [], projeto?.video?.duracao || 0) || projeto?.video?.duracao || 0;
+    : temPartes && parte === "todas"
+      ? partes.reduce((s, p) => s + (p.saida || 0), 0)
+      : temPartes && parte
+        ? partes[Number(parte) - 1]?.saida || 0
+        : T.duracaoSaida(projeto?.cortes || [], projeto?.video?.duracao || 0) || projeto?.video?.duracao || 0;
 
   return (
     <Fundo aoFechar={aoFechar}>
@@ -144,6 +160,25 @@ export function ModalExportar({ projeto, capacidades, versao, duracaoVersao, aoF
         <p className="mb-3 text-[12px] text-zinc-400" data-exportar-o-que>
           {versao ? `Vai exportar a ${versao}` : projeto?.modo_mao ? "Vai exportar a edição à mão" : "Vai exportar o editor"}
         </p>
+        {temPartes && (
+          <fieldset className="mb-3" data-exportar-partes>
+            <legend className="mb-1 text-[11px] text-zinc-500">O que gerar</legend>
+            <div role="radiogroup" className="flex flex-wrap gap-1.5">
+              {[{ v: "", r: "Vídeo inteiro" }, { v: "todas", r: `Todas as partes (${partes.length} arquivos)` }, ...partes.map((p) => ({ v: String(p.n), r: `${rotuloDaParte(p.n, partes.length)} · ${formatarDuracao(p.saida)}` }))].map((o) => (
+                <button key={o.v} type="button" role="radio" aria-checked={parte === o.v} onClick={() => setParte(o.v)}
+                  className={`rounded-full border px-3 py-1 text-[11px] transition ${parte === o.v
+                    ? "border-emerald-500 bg-emerald-500/15 text-emerald-200"
+                    : "border-zinc-700 text-zinc-300 hover:bg-zinc-800"}`}>{o.r}</button>
+              ))}
+            </div>
+            {parte === "todas" && (
+              <p className="mt-1 text-[11px] text-zinc-500" data-exportar-todas>Gera um arquivo por parte ({partes.map((p) => `parte-${p.n}`).join(", ")}), um depois do outro. O vídeo inteiro não muda.</p>
+            )}
+            {parte && parte !== "todas" && (
+              <p className="mt-1 text-[11px] text-zinc-500">Gera só esta parte, em um arquivo próprio (parte-{parte}). O vídeo inteiro não muda.</p>
+            )}
+          </fieldset>
+        )}
         <div className="space-y-3">
           <Linha rotulo="Resolução">
             <span className="font-mono text-[11px] text-zinc-300">
@@ -174,7 +209,9 @@ export function ModalExportar({ projeto, capacidades, versao, duracaoVersao, aoF
         <Botao variante="forte" icone={Ic.Exportar}
           onClick={() => aoExportar({
             qualidade, hardware: projeto?.render?.hardware || "auto", fps: fps ? parseInt(fps, 10) : null,
-          })}>FINALIZAR E GERAR VÍDEO</Botao>
+            ...(temPartes && parte ? { parte: parte === "todas" ? "todas" : Number(parte) } : {}),
+          })}>{temPartes && parte === "todas" ? "GERAR TODAS AS PARTES"
+            : temPartes && parte ? `GERAR ${rotuloDaParte(Number(parte), Number(parte))}` : "FINALIZAR E GERAR VÍDEO"}</Botao>
       </div>
     </Fundo>
   );
@@ -208,7 +245,7 @@ export function textoContador(tarefa, agora) {
   return partes.join(" · ");
 }
 
-export function ModalProgresso({ tarefa, projeto, versao, aoFechar, aoAbrirPasta, aoNova }) {
+export function ModalProgresso({ tarefa, projeto, versao, aoFechar, aoAbrirPasta, aoNova, aoCancelar }) {
   // o anti-cache e fixado quando o render termina: calculado no corpo do
   // render, mudaria a cada repintura e o <video> recarregaria sem parar
   const [selo, setSelo] = useState(0);
@@ -216,7 +253,9 @@ export function ModalProgresso({ tarefa, projeto, versao, aoFechar, aoAbrirPasta
     if (tarefa?.estado === "ok") setSelo(Date.now());
   }, [tarefa?.estado]);
   const pronto = tarefa?.estado === "ok";
+  const cancelada = tarefa?.estado === "cancelada";
   const erro = tarefa?.estado === "erro";
+  const [cancelando, setCancelando] = useState(false);
   const pct = Math.round((tarefa?.progresso || 0) * 100);
   const [agora, setAgora] = useState(() => Date.now() / 1000);
   const rodando = tarefa?.estado === "rodando";
@@ -234,27 +273,44 @@ export function ModalProgresso({ tarefa, projeto, versao, aoFechar, aoAbrirPasta
   const salvar = async () => {
     setSalvando(true); setErroSalvar(null); setSalvoEm(null);
     try {
-      const r = await salvarNoComputador(projeto.id, tarefa?.resultado?.versao, nomeArquivo);
+      const r = await salvarNoComputador(projeto.id, tarefa?.resultado?.versao, nomeArquivo, undefined, tarefa?.resultado?.parte);
       if (r.caminho) setSalvoEm(r.caminho);
     } catch { setErroSalvar("Não foi possível salvar o vídeo. Tente de novo ou use \"Abrir pasta\"."); }
     finally { setSalvando(false); }
   };
 
   return (
-    <Fundo aoFechar={pronto || erro ? aoFechar : null}>
+    <Fundo aoFechar={pronto || erro || cancelada ? aoFechar : null}>
       <h2 className="mb-4 shrink-0 text-[13px] font-semibold tracking-wide text-zinc-100">
-        {erro ? "NÃO FOI POSSÍVEL GERAR" : pronto ? "VÍDEO PRONTO" : "PREPARANDO SEU VÍDEO"}
+        {cancelada ? "EXPORTAÇÃO CANCELADA" : erro ? "NÃO FOI POSSÍVEL GERAR" : pronto ? "VÍDEO PRONTO" : "PREPARANDO SEU VÍDEO"}
       </h2>
-      {!pronto && !erro && (
+      {!pronto && !erro && !cancelada && (
         <p className="-mt-2 mb-3 text-[12px] font-medium text-emerald-300" data-titulo-exportar>
           {tituloExportando(versao || tarefa?.resultado?.versao, projeto)}
+          {tarefa?.lote ? ` · ${rotuloDoLote(tarefa.lote)}` : ""}
         </p>
       )}
 
       {/* o meio rola se precisar; o rodapé com os botões fica sempre à vista */}
       <div className="min-h-0 flex-1 overflow-y-auto" data-corpo-exportar>
         {/* pronto, as etapas (todas ok) só tomariam o lugar do vídeo */}
-        {!pronto && (
+        {cancelada && (
+          <div data-cancelada>
+            <p className="text-[12px] text-zinc-300">{tarefa?.mensagem || "A exportação foi cancelada."}</p>
+            <p className="mt-1 text-[11px] text-zinc-500">O arquivo que estava sendo gerado foi apagado.</p>
+            {!!tarefa?.lote?.feitos?.length && (
+              <div className="mt-3" data-lote-feitas>
+                <p className="mb-1 text-[11px] text-emerald-300">Já estavam prontas (ficam na pasta de renders):</p>
+                <ul className="space-y-1">
+                  {tarefa.lote.feitos.map((f) => (
+                    <li key={f.parte} className="truncate font-mono text-[11px] text-zinc-400" title={f.arquivo}>{f.arquivo}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
+        {!pronto && !cancelada && (
           <ul className="space-y-1.5">
             {(tarefa?.etapas || []).map((e, i) => (
               <li key={i} className="flex items-center gap-2 text-[11px]">
@@ -276,7 +332,7 @@ export function ModalProgresso({ tarefa, projeto, versao, aoFechar, aoAbrirPasta
           </ul>
         )}
 
-        {!pronto && !erro && (
+        {!pronto && !erro && !cancelada && (
           <div className="mt-4">
             <div className="h-1.5 overflow-hidden rounded-full bg-zinc-800">
               <div className="h-full rounded-full bg-emerald-400 transition-all duration-300"
@@ -291,13 +347,30 @@ export function ModalProgresso({ tarefa, projeto, versao, aoFechar, aoAbrirPasta
           </div>
         )}
 
+        {erro && !!tarefa?.lote?.feitos?.length && (
+          <p className="mt-3 text-[11px] text-emerald-300" data-lote-feitas>
+            Já saíram: {tarefa.lote.feitos.map((f) => `parte ${f.parte}`).join(", ")} (ficam na pasta de renders).
+          </p>
+        )}
         {erro && (
           <pre className="mt-3 max-h-40 overflow-auto whitespace-pre-wrap rounded-md
             border border-red-500/30 bg-red-500/5 p-2.5 text-[11px] leading-relaxed
             text-red-300">{tarefa.erro}</pre>
         )}
 
-        {pronto && (
+        {pronto && tarefa.resultado?.lote && (
+          <>
+            <p className="mb-2 text-[12px] font-medium text-emerald-300" data-exportado>
+              {rotuloExportado(tarefa.resultado, projeto)}
+            </p>
+            <ul className="space-y-2" data-lote-pronto>
+              {tarefa.resultado.lote.map((r) => (
+                <LinhaDoLote key={r.parte} resultado={r} projeto={projeto} />
+              ))}
+            </ul>
+          </>
+        )}
+        {pronto && !tarefa.resultado?.lote && (
           <>
             <p className="mb-2 text-[12px] font-medium text-emerald-300" data-exportado>
               {rotuloExportado(tarefa.resultado, projeto)}
@@ -336,6 +409,17 @@ export function ModalProgresso({ tarefa, projeto, versao, aoFechar, aoAbrirPasta
                 ))}
               </div>
             )}
+            {!!tarefa.resultado?.conferencia?.length && (
+              <div className="mt-2 rounded-lg border border-amber-900/60 bg-amber-950/30 p-2 text-left" data-conferencia role="alert">
+                <p className="text-[11px] font-semibold text-amber-300">
+                  O arquivo saiu, mas a conferência achou {tarefa.resultado.conferencia.length === 1 ? "uma diferença" : `${tarefa.resultado.conferencia.length} diferenças`}:
+                </p>
+                {tarefa.resultado.conferencia.map((c, k) => (
+                  <p key={k} className="text-[11px] text-amber-200/90">• {c}</p>
+                ))}
+                <p className="mt-1 text-[11px] text-amber-200/70">Assista o vídeo antes de enviar. Se o problema se repetir, exporte de novo.</p>
+              </div>
+            )}
           </>
         )}
       </div>
@@ -345,20 +429,61 @@ export function ModalProgresso({ tarefa, projeto, versao, aoFechar, aoAbrirPasta
           <Botao variante="fantasma" icone={Ic.Pasta} onClick={aoAbrirPasta}>
             Abrir pasta
           </Botao>
-          <Botao variante="fantasma" onClick={salvar} disabled={salvando} data-salvar-como>
-            {salvando ? "Escolha onde salvar…" : "Salvar como..."}
-          </Botao>
+          {!tarefa.resultado?.lote && (
+            <Botao variante="fantasma" onClick={salvar} disabled={salvando} data-salvar-como>
+              {salvando ? "Escolha onde salvar…" : "Salvar como..."}
+            </Botao>
+          )}
           <Botao variante="normal" onClick={aoNova}>Nova versão</Botao>
           <Botao variante="forte" onClick={aoFechar}>Concluir</Botao>
         </div>
       )}
 
-      {erro && (
-        <div className="sticky bottom-0 mt-4 flex shrink-0 justify-end bg-zinc-900" data-rodape-exportar>
+      {(erro || cancelada) && (
+        <div className="sticky bottom-0 mt-4 flex shrink-0 justify-end gap-2 bg-zinc-900" data-rodape-exportar>
+          {cancelada && !!tarefa?.lote?.feitos?.length && (
+            <Botao variante="fantasma" icone={Ic.Pasta} onClick={aoAbrirPasta}>Abrir pasta</Botao>
+          )}
           <Botao variante="normal" onClick={aoFechar}>Fechar</Botao>
         </div>
       )}
+
+      {/* so enquanto roda: para a tarefa (e o lote, se houver) e apaga o arquivo pela metade */}
+      {!pronto && !erro && !cancelada && aoCancelar && (
+        <div className="sticky bottom-0 mt-4 flex shrink-0 justify-end bg-zinc-900" data-rodape-cancelar>
+          <Botao variante="fantasma" disabled={cancelando}
+            onClick={() => { setCancelando(true); aoCancelar(tarefa); }}>
+            {cancelando ? "Cancelando…" : tarefa?.lote ? "Cancelar o lote" : "Cancelar"}
+          </Botao>
+        </div>
+      )}
     </Fundo>
+  );
+}
+
+/** Uma parte pronta na lista do lote: nome, duração e "Salvar como" do arquivo dela. */
+function LinhaDoLote({ resultado, projeto }) {
+  const [estado, setEstado] = useState({ salvando: false, caminho: null, erro: null });
+  const salvar = async () => {
+    setEstado({ salvando: true, caminho: null, erro: null });
+    try {
+      const r = await salvarNoComputador(projeto.id, null, nomeArquivoExportado(resultado, projeto), undefined, resultado.parte);
+      setEstado({ salvando: false, caminho: r.caminho || null, erro: null });
+    } catch {
+      setEstado({ salvando: false, caminho: null, erro: "Não foi possível salvar. Tente de novo ou use \"Abrir pasta\"." });
+    }
+  };
+  return (
+    <li className="rounded-lg border border-zinc-800 bg-zinc-950/40 p-2" data-parte-pronta={resultado.parte}>
+      <div className="flex items-center gap-2">
+        <span className="min-w-0 flex-1 truncate text-[12px] text-zinc-200" title={resultado.arquivo}>{resultado.arquivo}</span>
+        <span className="shrink-0 font-mono text-[11px] text-zinc-500">{resultado.duracao}s · {resultado.tamanho_mb} MB</span>
+        <Botao variante="fantasma" onClick={salvar} disabled={estado.salvando}>{estado.salvando ? "Escolha onde salvar…" : "Salvar como..."}</Botao>
+      </div>
+      {estado.caminho && <p className="mt-1 break-all text-[11px] text-emerald-300">Salvo em {estado.caminho}</p>}
+      {estado.erro && <p className="mt-1 text-[11px] text-red-300">{estado.erro}</p>}
+      {!!resultado.avisos?.length && resultado.avisos.map((a, k) => <p key={k} className="mt-1 text-[11px] text-amber-200/90">• {a}</p>)}
+    </li>
   );
 }
 
