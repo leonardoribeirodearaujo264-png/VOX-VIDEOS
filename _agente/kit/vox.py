@@ -19,6 +19,10 @@ VOX_TRABALHO). Caminhos relativos sao relativos a ela.
     vox quadro VIDEO T [-o previas/x.jpg]      um quadro, para olhar
     vox quadros VIDEO "T1,T2,..." [-o previas/folha.jpg]  folha de quadros
     vox rosto [--de S --ate S]      onde esta o rosto (caixa em fracao da tela)
+    vox divisao --de S --ate S [--altura 0.40] [--pessoa cima]
+                                    tela dividida: onde fica a faixa do elemento, o centro e o tamanho maximo do
+                                    card, onde a legenda cai e onde o rosto fica. A pessoa fica EMBAIXO;
+                                    --pessoa cima so quando a pessoa pedir
     vox estilos                     estilos de legenda disponiveis
     vox modelos [NOME]              guias de estilo (cores, fontes, ritmo); com NOME, o guia inteiro
     vox motions                     catalogo de motion graphics do Remotion
@@ -269,6 +273,49 @@ def c_rosto(a):
                                     "esquerda), uniao do rosto no trecho com 4% de margem. Depois de cortar/enquadrar "
                                     "para 9:16 o rosto fica no mesmo lugar relativo. Nada de texto ou card aqui."},
                      ensure_ascii=False))
+
+
+def c_divisao(a):
+    """Onde cada coisa fica numa tela dividida de `--de` a `--ate` (tempo da fonte). Nao grava nada."""
+    import divisao as D
+    import rosto
+    pj = projeto()
+    dur = float(pj["duracao"])
+    if a.de is None or a.ate is None or not (0.0 <= a.de < a.ate <= dur + 1e-6):
+        raise Erro("informe --de e --ate dentro do video (0 a %.2f s)" % dur)
+    altura = 0.40 if a.altura is None else float(a.altura)
+    if not (D.ALTURA_MIN - 1e-9 <= altura <= D.ALTURA_MAX + 1e-9):
+        raise Erro("--altura entre %.2f e %.2f (fracao da tela ocupada pela faixa do elemento)" % (D.ALTURA_MIN, D.ALTURA_MAX))
+    pes = "cima" if a.pessoa == "cima" else None
+    larg, alt = int(pj.get("largura") or 1080), int(pj.get("altura") or 1920)
+    try:
+        tr = rosto.trilha(fonte(), larg, alt, dur, cache=TRABALHO / "entrada" / "rosto.json")
+    except rosto.RostoIndisponivel:
+        tr = None
+    r = rosto.uniao(tr, a.de, a.ate, margem=0.04) if tr else None
+    enq = D.enquadramento(altura, r, pes)
+    bx, by, bw, bh = D.caixa_elemento(altura, pes)
+    cx, cy = D.centro_elemento(altura, pes)
+    ypct = D.y_pct_legenda(altura, r, enq, pes)
+    saida = {
+        "de": a.de, "ate": a.ate, "altura": altura, "pessoa": "cima" if pes else "baixo",
+        "faixa_do_elemento": [round(by - D.FOLGA_ELEMENTO, 4), round(by + bh + D.FOLGA_ELEMENTO, 4)] if not pes else
+                             [round(1.0 - altura, 4), 1.0],
+        "caixa_do_card": [bx, by, bw, bh],
+        "centro_do_card": {"x": cx, "y": cy},
+        "altura_maxima_do_card": bh,
+        "legenda_y_pct": ypct,
+        "legenda_sob_o_card": bool(pes and abs(ypct - D.LEGENDA_SOB_O_CARD * 100.0) < 1e-6),
+        "rosto_na_tela": D.rosto_na_tela(r, altura, enq, pes) if r else None,
+        "rosto_suposto": r is None,
+        "edicao_json": {"divisoes": [{"t0": a.de, "t1": a.ate, "altura": altura, **({"pessoa": "cima"} if pes else {})}]},
+        "explicacao": "tudo em fracao da tela de SAIDA. Renderize o card com props x,y = centro_do_card e com altura "
+                      "ate altura_maxima_do_card; o `vox montar` recusa card fora da faixa. A pessoa foi "
+                      "reenquadrada na outra faixa e a legenda comum vai para legenda_y_pct sozinha."
+                      + (" Rosto grande: a legenda desce para baixo do card (area que a interface do app cobre)."
+                         if pes and abs(ypct - D.LEGENDA_SOB_O_CARD * 100.0) < 1e-6 else ""),
+    }
+    print(json.dumps(saida, ensure_ascii=False))
 
 
 def c_estilos(a):
@@ -713,6 +760,8 @@ def main(argv=None) -> int:
     s = sp.add_parser("quadro"); s.add_argument("video"); s.add_argument("t", type=float); s.add_argument("-o", "--saida")
     s = sp.add_parser("quadros"); s.add_argument("video"); s.add_argument("tempos"); s.add_argument("-o", "--saida")
     s = sp.add_parser("rosto"); s.add_argument("--de", type=float); s.add_argument("--ate", type=float)
+    s = sp.add_parser("divisao"); s.add_argument("--de", type=float); s.add_argument("--ate", type=float)
+    s.add_argument("--altura", type=float); s.add_argument("--pessoa", choices=["baixo", "cima"], default="baixo")
     sp.add_parser("estilos"); sp.add_parser("motions"); sp.add_parser("cenarios")
     s = sp.add_parser("modelos"); s.add_argument("nome", nargs="?")
     s = sp.add_parser("cenario"); s.add_argument("id")

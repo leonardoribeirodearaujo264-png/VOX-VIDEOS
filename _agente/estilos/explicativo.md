@@ -23,7 +23,7 @@ Passos numerados: título com kicker PASSO 1, 2, 3 em caixa, checklist que acend
 - `transicao`: {"direcao": "esquerda", "efeito": "slide"}
 
 ## Quando o card nao cabe acima da cabeca
-- o modelo usava tela dividida (faixa #0B2A3A, 42% da altura). No kit: reduza o card, use a variante lateral, ou ponha o card de tela cheia por 2-3 s.
+- o modelo usava tela dividida (faixa #0B2A3A, 42% da altura). No kit: reduza o card, use a variante lateral, ponha o card de tela cheia por 2-3 s, ou use a TELA DIVIDIDA (`divisoes` no edicao.json e `vox divisao`: a pessoa fica embaixo).
 
 ## Regras do modelo
 Passos numerados: no início de cada passo um título 'mascara' em caixa com kicker 'PASSO 1', 'PASSO 2'… (ou um 'checklist' que acende item a item quando a fala for lista); 'contador' em vidro para números e prazos; destaque 'seta' apontando o termo técnico na legenda; 'card_noticia' manchete quando citar uma fonte; transição 'slide' entre passos; 1 elemento novo a cada 4-5 s, nunca dois textos ao mesmo tempo. Nunca ícones simples. Nada em cima do rosto: o que nao cabe acima da cabeca vai para a tela dividida; 'atras' so para uma palavra gigante.

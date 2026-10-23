@@ -64,7 +64,8 @@ def guia(nome: str, m: dict) -> str:
     if td:
         L += ["## Quando o card nao cabe acima da cabeca",
               "- o modelo usava tela dividida (faixa %s, %d%% da altura). No kit: reduza o card, "
-              "use a variante lateral, ou ponha o card de tela cheia por 2-3 s." % (_cor(td.get("cor")),
+              "use a variante lateral, ponha o card de tela cheia por 2-3 s, ou use a TELA DIVIDIDA (`divisoes` no "
+              "edicao.json e `vox divisao`: a pessoa fica embaixo)." % (_cor(td.get("cor")),
                                                                                    int(100 * float(td.get("altura") or 0.4))),
               ""]
     if m.get("regras"):

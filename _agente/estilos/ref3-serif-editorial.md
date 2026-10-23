@@ -22,7 +22,7 @@ Referência 3: ritmo muito rápido, frase-chave em serif itálica caixa alta com
 - `transicao`: {"efeito": "flash"}
 
 ## Quando o card nao cabe acima da cabeca
-- o modelo usava tela dividida (faixa #F2EDE4, 45% da altura). No kit: reduza o card, use a variante lateral, ou ponha o card de tela cheia por 2-3 s.
+- o modelo usava tela dividida (faixa #F2EDE4, 45% da altura). No kit: reduza o card, use a variante lateral, ponha o card de tela cheia por 2-3 s, ou use a TELA DIVIDIDA (`divisoes` no edicao.json e `vox divisao`: a pessoa fica embaixo).
 
 ## Regras do modelo
 Ritmo muito rápido: algo novo a cada 1,2-2 s; a frase-chave de cada trecho vai em título 'serif' (Instrument Serif itálica, CAIXA ALTA, kicker curto quando fizer sentido) em y 0,85; legenda pequena com destaque por peso (já vem do estilo); destaque 'risco' laranja na palavra que a fala nega ou corrige; cartões creme ('card_noticia' manchete) para fontes; 'checklist' creme para listas; transição 'flash' nos cortes. Nunca ícones simples. Nada em cima do rosto: o que nao cabe acima da cabeca vai para a tela dividida; 'atras' so para uma palavra gigante.

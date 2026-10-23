@@ -125,7 +125,7 @@ Classifique cada ponto:
 Nunca invente fato visual. Se a fala diz "o documento tinha três assinaturas",
 não gere um documento com três assinaturas: isso fabrica prova.
 
-Sem B-roll disponível, os substitutos honestos são texto, ícone, gráfico,
+Sem B-roll disponível, os substitutos honestos são texto, gráfico animado (nunca ícone solto de contorno),
 destaque, movimento e composição.
 
 Cobertura máxima de B-roll: ~20% em jurídico, ~35% nos outros. Passar disso e o

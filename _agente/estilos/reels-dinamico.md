@@ -22,7 +22,7 @@ Gancho em Bebas Neue palavra por palavra nos 3 primeiros segundos, legenda pop d
 - `transicao`: {"efeito": "zoom_blur"}
 
 ## Quando o card nao cabe acima da cabeca
-- o modelo usava tela dividida (faixa #0A0A0A, 38% da altura). No kit: reduza o card, use a variante lateral, ou ponha o card de tela cheia por 2-3 s.
+- o modelo usava tela dividida (faixa #0A0A0A, 38% da altura). No kit: reduza o card, use a variante lateral, ponha o card de tela cheia por 2-3 s, ou use a TELA DIVIDIDA (`divisoes` no edicao.json e `vox divisao`: a pessoa fica embaixo).
 
 ## Regras do modelo
 Gancho nos 3 primeiros segundos: título 'palavra' (Bebas Neue, palavra por palavra) com a frase forte; legenda de 2-3 palavras com pop; zoom em trecho (1.15) em cada frase de ênfase; um 'juridico' (balança, martelo, documento, código, calendário com a data) a cada 3-4 s no tempo da palavra, entrada pop; destaque 'circulo' em números e valores; transição 'zoom_blur' nos cortes; cortes agressivos (silêncios ≥ 0,3 s). Nunca ícones simples. Nada em cima do rosto: o que nao cabe acima da cabeca vai para a tela dividida; 'atras' so para uma palavra gigante.

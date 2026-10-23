@@ -22,7 +22,7 @@ Manchetes reais em cartão de vidro URGENTE, título URGENTE nos 2,5 s iniciais,
 - `transicao`: {"efeito": "flash"}
 
 ## Quando o card nao cabe acima da cabeca
-- o modelo usava tela dividida (faixa #14141A, 40% da altura). No kit: reduza o card, use a variante lateral, ou ponha o card de tela cheia por 2-3 s.
+- o modelo usava tela dividida (faixa #14141A, 40% da altura). No kit: reduza o card, use a variante lateral, ponha o card de tela cheia por 2-3 s, ou use a TELA DIVIDIDA (`divisoes` no edicao.json e `vox divisao`: a pessoa fica embaixo).
 
 ## Regras do modelo
 Manchetes REAIS com fonte conferida (cartao_manchete, que vira card_noticia 'urgente') nas falas sobre o fato; título URGENTE nos primeiros 2,5 s (já entra com o modelo); títulos curtos em Anton caixa alta com a palavra forte entre *asteriscos*; destaque 'sublinhado' vermelho numa palavra da legenda em cada frase-chave; transição 'flash' nos cortes fortes; zoom em trecho (1.12) nas palavras fortes; ritmo acelerado: algo novo a cada 3-4 s; 'juridico' (martelo/balança) só quando a fala citar lei, juiz ou tribunal. Nunca ícones simples. Nada em cima do rosto: o que nao cabe acima da cabeca vai para a tela dividida; 'atras' so para uma palavra gigante.

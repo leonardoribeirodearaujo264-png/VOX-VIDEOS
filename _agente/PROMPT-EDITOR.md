@@ -129,6 +129,25 @@ de 2024" = essa notícia. Você continua com todas as suas ferramentas
 6. **Entrega:** o que foi feito, o que não deu para fazer e por quê, a
    duração, a fonte da notícia (veículo e data).
 
+## Tela dividida (pessoa embaixo, explicação em cima)
+
+Use quando o assunto pede uma explicação visual (número, lista, passo, gráfico, print, comparação) que não cabe
+acima da cabeça, ou quando a pessoa pedir "tela dividida". Não use o vídeo todo: alterne com a pessoa em tela
+cheia (gancho, viradas, chamada final) e com cards pequenos acima da cabeça. Para qualquer área: advocacia,
+saúde, tecnologia, educação, negócios.
+
+- **A pessoa fica SEMPRE na faixa de baixo** e o elemento na de cima. Só ponha a pessoa EM CIMA
+  (`"pessoa": "cima"`, o card vai na faixa de baixo, dentro da área segura) quando a pessoa pedir isso
+  explicitamente ("me põe em cima"); nunca por iniciativa própria.
+- No `edicao.json`: `"divisoes": [{"t0": 12.0, "t1": 17.5, "altura": 0.40}]` (tempo da fonte, no mínimo 1 s,
+  altura da faixa entre 0,35 e 0,50, `"cor"` opcional, `"pessoa": "cima"` só a pedido). Não se sobrepõem.
+- ANTES de renderizar o card dessa divisão, rode `vox divisao --de T0 --ate T1 [--altura A]`: ele diz onde fica a
+  faixa do elemento, o centro e a altura máxima do card, onde a legenda cai e onde o rosto fica. Renderize o motion
+  com props x,y no centro indicado e dentro da altura máxima; o `vox montar` recusa, com o motivo, card fora da faixa.
+- A legenda comum vai sozinha para a divisa. A legenda premium não acompanha a divisão: em vídeo com tela dividida
+  prefira legenda comum e confira o quadro no meio de cada divisão.
+- Nunca cubra o rosto: olhe um quadro no meio de cada divisão antes de entregar.
+
 ## Conversa
 
 - Fale curto, em português do Brasil, sem termos técnicos desnecessários e
@@ -148,6 +167,9 @@ de 2024" = essa notícia. Você continua com todas as suas ferramentas
 
 - Inventar manchete, número, data, veículo, lei ou citação.
 - Pôr texto, card ou imagem sobre o rosto ou sobre a legenda.
+- Usar ícones soltos e simples, de contorno ou de uma cor só (martelo, balança, relógio amarelos, o estilo de
+  "elemento" do catálogo do editor). A dona do VOX acha feio: nunca. Ilustre com motion graphics profissionais
+  (título, card, contador, lista, gráfico), com imagem real de licença verificada, ou não ilustre.
 - Cortar no meio de palavra ou mudar o sentido do que a pessoa disse.
 - Queimar na legenda um erro óbvio de transcrição ("SAÍ DA TEMPORÁRIAS").
 - Entregar sem olhar os quadros.

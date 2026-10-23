@@ -27,6 +27,8 @@ Formato do edicao.json (tempos SEMPRE da fonte, como na transcricao):
                   "trechos": [{"t0": 12.0, "t1": 14.0, "intensidade": 1.12}]},
       "audio":   {"normalizar": true, "reduzir_ruido": false, "melhorar_voz": true},
       "marca":   {"arroba": "@perfil", "pos": "sup-esq"},                 # opcional
+      "divisoes": [{"t0": 12.0, "t1": 17.5, "altura": 0.40,              # tela dividida (tempo da FONTE, >= 1 s):
+                    "cor": "0B0B0F", "pessoa": "baixo"}],                # a pessoa fica EMBAIXO (padrao); "cima" so a pedido
       "notas":   "o que voce decidiu e por que"
     }
 
@@ -79,6 +81,7 @@ def _chave_imagem(q: dict, blocos, motions: dict, pngs: dict, fundo, marca: dict
             return [str(p), None]
     base = {"blocos": blocos, "auto": q.get("auto"), "fundo": q.get("fundo"), "formato": q.get("formato"),
             "motion": q.get("motion"), "elementos": q.get("elementos"), "marca": marca or None,
+            "divisoes": q.get("divisoes"),
             # audio montado a mao (A1 desvinculada) muda o sem_legenda tambem
             "trilhas": q.get("trilhas"), "audio_trechos": q.get("audio_trechos"),
             "versao_audio": "48k",
@@ -179,6 +182,103 @@ def _srt(palavras: list[dict], destino: Path, por_bloco: int = 4) -> None:
     destino.write_text("\n".join(linhas), encoding="utf-8")
 
 
+def _trilha_rosto(trab: Path, pj: dict, dur: float):
+    """A trilha de rosto do projeto (a mesma do `vox rosto`, com cache), ou None se o detector
+    nao puder rodar: a divisao entao supoe o rosto no meio e o `vox montar` avisa."""
+    import rosto
+    rel = pj.get("fonte_leve") if pj.get("fonte_leve") and (trab / pj["fonte_leve"]).exists() else pj.get("fonte")
+    if not rel:
+        return None
+    try:
+        return rosto.trilha(trab / rel, int(pj.get("largura") or 1080), int(pj.get("altura") or 1920), dur,
+                            cache=trab / "entrada" / "rosto.json")
+    except rosto.RostoIndisponivel:
+        return None
+
+
+def _divisoes(ed: dict, dur: float, trilha) -> list[dict]:
+    """`divisoes` do edicao.json -> as divisoes do projeto (motor/divisao.py), com o enquadramento da pessoa
+    (`oy`) e o lugar da legenda (`y_pct_legenda`) calculados com o rosto do trecho. A pessoa fica EMBAIXO,
+    a menos que o pedido traga `"pessoa": "cima"`."""
+    import divisao as D
+    import rosto as R
+    brutas = ed.get("divisoes") or []
+    if not isinstance(brutas, list):
+        raise ErroMontar('"divisoes" precisa ser uma lista de {"t0", "t1", "altura"?, "cor"?, "pessoa"?}')
+    itens = []
+    for i, d in enumerate(brutas):
+        if not isinstance(d, dict) or "t0" not in d or "t1" not in d:
+            raise ErroMontar('divisao %d: precisa de "t0" e "t1" (segundos da fonte)' % (i + 1))
+        try:
+            t0, t1 = float(d["t0"]), float(d["t1"])
+            altura = float(d.get("altura") if d.get("altura") is not None else 0.40)
+        except (TypeError, ValueError):
+            raise ErroMontar("divisao %d: t0, t1 e altura precisam ser numeros" % (i + 1))
+        if not (0.0 <= t0 < t1 <= dur + 1e-6):
+            raise ErroMontar("divisao %d: %.2f a %.2f s fica fora do video (0 a %.2f s)" % (i + 1, t0, t1, dur))
+        if t1 - t0 < 1.0:
+            raise ErroMontar("divisao %d: precisa durar pelo menos 1 s (tem %.2f s)" % (i + 1, t1 - t0))
+        if not (D.ALTURA_MIN - 1e-9 <= altura <= D.ALTURA_MAX + 1e-9):
+            raise ErroMontar("divisao %d: altura %.2f fora de %.2f a %.2f (fracao da tela ocupada pela faixa do elemento)"
+                             % (i + 1, altura, D.ALTURA_MIN, D.ALTURA_MAX))
+        pessoa = d.get("pessoa")
+        if pessoa not in (None, "baixo", "cima"):
+            raise ErroMontar('divisao %d: "pessoa" e "baixo" (padrao) ou "cima" (so quando a pessoa pedir); veio %r'
+                             % (i + 1, pessoa))
+        itens.append((t0, t1, altura, pessoa, d))
+    itens.sort(key=lambda x: x[0])
+    for (a0, a1, *_), (b0, b1, *_) in zip(itens, itens[1:]):
+        if b0 < a1 - 1e-9:
+            raise ErroMontar("as divisoes %.2f-%.2f s e %.2f-%.2f s se sobrepoem: a pessoa so pode estar num "
+                             "enquadramento por vez" % (a0, a1, b0, b1))
+    fora = []
+    for n, (t0, t1, altura, pessoa, d) in enumerate(itens, start=1):
+        pes = "cima" if pessoa == "cima" else None
+        rosto = R.uniao(trilha, t0, t1, margem=0.04) if trilha else None
+        enq = D.enquadramento(altura, rosto, pes)
+        item = {"id": "dv%d" % n, "t0": round(t0, 4), "t1": round(t1, 4), "altura": round(altura, 4),
+                "cor": str(d.get("cor") or D.COR_PADRAO).lstrip("#").upper(), "oy": enq["oy"],
+                "y_pct_legenda": D.y_pct_legenda(altura, rosto, enq, pes)}
+        if pes:
+            item["pessoa"] = "cima"
+        if d.get("cenario"):
+            item["cenario"] = str(d["cenario"])
+        fora.append(item)
+    return fora
+
+
+def _conferir_camadas_nas_divisoes(divs: list[dict], camadas: list[dict]) -> None:
+    """Durante uma divisao o elemento vive na faixa dele (a de cima, ou a de baixo com a pessoa em cima,
+    dentro da area segura). Camada cujo centro cai fora dela, ou imagem que nao cabe, e recusada com o
+    lugar certo na mensagem: a pessoa ja foi reenquadrada e o card cairia em cima do rosto."""
+    import divisao as D
+    tol = 0.02
+    for dv in divs:
+        pes = dv.get("pessoa")
+        bx, by, bw, bh = D.caixa_elemento(dv["altura"], pes)
+        cx0, cy0 = D.centro_elemento(dv["altura"], pes)
+        for c in camadas:
+            t0, t1 = float(c["t0"]), float(c["t1"])
+            if not (t0 < dv["t1"] and t1 > dv["t0"]):
+                continue
+            nome = c.get("rotulo") or c.get("arquivo")
+            x, y = c.get("x"), c.get("y")
+            if x is None or y is None:
+                x, y = c.get("_x"), c.get("_y")
+            if x is None or y is None:
+                continue                               # sem posicao conhecida (motion sem props): o `vox divisao` orienta
+            dentro = (bx - tol <= x <= bx + bw + tol) and (by - tol <= y <= by + bh + tol)
+            if dentro and c.get("_alt") is not None:
+                dentro = (y - c["_alt"] / 2 >= by - tol) and (y + c["_alt"] / 2 <= by + bh + tol)
+            if not dentro:
+                raise ErroMontar(
+                    "a camada '%s' (%.1f a %.1f s) fica fora da faixa do elemento da tela dividida %.1f a %.1f s "
+                    "(%s). A faixa vai de y=%.2f a y=%.2f; o centro certo e x=%.2f, y=%.2f%s. Renderize o card de novo "
+                    "nesse lugar (veja `vox divisao`), ou divida a camada em duas: uma fora e outra dentro da divisao."
+                    % (nome, t0, t1, dv["t0"], dv["t1"], "pessoa em cima, elemento embaixo" if D.eh_cima(pes) else "pessoa embaixo, elemento em cima",
+                       by, by + bh, cx0, cy0, ("; altura maxima do card %.0f%% da tela" % (bh * 100)) if c.get("_alt") else ""))
+
+
 def montar(trab: Path, arquivo: Path, previa: bool = False, avisar=None, destino: Path | None = None,
            codificacao: dict | None = None) -> dict:
     """`destino`: renderiza nessa pasta (exportacao de uma versao que ja existe),
@@ -254,7 +354,7 @@ def montar(trab: Path, arquivo: Path, previa: bool = False, avisar=None, destino
         q["audio_trechos"] = [dict(t) for t in (aud.get("trechos") or [])]
 
     # ---- camadas ----
-    pngs, motions, resolvidas = {}, {}, []
+    pngs, motions, resolvidas, calculadas = {}, {}, [], []
     for i, c in enumerate(ed.get("camadas") or []):
         arq = _dentro(trab, c["arquivo"])
         t0, t1 = float(c["t0"]), float(c["t1"])
@@ -270,6 +370,7 @@ def montar(trab: Path, arquivo: Path, previa: bool = False, avisar=None, destino
                                 "estado": "ok", "arquivo": arq.name,
                                 **({k: c[k] for k in ("entrada", "saida", "opacidade") if k in c})})
             motions[cid] = arq
+            c = {**c, "_x": float(c.get("x", px)), "_y": float(c.get("y", py))}
         else:
             from PIL import Image
             with Image.open(arq) as im:
@@ -280,9 +381,21 @@ def montar(trab: Path, arquivo: Path, previa: bool = False, avisar=None, destino
                                    "rot": float(c.get("rot", 0)), "opacidade": float(c.get("opacidade", 1.0)),
                                    **({k: c[k] for k in ("entrada", "saida") if k in c})})
             pngs[cid] = arq
+            # altura do PNG na tela (fracao): largura x proporcao x (larg / alt)
+            c = {**c, "_x": float(c.get("x", 0.5)), "_y": float(c.get("y", 0.3)),
+                 "_alt": float(c.get("largura", 0.6)) * prop * larg / alt}
         sa = tempo.fonte_para_saida(t0, blocos or [], dur)
         sb = tempo.fonte_para_saida(t1, blocos or [], dur)
-        resolvidas.append({**c, "saida_t0": sa, "saida_t1": sb})
+        resolvidas.append({**{k: v for k, v in c.items() if not k.startswith("_")}, "saida_t0": sa, "saida_t1": sb})
+        calculadas.append(c)
+
+    # ---- tela dividida: so o que o agente pediu; a pessoa fica embaixo a menos que peca "cima" ----
+    if ed.get("divisoes"):
+        trilha = _trilha_rosto(trab, pj, dur)
+        if trilha is None:
+            avisar("passo", "tela dividida: sem trilha de rosto, supus a pessoa no meio do quadro")
+        q["divisoes"] = _divisoes(ed, dur, trilha)
+        _conferir_camadas_nas_divisoes(q["divisoes"], calculadas)
 
     # ---- fundo trocado (recorte da pessoa) ----
     caminho_matte = caminho_fundo = None
@@ -385,7 +498,7 @@ def _render(trab, ed, pj, q, src, dur, fps, formato, larg, alt, blocos, pngs, mo
                        fps, previa, final, vdir, avisar, ass=ass, fontsdir=fontes, camada_leg=camada_leg)
         segundos = round(time.time() - t0, 1)
         return _fechar_versao(trab, ed, pj, tempo, blocos, dur, formato, larg, alt, resolvidas, final, final,
-                              ass, marca_png, vdir, previa, segundos, avisar, None)
+                              ass, marca_png, vdir, previa, segundos, avisar, None, divisoes=q.get("divisoes"))
     if codificacao is not None:
         # exportacao com FPS/qualidade da tela: uma passada da fonte ao final
         _render_imagem(q, src, marca_png, blocos, larg, alt, caminho_matte, caminho_fundo, ganho, pngs, motions,
@@ -397,7 +510,7 @@ def _render(trab, ed, pj, q, src, dur, fps, formato, larg, alt, blocos, pngs, mo
             raise ErroMontar(str(e))
         segundos = round(time.time() - t0, 1)
         return _fechar_versao(trab, ed, pj, tempo, blocos, dur, formato, larg, alt, resolvidas, final, final,
-                              ass, marca_png, vdir, False, segundos, avisar, None)
+                              ass, marca_png, vdir, False, segundos, avisar, None, divisoes=q.get("divisoes"))
     if reuso is not None:
         avisar("passo", "so a legenda mudou: reaproveitando o video da %s" % reuso.parent.name)
         _ligar(reuso, sem_leg)
@@ -432,7 +545,7 @@ def _render(trab, ed, pj, q, src, dur, fps, formato, larg, alt, blocos, pngs, mo
         raise ErroMontar(str(e))
     segundos = round(time.time() - t0, 1)
     return _fechar_versao(trab, ed, pj, tempo, blocos, dur, formato, larg, alt, resolvidas, final, sem_leg,
-                          ass, marca_png, vdir, previa, segundos, avisar, reuso)
+                          ass, marca_png, vdir, previa, segundos, avisar, reuso, divisoes=q.get("divisoes"))
 
 
 def args_marca(m: dict, saida: Path, larg: int, alt: int) -> list[str]:
@@ -539,7 +652,7 @@ def _render_imagem(q, src, marca_png, blocos, larg, alt, caminho_matte, caminho_
 
 
 def _fechar_versao(trab, ed, pj, tempo, blocos, dur, formato, larg, alt, resolvidas, final, sem_leg, ass,
-                   marca_png, vdir, previa, segundos, avisar, reuso) -> dict:
+                   marca_png, vdir, previa, segundos, avisar, reuso, divisoes=None) -> dict:
     import caminhos
     # ---- palavras na saida, srt, capa, edicao.json resolvido ----
     tr = _transcricao_corrigida(trab, ed, vdir, None)
@@ -567,6 +680,7 @@ def _fechar_versao(trab, ed, pj, tempo, blocos, dur, formato, larg, alt, resolvi
                  "reaproveitou": reuso.parent.name if reuso is not None else None,
 
                  "manter": blocos or [[0.0, dur]], "camadas": resolvidas,
+                 "divisoes_resolvidas": divisoes or [],
                  "arquivos": {"final": "final.mp4", "sem_legenda": "sem_legenda.mp4",
                               "legenda_ass": "legenda.ass" if ass else None, "legenda_srt": "legenda.srt",
                               "palavras": "palavras.json", "capa": "capa.jpg"}}

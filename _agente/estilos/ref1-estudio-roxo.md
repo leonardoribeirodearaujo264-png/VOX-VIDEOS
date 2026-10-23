@@ -22,7 +22,7 @@ Referência 1: título grande no topo desde o primeiro segundo (Bebas Neue, segu
 - `transicao`: {"direcao": "direita", "efeito": "slide"}
 
 ## Quando o card nao cabe acima da cabeca
-- o modelo usava tela dividida (faixa #1E1636, 40% da altura). No kit: reduza o card, use a variante lateral, ou ponha o card de tela cheia por 2-3 s.
+- o modelo usava tela dividida (faixa #1E1636, 40% da altura). No kit: reduza o card, use a variante lateral, ponha o card de tela cheia por 2-3 s, ou use a TELA DIVIDIDA (`divisoes` no edicao.json e `vox divisao`: a pessoa fica embaixo).
 
 ## Regras do modelo
 Título grande no topo já no primeiro segundo (Bebas Neue caixa alta, 1-2 linhas, a parte forte entre *asteriscos* sai em lilás com pílula), trocando a cada 2-5 s; quando houver espaço acima/ao lado da cabeça, o título vai com profundidade 'atras' (a pessoa passa na frente); legenda em caixa baixa acumulando com fantasma (já vem do estilo); prints e notícias em 'card_noticia' lateral; um elemento por vez, ao lado do rosto; destaque 'pilula' lilás numa palavra por frase-chave; transição 'slide' nos cortes secos; sem zoom. Nunca ícones simples. Nada em cima do rosto: o que nao cabe acima da cabeca vai para a tela dividida; 'atras' so para uma palavra gigante.

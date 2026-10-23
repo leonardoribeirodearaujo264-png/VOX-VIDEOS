@@ -24,7 +24,7 @@ Referência 4: títulos tipográficos grandes (Poppins Black, palavra-chave em l
 - `transicao`: {"efeito": "zoom_blur"}
 
 ## Quando o card nao cabe acima da cabeca
-- o modelo usava tela dividida (faixa #121212, 40% da altura). No kit: reduza o card, use a variante lateral, ou ponha o card de tela cheia por 2-3 s.
+- o modelo usava tela dividida (faixa #121212, 40% da altura). No kit: reduza o card, use a variante lateral, ponha o card de tela cheia por 2-3 s, ou use a TELA DIVIDIDA (`divisoes` no edicao.json e `vox divisao`: a pessoa fica embaixo).
 
 ## Regras do modelo
 Títulos tipográficos grandes no topo (Poppins Black caixa alta, a palavra-chave entre *asteriscos* sai em laranja sublinhada); o título de abertura vai com profundidade 'atras' quando houver espaço acima da cabeça; 'contador' para números (capítulo 1→23, 92%→100%); 'juridico' entrando um a um no tempo da palavra; um trecho curto em preto e branco quando a fala é sobre 'antes'/'história'; zoom em trecho com tremor nas ênfases; 'checklist' que acende para listas; destaque 'circulo' em valores; transição 'zoom_blur' nos cortes. Nunca ícones simples. Nada em cima do rosto: o que nao cabe acima da cabeca vai para a tela dividida; 'atras' so para uma palavra gigante.
