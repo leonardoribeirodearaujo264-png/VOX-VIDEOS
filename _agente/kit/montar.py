@@ -42,6 +42,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -81,7 +82,7 @@ def _chave_imagem(q: dict, blocos, motions: dict, pngs: dict, fundo, marca: dict
             return [str(p), None]
     base = {"blocos": blocos, "auto": q.get("auto"), "fundo": q.get("fundo"), "formato": q.get("formato"),
             "motion": q.get("motion"), "elementos": q.get("elementos"), "marca": marca or None,
-            "divisoes": q.get("divisoes"),
+            **({"divisoes": q["divisoes"]} if q.get("divisoes") else {}),
             # audio montado a mao (A1 desvinculada) muda o sem_legenda tambem
             "trilhas": q.get("trilhas"), "audio_trechos": q.get("audio_trechos"),
             "versao_audio": "48k",
@@ -205,6 +206,8 @@ def _divisoes(ed: dict, dur: float, trilha) -> list[dict]:
     brutas = ed.get("divisoes") or []
     if not isinstance(brutas, list):
         raise ErroMontar('"divisoes" precisa ser uma lista de {"t0", "t1", "altura"?, "cor"?, "pessoa"?}')
+    if brutas and (ed.get("formato") or "9:16") != "9:16":
+        raise ErroMontar("a tela dividida so funciona no formato 9:16 (o enquadramento da pessoa e calculado para o quadro vertical)")
     itens = []
     for i, d in enumerate(brutas):
         if not isinstance(d, dict) or "t0" not in d or "t1" not in d:
@@ -221,6 +224,9 @@ def _divisoes(ed: dict, dur: float, trilha) -> list[dict]:
         if not (D.ALTURA_MIN - 1e-9 <= altura <= D.ALTURA_MAX + 1e-9):
             raise ErroMontar("divisao %d: altura %.2f fora de %.2f a %.2f (fracao da tela ocupada pela faixa do elemento)"
                              % (i + 1, altura, D.ALTURA_MIN, D.ALTURA_MAX))
+        cor = str(d.get("cor") or "").lstrip("#")
+        if cor and not re.fullmatch(r"[0-9A-Fa-f]{6}", cor):
+            raise ErroMontar('divisao %d: "cor" precisa ser hexadecimal de 6 digitos (ex.: "0B0B0F"); veio %r' % (i + 1, d.get("cor")))
         pessoa = d.get("pessoa")
         if pessoa not in (None, "baixo", "cima"):
             raise ErroMontar('divisao %d: "pessoa" e "baixo" (padrao) ou "cima" (so quando a pessoa pedir); veio %r'
@@ -274,7 +280,8 @@ def _conferir_camadas_nas_divisoes(divs: list[dict], camadas: list[dict]) -> Non
                 raise ErroMontar(
                     "a camada '%s' (%.1f a %.1f s) fica fora da faixa do elemento da tela dividida %.1f a %.1f s "
                     "(%s). A faixa vai de y=%.2f a y=%.2f; o centro certo e x=%.2f, y=%.2f%s. Renderize o card de novo "
-                    "nesse lugar (veja `vox divisao`), ou divida a camada em duas: uma fora e outra dentro da divisao."
+                    "nesse lugar (veja `vox divisao`), ou divida a camada em duas: uma fora e outra dentro da divisao. "
+                    "(Para motion o `vox montar` confere o CENTRO; a altura do card e com voce: confira o quadro.)"
                     % (nome, t0, t1, dv["t0"], dv["t1"], "pessoa em cima, elemento embaixo" if D.eh_cima(pes) else "pessoa embaixo, elemento em cima",
                        by, by + bh, cx0, cy0, ("; altura maxima do card %.0f%% da tela" % (bh * 100)) if c.get("_alt") else ""))
 
@@ -391,11 +398,22 @@ def montar(trab: Path, arquivo: Path, previa: bool = False, avisar=None, destino
 
     # ---- tela dividida: so o que o agente pediu; a pessoa fica embaixo a menos que peca "cima" ----
     if ed.get("divisoes"):
+        avisar("passo", "tela dividida: localizando o rosto (so na primeira vez)")
         trilha = _trilha_rosto(trab, pj, dur)
         if trilha is None:
             avisar("passo", "tela dividida: sem trilha de rosto, supus a pessoa no meio do quadro")
-        q["divisoes"] = _divisoes(ed, dur, trilha)
-        _conferir_camadas_nas_divisoes(q["divisoes"], calculadas)
+        q["divisoes"] = _divisoes({**ed, "formato": formato}, dur, trilha)
+        for dv in q["divisoes"]:
+            if blocos and not any(a < dv["t1"] and b > dv["t0"] for a, b in blocos):
+                avisar("passo", "a tela dividida de %.1f a %.1f s cai inteira num trecho cortado: nao vai aparecer" % (dv["t0"], dv["t1"]))
+        # versao que veio do "Ajustar a mao": a pessoa pode ter movido o card; avisa em vez de recusar
+        if ed.get("origem") == "mao":
+            try:
+                _conferir_camadas_nas_divisoes(q["divisoes"], calculadas)
+            except ErroMontar as e:
+                avisar("passo", "atencao: %s" % e)
+        else:
+            _conferir_camadas_nas_divisoes(q["divisoes"], calculadas)
 
     # ---- fundo trocado (recorte da pessoa) ----
     caminho_matte = caminho_fundo = None
@@ -474,6 +492,9 @@ def _render(trab, ed, pj, q, src, dur, fps, formato, larg, alt, blocos, pngs, mo
         if ass is None and legenda_premium.eh_premium(q):
             # preset premium (gradiente, brilho): camada do Remotion no lugar do ASS
             avisar("passo", "desenhando a legenda premium")
+            if q.get("divisoes"):
+                avisar("passo", "tela dividida com legenda premium: a legenda premium NAO acompanha a divisa; "
+                                "confira o quadro no meio de cada divisao")
             try:
                 camada_leg = legenda_premium.camada(
                     q, tr, vdir / ("legenda_premium%s.webm" % ("_previa" if previa else "")), larg, alt,
@@ -680,7 +701,7 @@ def _fechar_versao(trab, ed, pj, tempo, blocos, dur, formato, larg, alt, resolvi
                  "reaproveitou": reuso.parent.name if reuso is not None else None,
 
                  "manter": blocos or [[0.0, dur]], "camadas": resolvidas,
-                 "divisoes_resolvidas": divisoes or [],
+                 **({"divisoes_resolvidas": divisoes} if divisoes else {}),
                  "arquivos": {"final": "final.mp4", "sem_legenda": "sem_legenda.mp4",
                               "legenda_ass": "legenda.ass" if ass else None, "legenda_srt": "legenda.srt",
                               "palavras": "palavras.json", "capa": "capa.jpg"}}

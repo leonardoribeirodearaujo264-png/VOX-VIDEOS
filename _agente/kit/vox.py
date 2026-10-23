@@ -283,6 +283,8 @@ def c_divisao(a):
     dur = float(pj["duracao"])
     if a.de is None or a.ate is None or not (0.0 <= a.de < a.ate <= dur + 1e-6):
         raise Erro("informe --de e --ate dentro do video (0 a %.2f s)" % dur)
+    if a.ate - a.de < 1.0:
+        raise Erro("a tela dividida precisa durar pelo menos 1 s (o `vox montar` recusa menos que isso)")
     altura = 0.40 if a.altura is None else float(a.altura)
     if not (D.ALTURA_MIN - 1e-9 <= altura <= D.ALTURA_MAX + 1e-9):
         raise Erro("--altura entre %.2f e %.2f (fracao da tela ocupada pela faixa do elemento)" % (D.ALTURA_MIN, D.ALTURA_MAX))

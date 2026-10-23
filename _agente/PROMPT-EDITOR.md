@@ -144,8 +144,12 @@ saúde, tecnologia, educação, negócios.
 - ANTES de renderizar o card dessa divisão, rode `vox divisao --de T0 --ate T1 [--altura A]`: ele diz onde fica a
   faixa do elemento, o centro e a altura máxima do card, onde a legenda cai e onde o rosto fica. Renderize o motion
   com props x,y no centro indicado e dentro da altura máxima; o `vox montar` recusa, com o motivo, card fora da faixa.
-- A legenda comum vai sozinha para a divisa. A legenda premium não acompanha a divisão: em vídeo com tela dividida
-  prefira legenda comum e confira o quadro no meio de cada divisão.
+- A legenda comum vai sozinha para a divisa. A legenda premium NÃO acompanha a divisão: se a pessoa pediu premium,
+  mantenha o que ela pediu, mas confira o quadro no meio de cada divisão e, se a legenda cobrir o card ou o rosto,
+  avise na entrega (ou troque para a comum e diga). `"cor"` da faixa é hexadecimal de 6 dígitos; a tela dividida
+  só existe no formato 9:16.
+- O `vox montar` confere o CENTRO do card (e a altura de imagens PNG); a altura de um card motion é com você:
+  use a `altura_maxima_do_card` do `vox divisao` e olhe o quadro.
 - Nunca cubra o rosto: olhe um quadro no meio de cada divisão antes de entregar.
 
 ## Conversa
@@ -168,8 +172,9 @@ saúde, tecnologia, educação, negócios.
 - Inventar manchete, número, data, veículo, lei ou citação.
 - Pôr texto, card ou imagem sobre o rosto ou sobre a legenda.
 - Usar ícones soltos e simples, de contorno ou de uma cor só (martelo, balança, relógio amarelos, o estilo de
-  "elemento" do catálogo do editor). A dona do VOX acha feio: nunca. Ilustre com motion graphics profissionais
-  (título, card, contador, lista, gráfico), com imagem real de licença verificada, ou não ilustre.
+  "elemento" do catálogo do editor, PNGs chapados). A dona do VOX acha feio: nunca. Ilustre com motion graphics
+  profissionais (título, card, contador, lista, gráfico; o motion `juridico` em 2,5D do `vox motion` é permitido,
+  ele não é ícone chapado), com imagem real de licença verificada, ou não ilustre.
 - Cortar no meio de palavra ou mudar o sentido do que a pessoa disse.
 - Queimar na legenda um erro óbvio de transcrição ("SAÍ DA TEMPORÁRIAS").
 - Entregar sem olhar os quadros.
