@@ -35,6 +35,8 @@ def _remotion_liberado(request, monkeypatch):
     # nenhum teste pode COMPILAR o site do Remotion de verdade: `garantir_site` copia o codigo para a pasta do
     # Remotion da base padrao (D:\VOX Videos\Remotion, a instalacao da dona) e roda o npm la (visto em 27/10/2026,
     # quando o kit passou a chamar `garantir_site` e os testes do motion-lote tentaram recompilar a instalacao real)
+    # (o teste que isola `locais.BASE` num tmp_path pega a funcao verdadeira em `remotion.garantir_site_real`)
+    monkeypatch.setattr(remotion, "garantir_site_real", remotion.garantir_site, raising=False)
     monkeypatch.setattr(remotion, "garantir_site", lambda *a, **k: False, raising=False)
     yield
 

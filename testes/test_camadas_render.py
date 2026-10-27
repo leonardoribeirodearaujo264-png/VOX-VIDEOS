@@ -80,7 +80,8 @@ def test_3d_gira_anima_e_renderiza_de_verdade(tmp_path):
                             grafo.escapar_caminho(tres_d.FONTE_TEXTO))
     vf = ";".join(partes)
     assert vf.count("rotate=a=0.52360") == 3                      # os tres clipes giram
-    assert vf.count("alphaextract,geq=lum=") == 3                 # alfa por quadro em cada um
+    assert vf.count("scale2ref") == 3                             # alfa por quadro em cada um (mascara 2x2, so de T)
+    assert vf.count("geq=lum='255*(") == 3
     assert "drawtext=" in vf and vf.count("drawtext=") == 1       # texto so no parado
     assert "e3d0par_p" in vf and "[fim]" in vf
     # o parado comeca 0,4 s depois do inicio: a curva continua de la
@@ -212,6 +213,7 @@ def test_fila_recompila_o_site_quando_as_composicoes_mudam(monkeypatch, tmp_path
         rodou.append((cmd[-1], rotulo))
         return ""
     monkeypatch.setattr(remotion, "_rodar", rodar)
+    monkeypatch.setattr(remotion, "garantir_site", remotion.garantir_site_real)   # a bateria o trava (conftest)
     assert remotion.garantir_site() is True
     # compila e, em seguida, poda de novo (Etapa 4: instalacao menor)
     assert rodou[0] == ("bundle.mjs", "compilacao") and any("prune" in r[1] or "poda" in r[1].lower() for r in rodou[1:]), rodou

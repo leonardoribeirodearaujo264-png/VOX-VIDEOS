@@ -201,7 +201,8 @@ def test_kit_codificacao_numa_passada(tmp_path, monkeypatch):
         Path(args[-1]).write_bytes(b"x")
         return R()
 
-    monkeypatch.setattr(montar.subprocess, "run", falso_run)
+    monkeypatch.setattr(montar, "_rodar_ffmpeg",
+                        lambda args, cwd, dur, avisar, rotulo, timeout=7200: (falso_run(args).returncode, ""))
     monkeypatch.setattr(motor, "filtro_audio", lambda *a, **k: "[0:a]anull[a]")
     import grafo
     monkeypatch.setattr(grafo, "montar", lambda *a, **k: ([], "[0:v]null[v]", None))
