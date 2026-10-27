@@ -571,15 +571,15 @@ def _render(trab, ed, pj, q, src, dur, fps, formato, larg, alt, blocos, pngs, mo
                            "-map", "[v]", "-map", "0:a?"]
         else:
             entrada_leg = ["-vf", _filtro_ass(ass, fontes)]
-        r2 = subprocess.run([caminhos.ffmpeg_exe(), "-hide_banner", "-y", "-i", str(sem_leg)] + entrada_leg + [
-                             "-c:v", "libx264", "-preset", "veryfast",
-                             "-crf", "26" if previa else "17", "-pix_fmt", "yuv420p", "-profile:v", "high",
-                             "-c:a", "copy",
-                             "-movflags", "+faststart", str(final)],
-                            capture_output=True, text=True, encoding="utf-8", errors="replace",
-                            env=motor.ENV, creationflags=caminhos.SEM_JANELA, timeout=7200)
-        if r2.returncode != 0 or not final.exists():
-            raise ErroMontar("a legenda nao entrou no video: %s" % (r2.stderr or "")[-800:])
+        codigo2, erro2 = _rodar_ffmpeg(
+            [caminhos.ffmpeg_exe(), "-hide_banner", "-y", "-i", str(sem_leg)] + entrada_leg + [
+                "-c:v", "libx264", "-preset", "veryfast",
+                "-crf", "26" if previa else "17", "-pix_fmt", "yuv420p", "-profile:v", "high",
+                "-c:a", "copy",
+                "-movflags", "+faststart", str(final)],
+            None, tempo.duracao_saida(blocos or [], dur), avisar, "queimando a legenda")
+        if codigo2 != 0 or not final.exists():
+            raise ErroMontar("a legenda nao entrou no video: %s" % erro2[-800:])
     else:
         _ligar(sem_leg, final)
     # todo final.mp4 abre em qualquer player: H.264 yuv420p + AAC 48 kHz estereo
@@ -652,6 +652,50 @@ def _filtro_ass(ass: Path, fontsdir: Path | None = None) -> str:
     return "ass='%s':fontsdir='%s'" % (esc, fonts)
 
 
+def _rodar_ffmpeg(args: list, cwd, duracao: float, avisar, rotulo: str, timeout: int = 7200):
+    """ffmpeg com progresso de verdade: `-progress pipe:1` entrega `out_time_us=` e o chat recebe "rotulo: 37%".
+
+    Antes era subprocess.run(capture_output): a tela ficava parada durante todo o render (medido: 4 min 21 s
+    entre "renderizando" e "pronta" sem nenhum evento). O evento tem tipo proprio ("progresso") para NAO
+    entrar no historico nem empilhar na lista de passos. Devolve (codigo, stderr).
+    """
+    import caminhos
+    import motor
+    import threading
+    cmd = [args[0], "-progress", "pipe:1", "-nostats"] + list(args[1:])
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                            errors="replace", cwd=str(cwd) if cwd else None, env=motor.ENV,
+                            creationflags=caminhos.SEM_JANELA)
+    erro: list[str] = []
+
+    def drenar():
+        for linha in proc.stderr:
+            erro.append(linha)
+            if len(erro) > 400:
+                del erro[:200]
+    th = threading.Thread(target=drenar, daemon=True)
+    th.start()
+    inicio = time.time()
+    ultimo_pct, ultimo_t = -100, 0.0
+    for linha in proc.stdout:
+        if time.time() - inicio > timeout:
+            proc.kill()
+            raise ErroMontar("%s passou de %d s" % (rotulo, timeout))
+        if not linha.startswith("out_time_us="):
+            continue
+        try:
+            pct = int(max(0, min(99, float(linha.split("=", 1)[1]) / 1e6 / max(duracao, 0.1) * 100)))
+        except ValueError:
+            continue
+        agora = time.time()
+        if pct - ultimo_pct >= 5 or (pct != ultimo_pct and agora - ultimo_t >= 5):
+            ultimo_pct, ultimo_t = pct, agora
+            avisar("progresso", "%s: %d%%" % (rotulo, pct), pct=pct)
+    proc.wait()
+    th.join(timeout=5)
+    return proc.returncode, "".join(erro)
+
+
 def _render_imagem(q, src, marca_png, blocos, larg, alt, caminho_matte, caminho_fundo, ganho, pngs, motions,
                    fps, previa, sem_leg, vdir, avisar, ass=None, codificacao: dict | None = None,
                    fontsdir: Path | None = None, camada_leg: Path | None = None) -> None:
@@ -689,10 +733,11 @@ def _render_imagem(q, src, marca_png, blocos, larg, alt, caminho_matte, caminho_
         args += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "26" if previa else "16",
                  "-pix_fmt", "yuv420p", "-profile:v", "high", "-shortest", "-movflags", "+faststart", str(sem_leg)]
     avisar("passo", "renderizando %s" % ("a previa" if previa else "a versao %s" % vdir.name))
-    r = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                       cwd=str(vdir), env=motor.ENV, creationflags=caminhos.SEM_JANELA, timeout=7200)
-    if r.returncode != 0 or not sem_leg.exists():
-        raise ErroMontar("o render falhou: %s" % (r.stderr or "")[-1200:])
+    import tempo
+    codigo, erro = _rodar_ffmpeg(args, vdir, tempo.duracao_saida(blocos or [], float(q["video"].get("duracao") or 0)),
+                                 avisar, "renderizando a previa" if previa else "renderizando")
+    if codigo != 0 or not sem_leg.exists():
+        raise ErroMontar("o render falhou: %s" % erro[-1200:])
 
 
 def _fechar_versao(trab, ed, pj, tempo, blocos, dur, formato, larg, alt, resolvidas, final, sem_leg, ass,

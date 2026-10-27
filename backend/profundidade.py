@@ -140,11 +140,21 @@ def filtros_elemento(el: dict, n: int, i_el: int, janela: tuple, larg: int, alt:
     # saida "_f": a cadeia_alfa ja usa "<r>_a" para o ramo do alfa do split
     partes += grafo.cadeia_alfa("%s_p" % r, "%.3f*(%s)" % (op, ex["alpha_geq"]), "%s_f" % r, r)
     partes.append("[%s_f]%s[%s]" % (r, ",".join(ex["pre"] + ["setpts=PTS-STARTPTS+%.3f/TB" % t0]), r))
-    # shortest=1: a entrada do PNG e infinita (-loop 1); quem define o fim
-    # e o video de baixo
-    partes.append("[%s][%s]overlay=x='%s':y='%s':shortest=1:enable='between(t,%.3f,%.3f)'[%s]"
+    # eof_action=pass: o PNG entra com -loop 1 mas limitado por `-t` (ver
+    # `duracao_entrada`); quando ele acaba o video de baixo segue sem ele.
+    # Antes era shortest=1 com PNG infinito, e cada camada rodava a edicao
+    # inteira no geq do alfa (medido: 15 camadas = 93% dos 290 s do final).
+    partes.append("[%s][%s]overlay=x='%s':y='%s':eof_action=pass:enable='between(t,%.3f,%.3f)'[%s]"
                   % (rotulo_in, r, ex["x"], ex["y"], t0, t1, rotulo_out))
     return partes
+
+
+def duracao_entrada(janela: tuple) -> float:
+    """Quanto o PNG do elemento precisa durar: a janela na saida mais uma folga
+    de alguns quadros (o setpts empurra a entrada para t0, entao o tempo do
+    proprio PNG vai de 0 a t1 - t0)."""
+    t0, t1 = janela
+    return max(0.1, t1 - t0) + 0.1
 
 
 def filtros_motion(mo: dict, n: int, i_mo: int, janela: tuple, larg: int, alt: int,
@@ -245,7 +255,7 @@ def compor_camadas(q: dict, camadas: list, rotulo_in: str, rotulo_out: str, idx:
                     "escolha de novo na aba Elementos." % quem)
             janela = _janela(item, quem, "elemento", blocos, dur_fonte)
             # -loop 1 e obrigatorio: um PNG sem loop entrega UM quadro em t=0
-            entradas.append(["-loop", "1", "-framerate", str(fps), "-i", str(png)])
+            entradas.append(["-loop", "1", "-framerate", str(fps), "-t", "%.3f" % duracao_entrada(janela), "-i", str(png)])
             saida = "%scomel%d" % (prefixo, n)
             partes += filtros_elemento(item, n, idx, janela, larg, alt, corrente, saida, prefixo)
             idx += 1

@@ -169,6 +169,8 @@ export default function EditarComIA({ projeto, api, aoConfigurar, pedidoInicial,
         }
         if (ev.tipo === "pensando" || ev.tipo === "etapa") setStatus({ rotulo: ev.rotulo });
         if (ev.tipo === "passo") setStatus({ rotulo: ev.texto });
+        // progresso do render (ffmpeg): só troca o rótulo ao vivo, não entra no histórico nem na lista de passos
+        if (ev.tipo === "progresso") setStatus({ rotulo: ev.texto });
         if (ev.tipo === "pergunta") {
           setStatus(null);
           setPergunta({ perguntas: ev.perguntas || [] });

@@ -19,6 +19,7 @@ vezes, lavando a imagem.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import composicao as C
@@ -110,19 +111,37 @@ def _colocar(origem: str, larg: int, alt: int, escala: float, px: float,
     ]
 
 
-def cadeia_alfa(entrada: str, expr: str, saida: str, n: str) -> list[str]:
+_USA_POSICAO = re.compile(r"\b[XYWH]\b")
+
+
+def cadeia_alfa(entrada: str, expr: str, saida: str, n: str, fps: float = 30) -> list[str]:
     """Multiplica o alfa de [entrada] por `expr` (expressao geq, tempo em T)
     quadro a quadro e entrega em [saida].
 
     Faz isso num plano so: separa o alfa (alphaextract, cinza), aplica a
-    curva com geq=lum e junta de volta (alphamerge). Antes era um geq em
-    r, g, b e a -- quatro expressoes por pixel por quadro -- e na marca,
-    que e um PNG do tamanho da tela, isso custava 80% do render (medido:
-    6 s de video em 151 s; sem o geq da marca, 32 s).
+    curva e junta de volta (alphamerge). Antes era um geq em r, g, b e a --
+    quatro expressoes por pixel por quadro -- e na marca, que e um PNG do
+    tamanho da tela, isso custava 80% do render (medido: 6 s de video em
+    151 s; sem o geq da marca, 32 s).
+
+    Se a curva depende so do tempo (a maioria), ela e calculada UMA vez por
+    quadro numa mascara 2x2, esticada ao tamanho do alfa e multiplicada
+    (blend multiply): no projeto real de 29 s com 15 camadas o final foi de
+    290 s para ~17 s, com PSNR minimo de 51 dB (so o arredondamento de 8
+    bits). Se depende de X/Y/W/H (revelar em cortina), segue o geq por pixel.
     """
+    if _USA_POSICAO.search(expr):
+        return [
+            "[%s]split[%s_c][%s_a]" % (entrada, n, n),
+            "[%s_a]alphaextract,geq=lum='p(X,Y)*(%s)'[%s_m]" % (n, expr, n),
+            "[%s_c][%s_m]alphamerge[%s]" % (n, n, saida),
+        ]
     return [
         "[%s]split[%s_c][%s_a]" % (entrada, n, n),
-        "[%s_a]alphaextract,geq=lum='p(X,Y)*(%s)'[%s_m]" % (n, expr, n),
+        "color=c=white:s=2x2:r=%s,format=gray,geq=lum='255*(%s)'[%s_k]" % (fps, expr, n),
+        "[%s_a]alphaextract[%s_x]" % (n, n),
+        "[%s_k][%s_x]scale2ref[%s_ks][%s_xr]" % (n, n, n, n),
+        "[%s_xr][%s_ks]blend=all_mode=multiply:shortest=1[%s_m]" % (n, n, n),
         "[%s_c][%s_m]alphamerge[%s]" % (n, n, saida),
     ]
 

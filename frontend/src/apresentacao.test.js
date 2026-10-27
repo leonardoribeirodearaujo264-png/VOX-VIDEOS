@@ -119,3 +119,11 @@ describe("passos com caminho de arquivo", () => {
     expect(s.passos).toEqual(["Cortei pausas"]);
   });
 });
+
+describe("progresso do render", () => {
+  it("não empilha passo nem muda o estado (só o rótulo ao vivo da tela usa)", () => {
+    const antes = aplicarEvento(estadoInicial(), { tipo: "passo", texto: "renderizando a versão v1" });
+    const depois = aplicarEvento(antes, { tipo: "progresso", texto: "renderizando: 37%", pct: 37 });
+    expect(depois).toBe(antes);
+  });
+});

@@ -94,3 +94,41 @@ def test_ffmpeg_aceita_e_renderiza_a_expressao(tmp_path, tipo, ease):
 def test_para_geq_troca_so_a_variavel_de_tempo():
     assert A.para_geq("lt(t,0.7)*clip((t-0.3)/0.4,0,1)+sin(t)") == "lt(T,0.7)*clip((T-0.3)/0.4,0,1)+sin(T)"
     assert A.para_geq("0.300-t") == "0.300-T"
+
+
+def _alfa_renderizado(tmp_path, nome, partes_alfa, png):
+    """Renderiza 1 s do PNG passando por `partes_alfa` e devolve os alfas de 3 quadros (0, 0.5 s, 0.9 s)."""
+    from PIL import Image
+    vf = ";".join(["[1:v]format=rgba[p]"] + partes_alfa + ["[a]select='eq(n,0)+eq(n,15)+eq(n,27)'[s]"])
+    saida = tmp_path / (nome + "_%02d.png")
+    r = subprocess.run([caminhos.ffmpeg_exe(), "-v", "error", "-y", "-f", "lavfi", "-i", "nullsrc=s=16x16:d=1",
+                        "-loop", "1", "-framerate", "30", "-t", "1", "-i", str(png),
+                        "-filter_complex", vf, "-map", "[s]", "-vsync", "0", "-pix_fmt", "rgba", str(saida)],
+                       capture_output=True, text=True, creationflags=caminhos.SEM_JANELA)
+    assert r.returncode == 0, r.stderr[-600:]
+    return [list(Image.open(tmp_path / (nome + "_%02d.png" % i)).getchannel("A").getdata()) for i in (1, 2, 3)]
+
+
+def test_alfa_pela_mascara_igual_ao_geq_por_pixel(tmp_path):
+    """A curva so de T vira mascara 2x2 (rapida); o resultado tem de ficar a 1 nivel de 8 bits do geq por pixel."""
+    from PIL import Image
+    import grafo
+    png = tmp_path / "e.png"
+    Image.new("RGBA", (64, 48), (255, 200, 0, 200)).save(png)
+    ex = A.expressoes({"entrada": {"tipo": "aparecer", "dur": 0.6, "ease": "suave"},
+                       "saida": {"tipo": "aparecer", "dur": 0.3, "ease": "suave"}, "flutuar": False}, 0.0, 1.0, 540, 960, 0.5, 0.3)
+    expr = "0.800*(%s)" % ex["alpha_geq"]
+    rapida = grafo.cadeia_alfa("p", expr, "a", "t")
+    lenta = ["[p]split[t_c][t_a]", "[t_a]alphaextract,geq=lum='p(X,Y)*(%s)'[t_m]" % expr, "[t_c][t_m]alphamerge[a]"]
+    assert "scale2ref" in " ".join(rapida) and "scale2ref" not in " ".join(lenta)
+    a = _alfa_renderizado(tmp_path, "rapida", rapida, png)
+    b = _alfa_renderizado(tmp_path, "lenta", lenta, png)
+    assert any(max(q) > 20 for q in b), "o caso precisa ter alfa visivel em algum quadro"
+    for qa, qb in zip(a, b):
+        assert max(abs(x - y) for x, y in zip(qa, qb)) <= 1
+
+
+def test_alfa_que_depende_de_posicao_continua_no_geq_por_pixel():
+    import grafo
+    txt = " ".join(grafo.cadeia_alfa("p", "if(lt(X,W*(0.5)),1,0)", "a", "t"))
+    assert "scale2ref" not in txt and "p(X,Y)" in txt

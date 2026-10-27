@@ -174,7 +174,11 @@ def _montar_com_legenda(trab, monkeypatch, previa):
         return Path(destino)
     monkeypatch.setattr(motor, "ass_do_projeto", ass_falso)
     chamadas = []
-    monkeypatch.setattr(montar.subprocess, "run", _ffmpeg_falso(chamadas))
+    rodar = _ffmpeg_falso(chamadas)
+    monkeypatch.setattr(montar.subprocess, "run", rodar)
+    # o render e a queima passam por _rodar_ffmpeg (progresso); aqui so interessa o comando montado
+    monkeypatch.setattr(montar, "_rodar_ffmpeg",
+                        lambda args, cwd, dur, avisar, rotulo, timeout=7200: (rodar(args).returncode, ""))
     ed = trab / "scripts" / "edicao.json"
     ed.write_text(json.dumps({"manter": [[0.0, 9.0]], "legenda": {"estilo": "08-juridico-premium"}}),
                   encoding="utf-8")
@@ -214,3 +218,28 @@ def test_kit_garante_o_site_do_remotion_antes_de_renderizar_e_avisa_quando_recom
     assert chamadas == [1]
     eventos = [json.loads(l) for l in (trab / "eventos.jsonl").read_text(encoding="utf-8").splitlines()]
     assert any("atualizei as composicoes" in e.get("texto", "") for e in eventos)
+
+
+def test_rodar_ffmpeg_avisa_progresso_por_porcentagem(tmp_path):
+    """O render longo nao pode parecer travado: cada ~5% vira um evento `progresso` (e nunca `passo`)."""
+    import caminhos
+    import montar
+    eventos = []
+    saida = tmp_path / "s.mp4"
+    codigo, erro = montar._rodar_ffmpeg(
+        [caminhos.ffmpeg_exe(), "-hide_banner", "-y", "-f", "lavfi", "-i", "testsrc=s=320x240:r=30:d=6",
+         "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", str(saida)],
+        tmp_path, 6.0, lambda tipo, texto="", **k: eventos.append((tipo, texto, k)), "renderizando")
+    assert codigo == 0 and saida.stat().st_size > 1000, erro
+    assert eventos and all(e[0] == "progresso" for e in eventos)
+    pcts = [e[2]["pct"] for e in eventos]
+    assert pcts == sorted(pcts) and 0 <= pcts[0] and pcts[-1] <= 99
+    assert eventos[0][1].startswith("renderizando: ") and eventos[0][1].endswith("%")
+
+
+def test_rodar_ffmpeg_devolve_o_erro_sem_travar(tmp_path):
+    import caminhos
+    import montar
+    codigo, erro = montar._rodar_ffmpeg([caminhos.ffmpeg_exe(), "-y", "-i", str(tmp_path / "nao_existe.mp4"),
+                                         str(tmp_path / "x.mp4")], tmp_path, 1.0, lambda *a, **k: None, "x")
+    assert codigo != 0 and "nao_existe" in erro
