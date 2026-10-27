@@ -25,7 +25,7 @@ ACOES = ("abrir", "clicar", "digitar", "ligar")
 ANTECEDENCIA = 0.05          # a batida entra um tico antes da palavra (o olho precisa de ~1 quadro)
 FOLGA_INICIO = 0.25          # o painel comeca um pouco antes da primeira palavra
 FOLGA_FIM = 0.5              # e termina um pouco depois da ultima
-SEMELHANCA = 0.8             # "Metripool" ~ "Metricool": a transcricao erra e a correcao vem depois
+SEMELHANCA = 0.75            # "Metripool" ~ "Metricool": a transcricao erra e a correcao vem depois
 
 
 def _norm(s: str) -> str:

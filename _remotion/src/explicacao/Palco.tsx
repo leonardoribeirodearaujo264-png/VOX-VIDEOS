@@ -28,8 +28,8 @@ const BOKEH = Array.from({length: 26}, (_, i) => {
 /** Cenário do painel: gradiente, luz, vinheta e grão. É tudo CSS/SVG (sem imagem), então o render é leve e
  *  o painel em faixa (`lugar: faixa`) pode cobrir a divisa da tela dividida com acabamento no lugar do chapado. */
 export const Palco: React.FC<{
-  fundo: Fundo; corDestaque: string; W: number; H: number; arredondar: number; children: React.ReactNode;
-}> = ({fundo, corDestaque, W, H, arredondar, children}) => {
+  fundo: Fundo; corDestaque: string; W: number; H: number; arredondar: number; leve?: boolean; children: React.ReactNode;
+}> = ({fundo, corDestaque, W, H, arredondar, leve = false, children}) => {
   const frame = useCurrentFrame();
   const dest = hex(corDestaque);
   const deriva = Math.sin(frame / 90) * 2;               // a luz respira devagar: o painel nunca fica estático
@@ -60,15 +60,15 @@ export const Palco: React.FC<{
       <div style={{position: 'absolute', inset: 0, pointerEvents: 'none',
                    background: 'radial-gradient(120% 100% at 50% 40%, transparent 55%, rgba(0,0,0,0.30) 100%)'}} />
       {children}
-      {/* grão: ruído fino por cima de tudo, muda a cada quadro como película */}
-      <svg width={W} height={H} style={{position: 'absolute', inset: 0, mixBlendMode: fundo === 'claro' ? 'multiply' : 'soft-light',
+      {/* grão: ruído fino por cima de tudo, muda a cada quadro como película (no acabamento leve não existe) */}
+      {leve ? null : <svg width={W} height={H} style={{position: 'absolute', inset: 0, mixBlendMode: fundo === 'claro' ? 'multiply' : 'soft-light',
                                          opacity: fundo === 'claro' ? 0.10 : 0.18, pointerEvents: 'none'}}>
         <filter id="grao">
           <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed={frame % 12} stitchTiles="stitch" />
           <feColorMatrix type="saturate" values="0" />
         </filter>
         <rect width="100%" height="100%" filter="url(#grao)" />
-      </svg>
+      </svg>}
     </div>
   );
 };

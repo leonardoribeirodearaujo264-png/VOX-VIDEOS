@@ -790,6 +790,9 @@ def renderizar(tipo: str, props: dict, destino: Path, *, licenca: str | None = N
                 progresso(1.0)
             return {"arquivo": destino.name, "segundos": 0, "cache": True, "quadros": None,
                     "largura": props.get("largura"), "altura": props.get("altura")}
+    faixa = faixa_da_explicacao(tipo, props)
+    if faixa:
+        return _renderizar_faixa(tipo, comp, props, faixa, destino, licenca, progresso, timeout_s, usar_cache)
     proj = _projeto()
     pedido = {"composicao": comp, "props": props, "saida": str(destino).replace("\\", "/"),
               "site": str(_site()).replace("\\", "/"),
@@ -849,6 +852,61 @@ def renderizar(tipo: str, props: dict, destino: Path, *, licenca: str | None = N
     return {"arquivo": destino.name, "segundos": seg, "quadros": saida_json.get("quadros"),
             "largura": saida_json.get("largura"), "altura": saida_json.get("altura"), "cache": False,
             "guardado_no_cache": em_cache is not None}
+
+
+def faixa_da_explicacao(tipo: str, props: dict):
+    """(altura_px, topo_px) quando a explicacao cobre so uma faixa de largura total do quadro; senao None.
+
+    Renderizar o quadro cheio (1080x1920) para pintar so 864 px de cima custava ~55 s; so a faixa custa 16-29 s
+    (medido em 27/10/2026, 96 quadros), e preencher o resto com transparencia leva 3 s no ffmpeg."""
+    if tipo != "explicacao" or props.get("lugar") != "faixa":
+        return None
+    try:
+        larg, alt = int(props["largura"]), int(props["altura"])
+        frac, y = float(props["altura_frac"]), float(props["y"])
+        if abs(float(props.get("largura_frac", 1.0)) - 1.0) > 1e-6 or abs(float(props.get("x", 0.5)) - 0.5) > 1e-6:
+            return None
+        if frac >= 0.999 or abs(float(props.get("rot", 0.0))) > 1e-6:
+            return None
+    except (KeyError, TypeError, ValueError):
+        return None
+    alt_px = int(round(alt * frac / 2.0)) * 2                  # par, para o vp9
+    topo = int(round(y * alt - alt_px / 2.0))
+    if alt_px < 64 or topo < 0 or topo + alt_px > alt:
+        return None
+    return alt_px, topo
+
+
+def preencher_quadro_cheio(faixa_webm: Path, destino: Path, largura: int, altura: int, topo: int) -> None:
+    """Poe o WebM da faixa num quadro transparente do tamanho da tela (o que o resto do VOX espera de um motion)."""
+    cmd = [caminhos.ffmpeg_exe(), "-y", "-loglevel", "error", "-c:v", "libvpx-vp9", "-i", str(faixa_webm),
+           "-vf", "format=yuva420p,pad=%d:%d:0:%d:color=black@0" % (largura, altura, topo),
+           "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-auto-alt-ref", "0", "-b:v", "0", "-crf", "24",
+           "-row-mt", "1", "-deadline", "realtime", "-cpu-used", "8", "-an", str(destino)]
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       creationflags=caminhos.SEM_JANELA, timeout=300)
+    if r.returncode != 0 or not Path(destino).exists():
+        raise ErroRemotion("nao consegui preencher o quadro do motion: %s" % (r.stderr or "")[-300:], codigo="render")
+
+
+def _renderizar_faixa(tipo, comp, props, faixa, destino, licenca, progresso, timeout_s, usar_cache) -> dict:
+    alt_px, topo = faixa
+    props_faixa = {**props, "altura": alt_px, "altura_frac": 1.0, "y": 0.5}
+    parcial = Path(destino).with_name(Path(destino).stem + "_faixa.webm")
+    try:
+        r = renderizar(tipo, props_faixa, parcial, licenca=licenca, progresso=progresso, timeout_s=timeout_s,
+                       usar_cache=usar_cache)
+        preencher_quadro_cheio(parcial, Path(destino), int(props["largura"]), int(props["altura"]), topo)
+    finally:
+        try:
+            parcial.unlink()
+        except OSError:
+            pass
+    em_cache = guardar_cache(comp, props, Path(destino)) if usar_cache else None
+    if em_cache is not None:
+        limpar_cache()
+    return {**r, "arquivo": Path(destino).name, "largura": props.get("largura"), "altura": props.get("altura"),
+            "faixa_px": [alt_px, topo], "guardado_no_cache": em_cache is not None}
 
 
 def novo_nome(tipo: str, props: dict | None = None) -> str:

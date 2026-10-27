@@ -424,6 +424,13 @@ def _preparar_motion(tipo: str, props_arg, saida_arg: str) -> tuple[str, dict, P
 def _renderizar_motion(tipo: str, props: dict, saida: Path, licenca) -> dict:
     """Renderiza um motion ja validado; grava o .props.json ao lado e conta na tela."""
     import remotion
+    # o site compilado pode estar velho (o VOX atualizou as composicoes): so a fila do app conferia; sem isto o
+    # render saia com a composicao ANTIGA (visto em 23/10/2026: o painel novo saiu com o modelo provisorio)
+    try:
+        if remotion.garantir_site():
+            evento("passo", "atualizei as composicoes do Remotion (so quando o VOX muda; leva alguns minutos)")
+    except remotion.ErroRemotion as e:
+        raise Erro("nao consegui atualizar o Remotion: %s" % e)
     evento("passo", "renderizando %s no Remotion" % tipo)
     t0 = time.time()
     r = remotion.renderizar(tipo, props, saida, licenca=licenca)

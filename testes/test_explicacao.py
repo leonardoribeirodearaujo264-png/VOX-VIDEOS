@@ -145,3 +145,58 @@ def test_kit_conferir_nao_renderiza_e_recusa_texto_inventado(tmp_path, monkeypat
     a.spec = "scripts/ruim.json"
     with pytest.raises(vox.Erro, match="nao foi dito"):
         vox.c_explicacao(a)
+
+
+def test_duracao_do_painel_e_a_da_saida_com_os_cortes_tirados():
+    """`t1 - t0` e da fonte: com um corte no meio o painel dura menos, e as batidas usam o relogio da saida."""
+    w = palavras()
+    manter = [[0.0, w[6]["start"]], [w[9]["start"], 30.0]]
+    r = E.resolver(SPEC, w, manter, 30.0)
+    r.pop("fala")
+    assert r["segundos"] < (r["t1"] - r["t0"]) - 0.5
+    props = motion_lib.validar("explicacao", r, P)
+    assert props["segundos"] == pytest.approx(r["segundos"], abs=0.01)
+    assert all(b["t"] <= props["segundos"] for b in props["batidas"])
+
+
+# ------------------------------------------------ render so da faixa (mais rapido) ----
+import remotion  # noqa: E402
+
+
+def _props(**k):
+    base = {"largura": 1080, "altura": 1920, "lugar": "faixa", "altura_frac": 0.45, "y": 0.225, "x": 0.5,
+            "largura_frac": 1.0, "rot": 0.0}
+    return {**base, **k}
+
+
+def test_faixa_so_quando_o_painel_cobre_a_largura_toda_no_alto():
+    assert remotion.faixa_da_explicacao("explicacao", _props()) == (864, 0)
+    assert remotion.faixa_da_explicacao("explicacao", _props(altura_frac=0.4, y=0.2)) == (768, 0)
+    assert remotion.faixa_da_explicacao("explicacao", _props(y=0.775)) == (864, 1056)         # pessoa em cima: faixa embaixo
+    assert remotion.faixa_da_explicacao("grafico", _props()) is None
+    assert remotion.faixa_da_explicacao("explicacao", _props(lugar="cartao")) is None
+    assert remotion.faixa_da_explicacao("explicacao", _props(largura_frac=0.9)) is None
+    assert remotion.faixa_da_explicacao("explicacao", _props(x=0.3)) is None
+    assert remotion.faixa_da_explicacao("explicacao", _props(rot=5.0)) is None
+    assert remotion.faixa_da_explicacao("explicacao", _props(altura_frac=1.0)) is None            # a propria faixa: sem recursao
+    assert remotion.faixa_da_explicacao("explicacao", _props(y=0.9)) is None                      # sairia do quadro
+    assert remotion.faixa_da_explicacao("explicacao", {"lugar": "faixa"}) is None                 # props incompletas
+
+
+def test_preencher_quadro_cheio_poe_a_faixa_no_lugar_certo_com_alfa(tmp_path):
+    import subprocess
+    ff = Path(RAIZ / "_ffmpeg" / "bin" / "ffmpeg.exe")
+    if not ff.exists():
+        pytest.skip("sem ffmpeg")
+    faixa = tmp_path / "faixa.webm"
+    subprocess.run([str(ff), "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=red:s=216x80:d=0.4:r=10,format=yuva420p",
+                    "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", str(faixa)], check=True)
+    cheio = tmp_path / "cheio.webm"
+    remotion.preencher_quadro_cheio(faixa, cheio, 216, 384, 120)
+    r = subprocess.run([str(ff), "-loglevel", "error", "-c:v", "libvpx-vp9", "-i", str(cheio), "-frames:v", "1",
+                        "-vf", "alphaextract,scale=216:384", "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True)
+    assert r.returncode == 0 and len(r.stdout) == 216 * 384
+    a = r.stdout
+    assert a[(60) * 216 + 100] == 0                                    # acima da faixa (y=60): transparente
+    assert a[(160) * 216 + 100] > 200                                  # dentro da faixa (120 a 200): opaco
+    assert a[(300) * 216 + 100] == 0                                   # abaixo: transparente

@@ -348,6 +348,12 @@ def _explicacao(args: dict, p: dict) -> dict:
     painel (o kit troca os indices de palavra por segundos com `explicacao_lib.resolver`)."""
     import explicacao_lib as E
     props = _base("explicacao", args, p)
+    # a duracao do painel e a da SAIDA (a janela com os cortes tirados), nao `t1 - t0` da fonte: o `resolver` manda `segundos`
+    if args.get("segundos") is not None:
+        seg = _numero(args, "segundos", 1.0, 30.0, None, tipo="explicacao")
+        props["segundos"] = round(seg, 3)
+        props["duracaoEntrada"] = min(props["duracaoEntrada"], round(seg * 0.4, 3))
+        props["duracaoSaida"] = min(props["duracaoSaida"], round(seg * 0.3, 3))
     altura_frac = _numero(args, "altura_frac", 0.12, 0.6, 0.4, tipo="explicacao")
     lugar = args.get("lugar") or "faixa"
     fundo = args.get("fundo") or "escuro"
@@ -357,7 +363,10 @@ def _explicacao(args: dict, p: dict) -> dict:
         raise ValueError("explicacao: `fundo` = %r nao existe; use %s" % (fundo, ", ".join(E.FUNDOS)))
     if args.get("y") is None:
         props["y"] = round(altura_frac / 2, 4)               # a faixa de cima da tela dividida
-    props.update(lugar=lugar, fundo=fundo, altura_frac=altura_frac,
+    acabamento = args.get("acabamento") or "completo"
+    if acabamento not in ("completo", "leve"):
+        raise ValueError("explicacao: `acabamento` = %r nao existe; use completo ou leve" % acabamento)
+    props.update(lugar=lugar, fundo=fundo, acabamento=acabamento, altura_frac=altura_frac,
                  largura_frac=_numero(args, "largura_frac", 0.3, 1, 1.0 if lugar == "faixa" else 0.9, tipo="explicacao"),
                  batidas=E.validar_batidas(args.get("batidas"), props["segundos"]))
     return props

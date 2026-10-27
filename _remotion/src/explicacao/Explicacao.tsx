@@ -17,6 +17,8 @@ export const explicacaoSchema = z.object({
   // `faixa`: painel sem cantos que cobre a faixa da tela dividida (largura toda); `cartao`: cartão arredondado com sombra
   lugar: z.enum(['faixa', 'cartao']).default('faixa'),
   fundo: z.enum(['claro', 'escuro', 'noite', 'cor']).default('escuro'),
+  // acabamento: 'completo' (grão e vinheta) ou 'leve' (sem o filtro de grão: renderiza bem mais rápido)
+  acabamento: z.enum(['completo', 'leve']).default('completo'),
   largura_frac: z.number().min(0.3).max(1).default(1),
   altura_frac: z.number().min(0.12).max(0.6).default(0.4),
   batidas: z.array(batidaSchema).min(1).max(12).default([{modelo: 'titulo_painel', t: 0, texto: 'Título', kicker: ''}]),
@@ -44,7 +46,7 @@ export const janelasDasBatidas = (batidas: Batida[], segundos: number) =>
 /** Painel explicativo de várias batidas, no padrão das referências: um cenário com luz, vinheta e grão onde os
  *  elementos entram nas palavras certas (cada batida tem o seu `t`) e uma batida passa o bastão para a seguinte. */
 export const Explicacao: React.FC<ExplicacaoProps> = ({
-  largura, altura, x, y, corDestaque, fonte, escala, lugar, fundo, largura_frac, altura_frac, batidas, segundos,
+  largura, altura, x, y, corDestaque, fonte, escala, lugar, fundo, acabamento, largura_frac, altura_frac, batidas, segundos,
   duracaoEntrada, duracaoSaida,
 }) => {
   const frame = useCurrentFrame();
@@ -67,7 +69,7 @@ export const Explicacao: React.FC<ExplicacaoProps> = ({
                    opacity: Math.min(1, entra * 1.5) * (1 - sai),
                    transform: lugar === 'faixa' ? `translateY(${(1 - Math.min(1, entra)) * -H * 0.06}px)` : `scale(${0.95 + 0.05 * entra - sai * 0.04})`,
                    borderRadius: arredondar, boxShadow: lugar === 'cartao' ? sombra(H * 0.08) : 'none'}}>
-        <Palco fundo={fundo} corDestaque={corDestaque} W={W} H={H} arredondar={arredondar}>
+        <Palco fundo={fundo} corDestaque={corDestaque} W={W} H={H} arredondar={arredondar} leve={acabamento === 'leve'}>
           {janelas.map((j, i) => {
             if (t < j.ini - 0.001 || t > j.fim + 0.001) return null;
             const Modelo = MODELOS[j.b.modelo];
