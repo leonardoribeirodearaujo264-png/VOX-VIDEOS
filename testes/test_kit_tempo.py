@@ -202,3 +202,15 @@ def test_versao_final_continua_com_sem_legenda_e_queima_separada(trab, monkeypat
     assert renders[0][-1].endswith("sem_legenda.mp4")      # o "sobe a legenda" reaproveita
     assert (trab / "versoes" / "v1" / "_chave.txt").exists()
     assert r["versao"] == "v1"
+
+
+def test_kit_garante_o_site_do_remotion_antes_de_renderizar_e_avisa_quando_recompila(trab, monkeypatch, capsys):
+    """Sem isto o render saia com a composicao ANTIGA (site compilado velho)."""
+    chamadas = []
+    monkeypatch.setattr(remotion, "garantir_site", lambda *a, **k: chamadas.append(1) or True)
+    monkeypatch.setattr(remotion, "renderizar", RemotionFalso(espera=0.0))
+    (trab / "scripts" / "titulo.json").write_text(json.dumps({"texto": "T"}), encoding="utf-8")
+    assert vox.main(["motion", "titulo", "--props", "scripts/titulo.json", "-o", "assets/t.webm"]) == 0
+    assert chamadas == [1]
+    eventos = [json.loads(l) for l in (trab / "eventos.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert any("atualizei as composicoes" in e.get("texto", "") for e in eventos)
