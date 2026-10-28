@@ -25,6 +25,9 @@ export function rotuloExportado(resultado, projeto) {
 
 /** O endereço do vídeo exportado: a versão tem o próprio final.mp4. */
 export function urlExportado(resultado, projeto, selo = 0) {
+  // versao exportada: o video bom e o render do projeto; o final.mp4 da versao
+  // e a conferencia (copia leve) e e o que dava "imagens ruins" na tela e no Salvar como
+  if (resultado?.versao && resultado?.exportado) return `/api/projetos/${projeto.id}/midia/render?t=${selo}`;
   if (resultado?.versao) {
     return `/api/projetos/${projeto.id}/agente/arquivo/versoes/${encodeURIComponent(resultado.versao)}/final.mp4?t=${selo}`;
   }
@@ -393,6 +396,11 @@ export function ModalProgresso({ tarefa, projeto, versao, aoFechar, aoAbrirPasta
               {tarefa.resultado?.duracao}s · {tarefa.resultado?.tamanho_mb} MB ·{" "}
               {tarefa.resultado?.encoder}
             </p>
+            {tarefa.resultado?.copia_cliente && (
+              <p className="mt-2 break-all text-[11px] text-emerald-300" data-copia-cliente>
+                Salvo na sua Área de Trabalho: {tarefa.resultado.copia_cliente}
+              </p>
+            )}
             {salvoEm && (
               <p className="mt-2 break-all text-[11px] text-emerald-300" data-salvo-em>Salvo em {salvoEm}</p>
             )}

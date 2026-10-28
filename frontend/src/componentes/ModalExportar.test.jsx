@@ -25,6 +25,20 @@ describe("exportação segue a seleção", () => {
     expect(urlExportado({ versao: "v3" }, PROJ, 5)).toBe("/api/projetos/p1/agente/arquivo/versoes/v3/final.mp4?t=5");
     expect(urlExportado({}, PROJ, 5)).toBe("/api/projetos/p1/midia/render?t=5");
   });
+
+  it("versão EXPORTADA mostra o render bom, não o final.mp4 de conferência da versão", () => {
+    expect(urlExportado({ versao: "v3", exportado: true }, PROJ, 5)).toBe("/api/projetos/p1/midia/render?t=5");
+  });
+
+  it("mostra onde o vídeo foi salvo na Área de Trabalho", () => {
+    const html = renderToStaticMarkup(
+      <ModalProgresso tarefa={{ estado: "ok", etapas: [],
+        resultado: { ...RESULTADO, versao: "v3", exportado: true, copia_cliente: "C:\\Users\\x\\Desktop\\VOX Exportados\\Meu vídeo-v3.mp4" } }}
+        projeto={PROJ} versao="v3" aoFechar={() => {}} aoAbrirPasta={() => {}} aoNova={() => {}} />,
+    );
+    expect(html).toContain("data-copia-cliente");
+    expect(html).toContain("VOX Exportados");
+  });
 });
 
 describe("vídeo pronto cabe na janela", () => {

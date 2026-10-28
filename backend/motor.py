@@ -317,8 +317,10 @@ def params_encoder(qualidade: str, escolhido: str) -> list[str]:
     # visualmente igual e bem mais leve. Nome desconhecido cai no padrao.
     crf = CRF_QUALIDADE.get(qualidade, CRF_QUALIDADE["alta"])
     if escolhido == "libx264":
+        # "alta" em veryfast: medido em 28/10/2026 (54 s, i5-3470, 1080x1920): medium 120 s e 48,5 MB,
+        # veryfast 78 s e 41,6 MB, SSIM 0,9544 x 0,9520 entre eles -- a diferenca nao se ve; so "maxima" usa medium
         return ["-c:v", "libx264", "-preset",
-                "medium" if qualidade in ("maxima", "alta") else "veryfast",
+                "medium" if qualidade == "maxima" else "veryfast",
                 "-crf", crf, "-pix_fmt", "yuv420p", "-profile:v", "high"]
     if not str(escolhido).startswith("h264_"):
         # encoder desconhecido (ex.: hevc_*) nao entra: volta para o libx264

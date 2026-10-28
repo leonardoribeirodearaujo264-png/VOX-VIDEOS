@@ -41,6 +41,19 @@ def _remotion_liberado(request, monkeypatch):
     yield
 
 
+@pytest.fixture(autouse=True)
+def _area_de_trabalho_falsa(monkeypatch, tmp_path_factory):
+    """Nenhum teste de exportacao pode escrever na Area de Trabalho de verdade (pasta_cliente.copiar)."""
+    try:
+        import pasta_cliente
+    except Exception:            # ambiente sem backend
+        yield
+        return
+    falsa = tmp_path_factory.mktemp("area_de_trabalho")
+    monkeypatch.setattr(pasta_cliente, "area_de_trabalho", lambda: falsa)
+    yield
+
+
 
 # ---------------------------------------------------------------------------
 # Trava: nenhum teste pode mudar a pasta padrao de projetos do computador.

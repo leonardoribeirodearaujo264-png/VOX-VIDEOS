@@ -325,14 +325,24 @@ def montar(trab: Path, arquivo: Path, previa: bool = False, avisar=None, destino
     # num iPhone 4K 120 fps HDR: a prévia do original passava de 15 min (ajuste
     # de cor HDR em ponto flutuante) e a rodada caia no meio.
     leve = (pj.get("leve") or {}) if destino is None and pj.get("fonte_leve")         and (trab / pj["fonte_leve"]).exists() else None
-    src = _dentro(trab, pj["fonte_leve"] if leve is not None else pj["fonte"])
+    formato = ed.get("formato") or pj.get("formato") or "9:16"
+    larg, alt = {"16:9": (1920, 1080), "1:1": (1080, 1080)}.get(formato, (1080, 1920))
+    # Exportacao de fonte pesada (4K HDR 120 fps): le a copia MESTRE (1080p, 30 fps,
+    # SDR, backend/mestre.py), feita uma vez, em vez de decodificar o original de novo.
+    # Com fundo trocado o recorte da pessoa le o original em resolucao cheia: fica nele.
+    import mestre
+    # (o mestre e 30 fps: quem pede 60 fps da fonte de 120 continua lendo o original)
+    mest = (mestre.usar(trab, pj, larg, alt)
+            if destino is not None and not ed.get("fundo") and float((codificacao or {}).get("fps") or 0) <= 30.5
+            else None)
+    src = _dentro(trab, pj["fonte_leve"] if leve is not None else mest["fonte_usada"] if mest else pj["fonte"])
     if leve is not None:
         pj = {**pj, "largura": leve.get("largura") or 720, "altura": leve.get("altura") or 1280,
               "fps": leve.get("fps") or 30, "rotacao": 0, "hdr": False, "fonte_usada": pj["fonte_leve"]}
+    elif mest is not None:
+        pj = {**pj, **mest}
     dur = float(pj["duracao"])
     fps = float(pj.get("fps") or 30)
-    formato = ed.get("formato") or pj.get("formato") or "9:16"
-    larg, alt = {"16:9": (1920, 1080), "1:1": (1080, 1080)}.get(formato, (1080, 1920))
 
     # ---- trechos que ficam ----
     manter = [[float(a), float(b)] for a, b in (ed.get("manter") or [])]
@@ -716,6 +726,14 @@ def _render_imagem(q, src, marca_png, blocos, larg, alt, caminho_matte, caminho_
         # a legenda (so na previa) entra aqui, no tamanho da tela, antes de reduzir
         filtros += ";[v]%sscale=540:-2[vp]" % ((_filtro_ass(ass, fontsdir) + ",") if ass is not None else "")
     saida_v = "[vp]" if previa else "[v]"
+    import tempo
+    # Limite DURO de duracao. O `fps=` do fim da cadeia (exportacao com FPS escolhido) nao encerra o
+    # video quando o grafo tem overlay: o export de um video de 54 s saiu com 1802 s (30 min de ultimo
+    # quadro congelado, 25 min de encoder e 171 MB; 28/10/2026), e `-shortest` nao pega porque o audio
+    # tem `apad`. O planejado + meio quadro a 30 fps e o fim do video, nunca mais que isso.
+    planejada = tempo.duracao_saida(blocos or [], float(q["video"].get("duracao") or 0))
+    # sem duracao conhecida nao ha o que limitar (nunca cortar a 0 s)
+    limite_t = ["-t", "%.3f" % (planejada + 0.034)] if planejada > 0.25 else []
     if codificacao is not None and not previa:
         fim = ([_filtro_ass(ass, fontsdir)] if ass is not None else []) + (
             ["fps=%s" % codificacao["fps"]] if codificacao.get("fps") else [])
@@ -728,12 +746,12 @@ def _render_imagem(q, src, marca_png, blocos, larg, alt, caminho_matte, caminho_
     # intermediario de alta qualidade e rapido (medido: medium 108 s x veryfast 24 s
     # para 35 s de video neste i5; tamanho igual); a legenda e queimada por cima
     if codificacao is not None and not previa:
-        args += [*codificacao["video"], "-shortest", "-movflags", "+faststart", str(sem_leg)]
+        args += [*codificacao["video"], "-shortest", *limite_t, "-movflags", "+faststart", str(sem_leg)]
     else:
         args += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "26" if previa else "16",
-                 "-pix_fmt", "yuv420p", "-profile:v", "high", "-shortest", "-movflags", "+faststart", str(sem_leg)]
+                 "-pix_fmt", "yuv420p", "-profile:v", "high", "-shortest", *limite_t,
+                 "-movflags", "+faststart", str(sem_leg)]
     avisar("passo", "renderizando %s" % ("a previa" if previa else "a versao %s" % vdir.name))
-    import tempo
     codigo, erro = _rodar_ffmpeg(args, vdir, tempo.duracao_saida(blocos or [], float(q["video"].get("duracao") or 0)),
                                  avisar, "renderizando a previa" if previa else "renderizando")
     if codigo != 0 or not sem_leg.exists():

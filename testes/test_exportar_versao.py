@@ -321,3 +321,111 @@ def test_sair_modo_mao_salva_o_pendente_e_restaura(tmp_path, monkeypatch):
     assert c.post("/api/projetos/p1/agente/modo-mao", json={"versao": "v3"}).status_code == 200
     r2 = c.post("/api/projetos/p1/agente/sair-modo-mao").json()
     assert r2["salvou"] is None and "modo_mao" not in r2["projeto"]
+
+
+# ------------------------- o video bom e o exportado (28/10/2026, "imagens ruins") ----
+def test_exportar_versao_copia_para_a_area_de_trabalho_e_salva_o_exportado(tmp_path, monkeypatch):
+    """O final.mp4 da versao e a conferencia (copia leve 720p); o Salvar como entregava ESSE
+    em vez do render exportado. Agora, versao exportada = o render do projeto, e uma copia
+    vai para a Area de Trabalho do cliente."""
+    backend, c, d, trab = _pronto(tmp_path, monkeypatch)
+    _lavfi(trab / "versoes" / "v3" / "final.mp4", ar=44100)          # fora do padrao: renderiza de novo
+    avisos = []
+
+    class Kit:
+        ErroMontar = RuntimeError
+
+        @staticmethod
+        def montar(trab_, arquivo, destino=None, avisar=None, **k):
+            avisar("passo", "renderizando a versao v3")
+            avisar("progresso", "renderizando: 50%", pct=50)
+            avisos.append("ok")
+            _lavfi(Path(destino) / "final.mp4")
+
+    monkeypatch.setattr(backend, "_kit_montar", lambda: Kit)
+    monkeypatch.setattr(backend.mestre, "garantir", lambda *a, **k: False)
+    t = _esperar(c.post("/api/projetos/p1/agente/exportar-versao", json={"versao": "v3"}).json()["id"])
+    assert t["estado"] == "ok", t
+    res = t["resultado"]
+    assert avisos and res["exportado"] is True
+    copia = Path(res["copia_cliente"])
+    assert copia.parent.name == "VOX Exportados" and copia.name.endswith("-v3.mp4")
+    assert copia.read_bytes() == (d / "renders" / "final.mp4").read_bytes()
+    assert backend.ler("p1")["ultimo_render"]["pasta_cliente"] == str(copia.parent)
+
+    destino = tmp_path / "salvo.mp4"
+    monkeypatch.setattr(backend, "_janela_salvar", lambda nome: str(destino))
+    r = c.post("/api/projetos/p1/salvar-como", json={"versao": "v3", "nome": "x.mp4"})
+    assert r.status_code == 200 and r.json()["ok"], r.text
+    assert destino.read_bytes() == (d / "renders" / "final.mp4").read_bytes()
+    assert destino.read_bytes() != (trab / "versoes" / "v3" / "final.mp4").read_bytes()
+
+
+def test_salvar_como_de_versao_nao_exportada_continua_na_versao(tmp_path, monkeypatch):
+    backend, c, d, trab = _pronto(tmp_path, monkeypatch)
+    _lavfi(trab / "versoes" / "v3" / "final.mp4")
+    (d / "renders").mkdir(exist_ok=True)
+    _lavfi(d / "renders" / "final.mp4", ar=44100)                    # render de OUTRA versao
+    destino = tmp_path / "salvo.mp4"
+    monkeypatch.setattr(backend, "_janela_salvar", lambda nome: str(destino))
+    r = c.post("/api/projetos/p1/salvar-como", json={"versao": "v3", "nome": "x.mp4"})
+    assert r.status_code == 200, r.text
+    assert destino.read_bytes() == (trab / "versoes" / "v3" / "final.mp4").read_bytes()
+
+
+def test_mestre_so_e_pedido_sem_fundo_e_ate_30_fps(tmp_path, monkeypatch):
+    backend, c, d, trab = _pronto(tmp_path, monkeypatch)
+    _lavfi(trab / "versoes" / "v3" / "final.mp4", ar=44100)
+    ed_v3 = trab / "versoes" / "v3" / "edicao.json"
+    dados = json.loads(ed_v3.read_text(encoding="utf-8"))
+    dados.pop("fundo", None)                                       # com fundo trocado o original e necessario
+    ed_v3.write_text(json.dumps(dados), encoding="utf-8")
+    chamadas = []
+    monkeypatch.setattr(backend.mestre, "garantir", lambda *a, **k: chamadas.append(a[2:4]) or False)
+    monkeypatch.setattr(backend.motor, "capacidades", lambda: {"escolhido": "libx264", "hardware": []})
+
+    class Kit:
+        ErroMontar = RuntimeError
+
+        @staticmethod
+        def montar(trab_, arquivo, destino=None, **k):
+            _lavfi(Path(destino) / "final.mp4")
+
+    monkeypatch.setattr(backend, "_kit_montar", lambda: Kit)
+    (trab / "entrada").mkdir(exist_ok=True)
+    (trab / "entrada" / "projeto.json").write_text(json.dumps({"formato": "9:16", "fonte": "entrada/video.mov"}), encoding="utf-8")
+    assert _esperar(c.post("/api/projetos/p1/agente/exportar-versao", json={"versao": "v3"}).json()["id"])["estado"] == "ok"
+    assert chamadas == [(1080, 1920)]
+    chamadas.clear()
+    # 60 fps pedidos: o mestre e 30 fps, nao serve
+    assert _esperar(c.post("/api/projetos/p1/agente/exportar-versao",
+                           json={"versao": "v3", "fps": 60}).json()["id"])["estado"] == "ok"
+    assert chamadas == []
+
+
+def test_kit_limita_a_duracao_do_export_ao_planejado(tmp_path, monkeypatch):
+    """28/10/2026: o `fps=` no fim da cadeia nao encerrava o video; o export de 54 s saiu com 1802 s
+    (30 min de ultimo quadro, 25 min de encoder). `-t` com o planejado e o limite duro."""
+    import montar
+    import grafo
+    vistos = []
+    def falso(args, cwd, dur, avisar, rotulo, timeout=7200):
+        vistos.append(args)
+        Path(args[-1]).write_bytes(b"x")
+        return 0, ""
+
+    monkeypatch.setattr(montar, "_rodar_ffmpeg", falso)
+    monkeypatch.setattr(motor, "filtro_audio", lambda *a, **k: "[0:a]anull[a]")
+    monkeypatch.setattr(grafo, "montar", lambda *a, **k: ([], "[0:v]null[v]", None))
+    q = {"video": {"tem_audio": True, "duracao": 70.0}}
+    cod = {"fps": 30, "video": motor.params_encoder("alta", "libx264")}
+    blocos = [[2.0, 12.0], [20.0, 64.0]]                          # 10 s + 44 s = 54 s planejados
+    montar._render_imagem(q, tmp_path / "f.mov", None, blocos, 1080, 1920, None, None, None, {}, {},
+                          30.0, False, tmp_path / "final.mp4", tmp_path, lambda *a, **k: None, codificacao=cod)
+    a = vistos[0]
+    assert abs(float(a[a.index("-t") + 1]) - 54.034) < 0.01
+    assert a.index("-t") < a.index("-movflags")                    # opcao de SAIDA, antes do arquivo
+    # sem duracao conhecida: nao corta a 0 s
+    montar._render_imagem({"video": {"tem_audio": True}}, tmp_path / "f.mov", None, None, 1080, 1920, None, None, None,
+                          {}, {}, 30.0, False, tmp_path / "f2.mp4", tmp_path, lambda *a, **k: None, codificacao=cod)
+    assert "-t" not in vistos[1]

@@ -49,6 +49,8 @@ import layout  # noqa: E402
 import legenda_premium  # noqa: E402
 import locais  # noqa: E402
 import copia_edicao  # noqa: E402
+import mestre  # noqa: E402
+import pasta_cliente  # noqa: E402
 import migracao  # noqa: E402
 import diario  # noqa: E402
 import licenca as lic  # noqa: E402
@@ -2029,8 +2031,15 @@ def exportar(pid: str, opcoes: dict | None = None):
             antes = {}
         if antes.get("chave") == chave and saida.is_file() and not motor.problemas_mp4(saida):
             t.etapa(6, "nada mudou desde a última exportação: usando o vídeo pronto")
-            return {**(antes.get("resultado") or {"arquivo": saida.name, "pasta": str(saida.parent)}),
-                    "reaproveitado": True}
+            r_antes = {**(antes.get("resultado") or {"arquivo": saida.name, "pasta": str(saida.parent)}),
+                       "reaproveitado": True}
+            # a copia da Area de Trabalho pode ter sido apagada ou movida: sem ela, copia de novo
+            if not (r_antes.get("copia_cliente") and Path(r_antes["copia_cliente"]).is_file()):
+                r_antes.pop("copia_cliente", None)
+                nova = pasta_cliente.copiar(saida, p.get("nome") or pid, opcoes.get("_versao"))
+                if nova:
+                    r_antes["copia_cliente"] = str(nova)
+            return r_antes
         guardado.unlink(missing_ok=True)
 
         t.etapa(1, "conferindo o encoder e o destino")
@@ -2242,7 +2251,14 @@ def exportar(pid: str, opcoes: dict | None = None):
             args += ["-r", str(q["render"]["fps"])]
         # -shortest: com cenario em video e -stream_loop -1 a entrada e
         # infinita, e sem isto o render nunca terminaria
-        args += ["-shortest",
+        # -t: limite duro no planejado (+0,1 s). Um video que nao encerra (overlay + fps no fim da
+        # cadeia) saiu com 1802 s em vez de 54 s no export da versao (28/10/2026); aqui e a mesma rede
+        # (em quadros, como o `select` do grafo: a soma de tempos erra 2-3 quadros com muitos cortes)
+        _fps_t = float(q["video"].get("fps") or 30)
+        _dur_t = float(q["video"]["duracao"])
+        _plano_t = (tempo.duracao_saida_em_quadros(blocos, _dur_t, _fps_t) / _fps_t) if blocos else _dur_t
+        args += ["-t", "%.3f" % (_plano_t + 0.25),
+                 "-shortest",
                  "-colorspace", "bt709", "-color_primaries", "bt709",
                  "-color_trc", "bt709", "-color_range", "tv",
                  "-movflags", "+faststart", "-progress", "pipe:1", "-nostats",
@@ -2313,8 +2329,12 @@ def exportar(pid: str, opcoes: dict | None = None):
         for c in conferencia:
             print("[exportar] conferencia: %s" % c, file=sys.stderr, flush=True)
         q = com_padroes(ler(pid))
+        copia = pasta_cliente.copiar(
+            saida, q.get("nome") or pid,
+            opcoes.get("_versao") or ("parte-%d" % parte if parte else None))
         feito = {"arquivo": saida.name, **info, "encoder": escolhido,
-                 "em": datetime.now().isoformat(timespec="seconds")}
+                 "em": datetime.now().isoformat(timespec="seconds"),
+                 **({"pasta_cliente": str(copia.parent)} if copia else {})}
         if parte:
             # uma parte nao e "o render do projeto": final.mp4 e etapas.render ficam como estao
             q["ultimo_render_partes"] = {**(q.get("ultimo_render_partes") or {}), str(parte): feito}
@@ -2334,9 +2354,11 @@ def exportar(pid: str, opcoes: dict | None = None):
             except Exception as e:  # noqa: BLE001 -- o arquivo exportado ja esta pronto
                 avisos.append("a versão à mão não recebeu o render: %s" % e)
         r = {"arquivo": saida.name, **info, "encoder": escolhido,
-             "pasta": str(saida.parent), "avisos": avisos, "conferencia": conferencia}
+             "pasta": str(saida.parent), "avisos": avisos, "conferencia": conferencia,
+             **({"copia_cliente": str(copia)} if copia else {})}
         if opcoes.get("_versao"):
             r["versao"] = opcoes["_versao"]
+            r["exportado"] = True
         if parte:
             r["parte"] = parte
         if not avisos and not conferencia:
@@ -3897,8 +3919,31 @@ def agente_exportar_versao(pid: str, corpo: dict):
                 enc = caps["escolhido"] if hardware == "auto" else hardware
                 extra["codificacao"] = {"fps": fps,
                                         "video": motor.params_encoder(qualidade or "alta", enc)}
+
+            # a barra da etapa: se a copia mestre foi feita agora, ela ocupa a 1a metade e o render a 2a
+            faixa = [0.0, 1.0]
+
+            def avisar(tipo, texto="", **k):
+                # o progresso real do ffmpeg na barra (antes ela ficava parada em 71%)
+                if tipo == "progresso":
+                    t.progresso_na_etapa(faixa[0] + faixa[1] * float(k.get("pct") or 0) / 100.0, texto)
+                elif tipo == "passo":
+                    t.publicar(mensagem=texto)      # so o texto: a fracao nunca volta atras
+            # fonte pesada (4K HDR): a cópia mestre 1080p, feita uma vez, em vez de
+            # decodificar o original a cada exportação (25 min -> minutos)
+            if not ed.get("fundo") and float(fps or 0) <= 30.5:
+                try:
+                    pj = json.loads((trab / "entrada" / "projeto.json").read_text(encoding="utf-8"))
+                    larg, alt = dimensoes(ed.get("formato") or pj.get("formato"))
+                    if mestre.garantir(trab, pj, larg, alt, cancelado=cancelador(t),
+                                       progresso=lambda f, m: t.progresso_na_etapa(f * 0.5, m)):
+                        faixa[:] = [0.5, 0.5]
+                except motor.Cancelado:
+                    raise
+                except Exception as e:  # noqa: BLE001 -- sem mestre exporta do original, so mais lento
+                    logging.getLogger("vox").warning("copia mestre nao saiu (%s): exportando do original", e)
             try:
-                montar.montar(trab, vdir / "edicao.json", destino=destino, **extra)
+                montar.montar(trab, vdir / "edicao.json", destino=destino, avisar=avisar, **extra)
             except montar.ErroMontar as e:
                 raise RuntimeError(str(e))
             origem = destino / "final.mp4"
@@ -3907,16 +3952,21 @@ def agente_exportar_versao(pid: str, corpo: dict):
         tmp = saida.with_name("final.tmp.mp4")
         shutil.copy2(origem, tmp)
         os.replace(tmp, saida)
+        # o render guardado do "Exportar" normal descreve OUTRO video: nao pode ser devolvido como "pronto"
+        saida.with_suffix(".exportacao.json").unlink(missing_ok=True)
         info = dados_video(saida)
         if not info["largura"] or info["duracao"] < 0.3:
             raise RuntimeError("o arquivo final saiu inválido")
         q = com_padroes(ler(pid))
+        copia = pasta_cliente.copiar(saida, q.get("nome") or pid, versao)
         q["ultimo_render"] = {"arquivo": "final.mp4", **info, "versao": versao,
-                              "em": datetime.now().isoformat(timespec="seconds")}
+                              "em": datetime.now().isoformat(timespec="seconds"),
+                              **({"pasta_cliente": str(copia.parent)} if copia else {})}
         gravar(pid, q)
-        return {"arquivo": "final.mp4", **info, "versao": versao,
+        return {"arquivo": "final.mp4", **info, "versao": versao, "exportado": True,
                 "fps_pedido": fps, "qualidade": qualidade or "alta", "copiou": copiar,
-                "pasta": str(saida.parent), "avisos": []}
+                "pasta": str(saida.parent), "avisos": [],
+                **({"copia_cliente": str(copia)} if copia else {})}
 
     return tarefas.iniciar("exportar", ETAPAS_EXPORTAR, trabalho, pid)
 
@@ -3991,6 +4041,10 @@ def aplicar_prompt(pid: str, corpo: dict):
 def abrir_pasta(pid: str):
     d = proj_dir(pid) / "renders"
     d.mkdir(exist_ok=True)
+    # a pasta do cliente (Area de Trabalho\VOX Exportados) vale sobre a do projeto
+    cliente = (com_padroes(ler(pid)).get("ultimo_render") or {}).get("pasta_cliente")
+    if cliente and Path(cliente).is_dir():
+        d = Path(cliente)
     subprocess.Popen(["explorer", str(d)],
         creationflags=caminhos.SEM_JANELA)
     return {"ok": True, "pasta": str(d)}
@@ -4034,6 +4088,14 @@ def salvar_como(pid: str, corpo: dict | None = None):
         if not re.fullmatch(r"v\d{1,4}", versao):
             raise HTTPException(400, "versão inválida")
         origem = agente_trabalho.pasta(proj_dir(_pid_agente(pid))) / "versoes" / versao / "final.mp4"
+        # O final.mp4 da versao e a conferencia (feita da copia leve de 720p). Se
+        # esta versao foi exportada, o video bom e o render do projeto: era ele
+        # que o cliente devia receber e nao recebia (28/10/2026, "imagens ruins").
+        # (a exportacao da versao grava no projeto de ORIGEM do agente, nao no filho do "Ajustar a mao")
+        pid_o = _pid_agente(pid)
+        exportado = proj_dir(pid_o) / "renders" / "final.mp4"
+        if (com_padroes(ler(pid_o)).get("ultimo_render") or {}).get("versao") == versao and exportado.is_file():
+            origem = exportado
     elif corpo.get("parte") is not None:
         try:
             n = partes.validar(com_padroes(ler(pid)), corpo["parte"])
