@@ -239,13 +239,32 @@ def garantir_ferramentas_de_compilacao(t=None, cancelado=None) -> bool:
     NAO e `npm ci`: o `ci` apaga o node_modules inteiro antes de instalar,
     e o Chrome Headless Shell (280 MB) mora em node_modules/.remotion.
     """
-    if _bundler() is not None and _cli() is not None:
+    if _bundler() is not None and _cli() is not None and not dependencias_faltando():
         return False
     _npm(["install", "--include=dev", "--no-save"], t, cancelado, "npm install (bundler)")
     if _bundler() is None or _cli() is None:
         raise ErroRemotion("npm terminou mas o @remotion/bundler nao esta instalado; "
                            "em Configuracao, clique em \"Baixar e instalar de novo\"", codigo="sem_bundler")
+    faltam = dependencias_faltando()
+    if faltam:
+        raise ErroRemotion("o npm terminou mas ainda faltam pacotes do Remotion (%s); verifique a internet e "
+                           "tente de novo, ou em Configuracao clique em \"Baixar e instalar de novo\""
+                           % ", ".join(faltam), codigo="sem_dependencias")
     return True
+
+
+def dependencias_faltando() -> list[str]:
+    """Pacotes que o package.json do projeto pede (dependencies) e que nao estao em node_modules.
+
+    O VOX atualiza o NOSSO codigo (src/, package.json e lock) mas so instalava pacote quando o bundler tinha
+    sido podado. Uma instalacao feita antes de entrar `remotion-captions-themes` ficava com o codigo novo e sem o
+    pacote: a compilacao falhava com "Module not found" (visto em 28/10/2026 no chat: "compilacao falhou (codigo 1)").
+    """
+    try:
+        deps = json.loads((_projeto() / "package.json").read_text(encoding="utf-8")).get("dependencies") or {}
+    except (OSError, ValueError):
+        return []
+    return sorted(n for n in deps if not (_projeto() / "node_modules" / Path(*n.split("/")) / "package.json").exists())
 
 
 def compilar_site(t=None, cancelado=None) -> None:

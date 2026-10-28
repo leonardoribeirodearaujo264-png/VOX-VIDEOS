@@ -308,6 +308,8 @@ def test_recompilar_depois_da_poda_reinstala_o_bundler_e_poda_de_novo(base, monk
             assert "ci" not in cmd
             for rel in ("@remotion/bundler/package.json", "@remotion/cli/remotion-cli.js"):
                 f = proj / "node_modules" / rel; f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(b"x")
+            for n in json.loads((proj / "package.json").read_text(encoding="utf-8"))["dependencies"]:
+                f = proj / "node_modules" / Path(*n.split("/")) / "package.json"; f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(b"{}")
         elif rotulo == "compilacao":
             assert cmd[1] == "bundle.mjs" and remotion._bundler() is not None, "compilou sem o bundler"
             (proj / "node_modules" / ".cache").mkdir(exist_ok=True)

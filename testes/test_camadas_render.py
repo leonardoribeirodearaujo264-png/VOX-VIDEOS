@@ -204,6 +204,10 @@ def test_fila_recompila_o_site_quando_as_composicoes_mudam(monkeypatch, tmp_path
     for rel in ("node_modules/@remotion/bundler/package.json", "node_modules/@remotion/cli/remotion-cli.js",
                 "node_modules/@remotion/renderer/package.json"):
         (proj / rel).parent.mkdir(parents=True, exist_ok=True); (proj / rel).write_text("{}")
+    # os pacotes de runtime tambem estao instalados (senao a compilacao os instalaria antes)
+    for n in json.loads((remotion.FONTE / "package.json").read_text(encoding="utf-8"))["dependencies"]:
+        (proj / "node_modules" / Path(*n.split("/")) / "package.json").parent.mkdir(parents=True, exist_ok=True)
+        (proj / "node_modules" / Path(*n.split("/")) / "package.json").write_text("{}")
     npm = tmp_path / "Remotion" / "node" / "node_modules" / "npm" / "bin" / "npm-cli.js"
     npm.parent.mkdir(parents=True); npm.write_text("")       # a poda depois da compilacao usa o npm
     assert remotion.site_atualizado() is False                 # sem assinatura = velho
@@ -211,6 +215,10 @@ def test_fila_recompila_o_site_quando_as_composicoes_mudam(monkeypatch, tmp_path
 
     def rodar(cmd, cwd, t, cancelado, rotulo, **k):
         rodou.append((cmd[-1], rotulo))
+        if rotulo.startswith("npm install"):                     # o install traz tambem os pacotes de runtime
+            for n in json.loads((proj / "package.json").read_text(encoding="utf-8"))["dependencies"]:
+                f = proj / "node_modules" / Path(*n.split("/")) / "package.json"
+                f.parent.mkdir(parents=True, exist_ok=True); f.write_text("{}")
         return ""
     monkeypatch.setattr(remotion, "_rodar", rodar)
     monkeypatch.setattr(remotion, "garantir_site", remotion.garantir_site_real)   # a bateria o trava (conftest)
@@ -248,3 +256,55 @@ def test_chip_com_instagram_tem_o_glifo_a_esquerda(tmp_path):
                        capture_output=True, text=True)
     assert r.returncode == 0, r.stderr[-300:]
     assert saida.exists()
+
+
+def test_compilar_instala_o_pacote_que_o_package_json_pede_e_nao_esta_instalado(tmp_path, monkeypatch):
+    """Instalacao antiga + codigo novo: o bundler existe, mas `remotion-captions-themes` nao. Antes o VOX so
+    reinstalava se o bundler faltasse e a compilacao quebrava com "Module not found" (28/10/2026)."""
+    import json
+    import locais
+    import remotion
+    monkeypatch.setattr(locais, "BASE", tmp_path)
+    proj = tmp_path / "Remotion" / "projeto"
+    (proj / "node_modules").mkdir(parents=True)
+    (proj / "package.json").write_text(json.dumps(
+        {"dependencies": {"remotion": "1", "@remotion/captions": "1", "remotion-captions-themes": "1"}}))
+
+    def pacote(nome):
+        d = proj / "node_modules" / Path(*nome.split("/"))
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "package.json").write_text("{}")
+    for n in ("remotion", "@remotion/captions", "@remotion/bundler"):
+        pacote(n)
+    (proj / "node_modules" / "@remotion" / "cli").mkdir(parents=True)
+    (proj / "node_modules" / "@remotion" / "cli" / "remotion-cli.js").write_text("")
+    assert remotion.dependencias_faltando() == ["remotion-captions-themes"]
+    chamadas = []
+
+    def npm(args, t, cancelado, rotulo):
+        chamadas.append(args)
+        pacote("remotion-captions-themes")                    # o npm install trouxe o que faltava
+        return ""
+    monkeypatch.setattr(remotion, "_npm", npm)
+    assert remotion.garantir_ferramentas_de_compilacao() is True
+    assert chamadas == [["install", "--include=dev", "--no-save"]]
+    assert remotion.dependencias_faltando() == []
+    assert remotion.garantir_ferramentas_de_compilacao() is False   # tudo la: nao reinstala
+    assert len(chamadas) == 1
+
+
+def test_compilar_avisa_claro_se_o_npm_nao_trouxe_o_pacote(tmp_path, monkeypatch):
+    import json
+    import locais
+    import remotion
+    monkeypatch.setattr(locais, "BASE", tmp_path)
+    proj = tmp_path / "Remotion" / "projeto"
+    (proj / "node_modules" / "@remotion" / "bundler").mkdir(parents=True)
+    (proj / "node_modules" / "@remotion" / "bundler" / "package.json").write_text("{}")
+    (proj / "node_modules" / "@remotion" / "cli").mkdir(parents=True)
+    (proj / "node_modules" / "@remotion" / "cli" / "remotion-cli.js").write_text("")
+    (proj / "package.json").write_text(json.dumps({"dependencies": {"remotion-captions-themes": "1"}}))
+    monkeypatch.setattr(remotion, "_npm", lambda *a, **k: "")     # npm "funcionou" mas nada foi instalado
+    with pytest.raises(remotion.ErroRemotion) as e:
+        remotion.garantir_ferramentas_de_compilacao()
+    assert e.value.codigo == "sem_dependencias" and "remotion-captions-themes" in str(e.value)
