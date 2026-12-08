@@ -1,0 +1,115 @@
+# ---------------------------------------------------------------------------
+# VOX Videos -- o que NUNCA sobe.
+#
+# A regra mais importante deste arquivo e a primeira: projects/ guarda video
+# de cliente real. Um commit errado publica o material de outra pessoa, e no
+# Git isso nao se apaga de verdade -- fica no historico. Por isso a pasta
+# inteira esta fora, e nao so os arquivos de video.
+# ---------------------------------------------------------------------------
+
+# --- material de cliente: nada aqui sai da maquina ---
+projects/
+*.mp4
+*.mov
+*.mkv
+*.avi
+*.webm
+*.wav
+*.m4a
+*.mp3
+
+# --- segredos ---
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+licenca.json
+credenciais*.json
+# caminho local do Python de quem desenvolve: e um caminho de maquina
+python-ref.txt
+
+# --- coisas pesadas que se baixam de novo ---
+# `_modelos/` estava escrito em portugues, mas a pasta real chama `models/`:
+# por causa dessa diferenca o modelo do Whisper (461 MB) entrou no indice, e
+# o GitHub recusa arquivo acima de 100 MB -- o push teria falhado inteiro.
+# O instalador baixa esse modelo sozinho, entao ele nao precisa subir.
+_modelos/
+models/
+_ffmpeg/
+_python/
+_elementos/cache/
+node_modules/
+.venv/
+venv/
+
+# --- builds e saidas ---
+frontend/dist/
+frontend/.vite/
+frontend/test-results/
+frontend/playwright-report/
+frontend/blob-report/
+build/
+dist/
+*.egg-info/
+
+# --- cache e temporarios ---
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+_tmp/
+*.log
+
+# --- codigo morto que ainda tem caminho de maquina dentro ---
+backend/_app_v1_backup.py
+
+# --- sistema operacional / editor ---
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/
+
+# --- atalho do Windows: guarda o caminho da pasta e o NOME DA MAQUINA ---
+*.lnk
+
+# --- presets criados pelo usuario desta instalacao ---
+# Os 26 presets de legenda numerados sao conteudo do produto e sobem.
+# Os salvos pelo usuario nao: um deles guardava o @ de uma cliente real, que
+# viraria a marca d'agua padrao de todo mundo que instalasse o editor.
+/presets/*.json
+/presets/legendas/_*.json
+
+# --- ponteiro da pasta de dados ---
+# Guarda o caminho que ESTA maquina escolheu. E de maquina, nao de projeto.
+base.txt
+
+# --- backups locais antes de editar ---
+# Copia de seguranca da maquina de quem desenvolve, nao e fonte. O
+# _backup/projetos-* chega a conter JSON de projeto de cliente.
+_backup/
+
+# --- pacotes gerados para entrega ---
+_pacote/
+
+# --- motion graphics: so o resultado sobe, nunca a ferramenta ---
+# O Blender portatil tem cerca de 1 GB e fica so na maquina de
+# desenvolvimento. As sequencias PNG intermediarias tambem nao: o que vale
+# sao os .webm e os .json em _motion/saida/, que somam 2 MB.
+_motion/blender/
+_motion/provas/
+
+_cliente-teste/
+
+# --- registro local de consumo de IA ---
+_uso/
+
+# --- material de referencia e saidas de teste ---
+_referencias/
+test-results/
+playwright-report/
+_relatorios/

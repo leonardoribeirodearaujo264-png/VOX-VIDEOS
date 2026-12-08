@@ -1,141 +1,317 @@
-# VOX Videos
+# OpenReel Video
 
-Editor de vídeo vertical e horizontal que roda **no seu computador**. Corta,
-legenda, recorta o fundo e exporta sem mandar o seu vídeo para lugar nenhum.
+**[English](README.md) | [简体中文](README.zh-CN.md)**
 
----
+> **The open source CapCut alternative. Professional video editing in your browser. No uploads. No installs. 100% open source.**
 
-## Instalar
+OpenReel Video is a fully-featured browser-based video editor that runs entirely client-side. Built with React, TypeScript, WebCodecs, and WebGPU for professional-grade video editing without the need for expensive software or cloud processing.
 
-1. Baixe o **instalador** (um arquivo pequeno, de poucos KB).
-2. Dê **dois cliques** nele. Ele pergunta onde instalar — Enter usa a pasta
-   padrão. Daí em diante é automático: baixa o editor, prepara tudo e mostra
-   o progresso.
-3. São de 5 a 15 minutos, dependendo da internet. Pode sair e voltar.
-4. No fim, aparece o atalho **VOX Videos** na sua área de trabalho.
+**[Open the editor](https://openreel-3pq.pages.dev/)** | **[Desktop downloads](https://github.com/Augani/openreel-video/releases/latest)** | **[Android APK](https://github.com/Augani/openreel-video/releases/tag/android-v1.0.19)** | **[Documentation](CONTRIBUTING.md)** | **[Discussions](https://github.com/Augani/openreel-video/discussions)** | **[Twitter](https://x.com/python_xi)**
 
-Não precisa descompactar nada, não precisa digitar comando, não precisa saber
-programar.
+While we sort out the OpenReel domain, please use the [Cloudflare editor](https://openreel-3pq.pages.dev/), the [OpenReel website on Cloudflare](https://open-reel.niiyeboah1996.workers.dev/), and [GitHub Releases for macOS, Windows, and Linux downloads](https://github.com/Augani/openreel-video/releases/latest).
 
-> Quem preferir pode baixar o `.zip` completo, descompactar e rodar o
-> `INSTALAR.bat` de dentro dele. Dá no mesmo.
+Choose the editor language in **Project settings → Editor → Language**. Czech, English, French, Simplified Chinese, Turkish and Vietnamese cover the full interface message catalog across Video, Image, Studio and the desktop editor. To help translate or review editing terms, see the [translation guide](CONTRIBUTING.md#-translation).
 
-### Se o Windows mostrar um aviso azul
-
-Na primeira vez, o Windows costuma mostrar **"O Windows protegeu o computador"**.
-Isso acontece com todo programa baixado da internet que não pagou por um
-certificado de assinatura. Clique em **Mais informações** → **Executar assim
-mesmo**.
-
-### O que o instalador baixa
-
-| O quê | De onde | Tamanho |
-|---|---|---|
-| Python | python.org (site oficial) | 11 MB |
-| Bibliotecas de vídeo e IA | pypi.org (repositório oficial) | ~780 MB |
-| FFmpeg | gyan.dev / GitHub (build oficial) | ~220 MB |
-| Modelo de recorte | GitHub (rembg) | 4,6 MB |
-
-Tudo fica **dentro da pasta do editor**. Nada é instalado no Windows, nada
-mexe no registro. Para desinstalar, rode `DESINSTALAR.bat` ou simplesmente
-apague a pasta.
+![OpenReel Editor](https://img.shields.io/badge/Lines%20of%20Code-130k+-blue) ![License](https://img.shields.io/badge/License-MIT-green) ![Status](https://img.shields.io/badge/Status-Beta-orange) ![Open Source](https://img.shields.io/badge/Open%20Source-100%25-brightgreen) [![Sponsor Augani](https://img.shields.io/github/sponsors/Augani?logo=githubsponsors&label=Sponsor&color=EA4AAA)](https://github.com/sponsors/Augani)
 
 ---
 
-## Usar
+## Why OpenReel?
 
-Clique no atalho. O editor abre no navegador, em `localhost:8000` — é o seu
-próprio computador, não um site.
-
-1. **Arraste o vídeo** para a tela.
-2. Espere a transcrição (ela é automática e roda aqui mesmo).
-3. **Aba "Chat IA"**: peça a edição em português. *"Edita esse vídeo no
-   automático"*, *"deixa a legenda amarela"*, *"tira os silêncios"*.
-4. **EXPORTAR**.
-
-As abas ao lado (Estilos, Legendas, Fundo, Elementos, Efeitos, Áudio) fazem
-tudo na mão, para quando você quiser ajustar você mesmo.
-
-### Formatos
-
-| Formato | Tamanho | Para onde |
-|---|---|---|
-| Vertical 9:16 | 1080×1920 | Reels, TikTok, Shorts |
-| YouTube 16:9 | 1920×1080 | YouTube, apresentação, TV |
-| Quadrado 1:1 | 1080×1080 | feed do Instagram, LinkedIn |
-
-Trocar o formato reposiciona legenda, marca e elementos sozinho. Se a gravação
-for vertical e você escolher 16:9, ligue o **fundo desfocado** para preencher
-as laterais — o editor avisa quando isso acontece.
+- **100% Client-Side** - Your videos never leave your device. No uploads, no cloud processing, complete privacy.
+- **No Installation** - Works in Chrome/Edge. Just open and start editing.
+- **Professional Features** - Multi-track timeline, keyframe animations, color grading, audio effects, and more.
+- **GPU Accelerated** - WebGPU and WebCodecs for smooth 4K editing and fast exports.
+- **Free Forever** - MIT licensed, no subscriptions, no watermarks.
 
 ---
 
-## A chave de IA
+## Features
 
-O chat e a edição automática usam inteligência artificial, cobrada por uso na
-**sua própria conta**. Você precisa de uma chave de API.
+### Video Editing
+- **Multi-track timeline** - Unlimited video, audio, image, text, and graphics tracks
+- **Real-time preview** - Smooth playback with GPU acceleration
+- **Precision editing** - Frame-accurate scrubbing, cut, trim, split, ripple delete
+- **Transitions** - Crossfade, dip to black/white, wipe, slide effects
+- **Video effects** - Brightness, contrast, saturation, blur, sharpen, glow, vignette, chroma key
+- **Blend modes** - Multiply, screen, overlay, add, subtract, and more
+- **Speed control** - 0.25x to 4x with audio pitch preservation
+- **Crop & transform** - Position, scale, rotation with 3D perspective
 
-1. Crie a chave em <https://console.anthropic.com>.
-2. No editor, clique na **engrenagem** (canto superior direito).
-3. Cole a chave e clique em **Salvar**.
+### Graphics & Text
+- **Professional text editor** - Rich styling, shadows, outlines, gradients
+- **20+ text animations** - Typewriter, fade, slide, bounce, pop, elastic, glitch
+- **Karaoke-style subtitles** - Word-by-word highlighting synced to audio
+- **Shape tools** - Rectangle, circle, arrow, polygon, star with fill/stroke
+- **SVG support** - Import SVGs with color tinting and animations
+- **Stickers & emoji** - Built-in library
+- **Background generator** - Solid colors, gradients, mesh gradients, patterns
+- **Keyframe animations** - Animate any property over time with 20+ easing curves
 
-O editor faz uma chamada mínima de teste antes de guardar, para você descobrir
-na hora se a chave está certa — e não dez minutos depois, no meio de uma
-edição.
+### Audio
+- **Multi-track mixing** - Unlimited audio tracks with real-time mixing
+- **Waveform visualization** - Visual audio editing
+- **Audio effects** - EQ, compressor, reverb, delay, chorus, flanger, distortion
+- **Volume & panning** - Per-clip controls with fade in/out
+- **Beat detection** - Auto-generate markers synced to music
+- **Audio ducking** - Auto-reduce music when dialog plays
+- **Noise reduction** - 3-pass noise removal (tonal, broadband, rumble)
 
-**Onde a chave fica:** no Gerenciador de Credenciais do Windows, o mesmo cofre
-onde o sistema guarda senhas. Nunca em arquivo de texto. Nunca enviada para
-nenhum servidor nosso — não existe servidor nosso. As chamadas saem do seu
-computador direto para o provedor.
+### Color Grading
+- **Color wheels** - Lift, gamma, gain controls
+- **HSL adjustments** - Hue, saturation, lightness fine-tuning
+- **Curves editor** - RGB and individual channel curves
+- **LUT support** - Import and apply 3D LUTs
+- **Built-in presets** - One-click color grading
 
-**O editor funciona sem chave.** Você perde o chat e a edição automática;
-corte, legenda, estilos, elementos, fundo, marca e exportação continuam todos
-funcionando.
+### Export
+- **MP4 (H.264/H.265)** - Universal compatibility
+- **WebM (VP8/VP9/AV1)** - Web-optimized format
+- **ProRes** - Professional intermediate format (Proxy, LT, Standard, HQ, 4444)
+- **Quality presets** - 4K @ 60fps, 1080p, 720p, 480p
+- **Custom settings** - Bitrate, frame rate, codec options, color depth
+- **Hardware encoding** - WebCodecs for fast exports
+- **AI upscaling** - Enhance resolution with WebGPU shaders
+- **Audio export** - MP3, WAV, AAC, FLAC, OGG
+- **Image sequences** - JPG, PNG, WebP frame export
+- **Progress tracking** - Real-time progress with cancel support
+
+### Professional Tools
+- **Unlimited undo/redo** - Full history with recovery
+- **Auto-save** - Never lose work (IndexedDB storage)
+- **Keyboard shortcuts** - Professional workflow
+- **Snap to grid** - Magnetic alignment
+- **Track management** - Show/hide, lock/unlock, reorder
+- **Subtitle support** - SRT import with customizable styling
+- **Screen recording** - Record screen, camera, or both
+- **Project sharing** - Export/import project files
+
+### Performance
+- **WebGPU rendering** - GPU-accelerated compositing
+- **WebCodecs API** - Hardware video decoding/encoding
+- **Frame caching** - LRU cache for smooth playback
+- **Web Workers** - Background processing
+- **4K support** - Edit and export in 4K resolution
 
 ---
 
-## Seus vídeos não saem daqui
+## Quick Start
 
-Transcrição, recorte da pessoa, legenda e renderização rodam **no seu
-computador**. Nenhum quadro do seu vídeo é enviado para a internet.
+### Try Online
+Open the **[browser editor](https://openreel-3pq.pages.dev/)** to start editing immediately.
 
-Quando você usa o chat, o que vai para a IA é: a **transcrição em texto**, a
-duração, e o estado da edição (qual estilo, quais cortes). O arquivo de vídeo
-nunca é enviado.
+To edit by chatting with OpenAI, Anthropic, or any OpenAI-compatible endpoint, follow the
+**[AI Editor setup guide](docs/AGENT-GUIDE.md#bring-your-own-key-web--desktop-chat)**.
 
----
+### Run Locally
 
-## Quando algo dá errado
+```bash
+# Clone the repository
+git clone https://github.com/Augani/openreel-video.git
+cd openreel-video
 
-| Sintoma | O que fazer |
-|---|---|
-| "Nenhum Python com as dependências" | Rode o `INSTALAR.bat` |
-| "FFmpeg não encontrado" | Rode o `INSTALAR.bat` |
-| A página abre dizendo "Falta construir a interface" | Rode o `INSTALAR.bat` |
-| "A chave de API não foi aceita" | Confira se copiou inteira, sem espaços |
-| "Você atingiu o limite de uso" | Limite da sua conta no provedor, não do editor |
-| O editor não abre no navegador | Feche tudo e clique no atalho de novo |
-| Exportação muito lenta | Normal sem placa de vídeo. O recorte do fundo é a parte cara — desligue o fundo se tiver pressa |
+# Install dependencies (requires Node.js 18+)
+pnpm install
 
-O relatório detalhado da instalação fica em `_instalacao/instalacao.log`.
-O relatório da última renderização fica em `projects/<seu projeto>/renders/ffmpeg.log`.
+# Start development server
+pnpm dev
 
----
+# Open http://localhost:5173
+```
 
-## Requisitos
+### Build for Production
 
-- Windows 10 ou 11, 64 bits
-- ~2,5 GB livres em disco (o editor) + espaço para os seus vídeos
-- 8 GB de memória recomendados
-- Internet **só na instalação** e para usar a IA
-
-Placa de vídeo NVIDIA não é obrigatória, mas acelera muito a exportação.
+```bash
+pnpm build
+pnpm preview
+```
 
 ---
 
-## Outros documentos
+## Browser Requirements
 
-- [`TERMOS.md`](TERMOS.md) — condições de uso
-- [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md) — avisos de licença
-- [`ARQUITETURA.md`](ARQUITETURA.md) — como foi construído, para quem dá suporte
-- [`BIBLIOTECAS.md`](BIBLIOTECAS.md) — o que foi usado e o que foi recusado
+| Browser | Version | Status |
+|---------|---------|--------|
+| Chrome | 94+ | Full support |
+| Edge | 94+ | Full support |
+| Firefox | 130+ | Full support |
+| Safari | 16.4+ | Full support |
+
+All major browsers now support WebCodecs for hardware-accelerated video encoding/decoding.
+
+**Recommended:**
+- 8GB+ RAM (16GB+ recommended for 4K; see [docs/known-limitations.md](docs/known-limitations.md))
+- Dedicated GPU for 4K editing
+- Modern multi-core CPU
+
+---
+
+## Architecture
+
+### Monorepo Structure
+
+```
+openreel/
+├── apps/web/              # React frontend (~66k lines)
+│   └── src/
+│       ├── components/    # UI components
+│       │   └── editor/    # Editor panels (Timeline, Preview, Inspector)
+│       ├── stores/        # Zustand state management
+│       ├── services/      # Auto-save, shortcuts, screen recording
+│       └── bridges/       # Engine coordination
+│
+└── packages/core/         # Core engines (~59k lines)
+    └── src/
+        ├── video/         # Video processing, WebGPU rendering
+        ├── audio/         # Web Audio API, effects, beat detection
+        ├── graphics/      # Canvas/THREE.js, shapes, SVG
+        ├── text/          # Text rendering, animations
+        ├── export/        # MP4/WebM encoding
+        └── storage/       # IndexedDB, serialization
+```
+
+### Key Technologies
+
+- **React 18** + **TypeScript** - Type-safe UI
+- **Zustand** - Lightweight state management
+- **MediaBunny** - Video/audio processing
+- **WebCodecs** - Hardware encoding/decoding
+- **WebGPU** - GPU-accelerated rendering
+- **Web Audio API** - Professional audio processing
+- **THREE.js** - 3D transforms and effects
+- **IndexedDB** - Local project storage
+
+### Design Principles
+
+- **Action-based editing** - Every edit is an undoable action
+- **Immutable state** - Predictable updates with Zustand
+- **Engine separation** - Video, audio, graphics engines are independent
+- **Progressive enhancement** - Graceful fallbacks (WebGPU → Canvas2D)
+
+---
+
+## AI-Managed Development
+
+OpenReel is an experiment in AI-assisted open source development. Claude AI helps manage:
+
+- **Issue triage** - Reviews and responds to issues
+- **Code implementation** - Writes features and fixes bugs
+- **Code review** - Maintains quality standards
+- **Documentation** - Keeps docs up to date
+
+Human oversight from Augustus ensures strategic direction and final approval on major changes. All code is public, tested, and follows best practices.
+
+**What this means for contributors:**
+- Issues get reviewed quickly (usually within 24 hours)
+- Bug fixes ship fast
+- Clear, detailed responses to questions
+- High code quality standards
+
+---
+
+## Contributing
+
+We welcome contributions! See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
+
+**Ways to contribute:**
+- Report bugs with reproduction steps
+- Suggest features in Discussions
+- Submit PRs for bugs or features
+- Improve documentation
+- Write tests
+- Share effect presets
+
+**Development workflow:**
+```bash
+# Fork and clone
+git clone https://github.com/Augani/openreel-video.git
+
+# Create feature branch
+git checkout -b feat/your-feature
+
+# Make changes, then test
+pnpm typecheck
+pnpm test
+pnpm lint
+
+# Commit with conventional commits
+git commit -m "feat: add your feature"
+
+# Push and open PR
+git push origin feat/your-feature
+```
+
+---
+
+## Roadmap
+
+### Completed
+- Multi-track timeline with drag-and-drop
+- Real-time video preview with GPU acceleration
+- Full editing suite (cut, trim, split, transitions)
+- Text editor with 20+ animations
+- Graphics (shapes, SVG, stickers, backgrounds)
+- Audio mixing with effects and beat detection
+- Color grading with LUT support
+- Keyframe animation system
+- Export to MP4/WebM (4K supported)
+- Screen recording
+- AI upscaling
+- Undo/redo with auto-save
+
+### In Progress
+- Nested sequences (timeline in timeline)
+- Motion tracking
+- More export formats (ProRes, GIF)
+- Plugin system
+
+### Planned
+- Adjustment layers
+- Advanced masking
+- Audio spectral editing
+- Collaborative editing
+- Mobile optimization
+
+---
+
+## License
+
+MIT License - Use freely for personal and commercial projects.
+
+See [LICENSE](LICENSE) for details.
+
+---
+
+## Acknowledgments
+
+**Built with:**
+- [MediaBunny](https://mediabunny.dev) - Media processing
+- [React](https://react.dev) - UI framework
+- [Zustand](https://zustand-demo.pmnd.rs/) - State management
+- [THREE.js](https://threejs.org) - 3D rendering
+- [TailwindCSS](https://tailwindcss.com) - Styling
+
+**Inspired by:**
+- DaVinci Resolve - Professional tools done right
+- CapCut - Accessible editing for everyone
+- Figma - Browser-based professional software
+
+---
+
+## Support
+
+- **GitHub Issues** - Bug reports and feature requests
+- **GitHub Discussions** - Questions and community chat
+- **Twitter/X** - [@python_xi](https://x.com/python_xi)
+
+---
+
+## $OPENREEL Token
+
+CA: `B7wDnfrdtvdG7SCkRjSMJ6LkVwGWvdWrQ75iV8G9pump`
+
+---
+
+**Built with care by [@python_xi](https://x.com/python_xi) and AI working together.**
+
+*Making professional video editing accessible to everyone. Forever free. Forever open source.*
