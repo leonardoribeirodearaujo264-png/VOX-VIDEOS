@@ -3,7 +3,7 @@ import { initLanguage } from "./index";
 import { loadDictionary, translate, translateNow } from "./translate";
 
 beforeAll(async () => {
-  await Promise.all((["zh-CN", "vi", "tr", "fr", "cs"] as const).map(loadDictionary));
+  await Promise.all((["pt-BR", "zh-CN", "vi", "tr", "fr", "cs"] as const).map(loadDictionary));
 });
 
 describe("translate", () => {

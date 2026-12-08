@@ -10,7 +10,7 @@ const { loadEngineModules } = await import("../services/lazy-engines");
 await loadEngineModules();
 
 const { loadDictionary } = await import("@openreel/i18n/translate");
-await Promise.all((["zh-CN", "vi", "tr", "fr", "cs"] as const).map(loadDictionary));
+await Promise.all((["pt-BR", "zh-CN", "vi", "tr", "fr", "cs"] as const).map(loadDictionary));
 
 class LocalStorageMock {
   private store = new Map<string, string>();
