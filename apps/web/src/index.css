@@ -3,7 +3,7 @@
 @tailwind utilities;
 
 /* ============================================================
-   OpenReel Editor — v2 design tokens (cinematic dark, emerald)
+   Vox Editor — design tokens (branco e azul; base OpenReel)
    All values are CSS variables. Components use Tailwind utilities
    that map to these via tailwind.config.js.
    ============================================================ */
@@ -31,42 +31,42 @@
     --toolnav-h: 64px;
   }
 
-  /* light theme — Claude Design "Editor" mock (emerald brand accent, Inter) */
+  /* light theme — Vox: branco com acento azul (padrão) */
   :root,
   [data-theme="light"] {
     color-scheme: light;
     --control-bg: #f7f7f9;
     --text-button-bg: var(--bg-2);
-    --bg: #f4f4f6;            /* window / app background */
+    --bg: #f5f8ff;            /* window / app background */
     --bg-1: #ffffff;          /* cards & elevated surfaces */
-    --bg-2: #f0f0f3;          /* recessed insets, pills, search fields */
-    --bg-3: #ececed;          /* segmented-control track */
+    --bg-2: #eef3fc;          /* recessed insets, pills, search fields */
+    --bg-3: #e6edf9;          /* segmented-control track */
     --bg-elev: #ffffff;
-    --border: #e7e7ea;        /* card / input borders */
-    --border-strong: #d4d4d8;
-    --fg: #1d1d1f;            /* primary text */
-    --fg-2: #3a3a3c;          /* secondary text */
-    --fg-3: #64646c;          /* tertiary / labels */
+    --border: #e2e8f4;        /* card / input borders */
+    --border-strong: #c9d4e8;
+    --fg: #0f172a;            /* primary text */
+    --fg-2: #334155;          /* secondary text */
+    --fg-3: #5b6478;          /* tertiary / labels */
     --fg-muted: #686870;      /* muted / placeholder */
-    --hover: #f0f0f3;
-    --selected: #e6f9f1;      /* emerald-soft selected state */
+    --hover: #eef3fc;
+    --selected: #e8f0fe;      /* blue-soft selected state */
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06);
     --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.08);
     --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.16);
-    --track-bg: #f7f7f9;
+    --track-bg: #f7f9fe;
     --tl-bg: #ffffff;
-    --waveform: #8cc79a;
+    --waveform: #7fa8f5;
     /* preview stage: white so the area around the monitor matches the
        other white surfaces instead of a grey cinema stage */
     --stage-bg: #ffffff;
     --screen-bg: #ffffff;
 
-    /* accent (brand emerald #10b981 — matches the OpenReel logo) */
-    --accent: #10b981;
-    --accent-strong: #059669;
-    --accent-soft: #e6f9f1;
+    /* accent (azul Vox #2563eb) */
+    --accent: #2563eb;
+    --accent-strong: #1d4ed8;
+    --accent-soft: #e8f0fe;
     --accent-fg: #ffffff;
-    --accent-glow: rgba(16, 185, 129, 0.35);
+    --accent-glow: rgba(37, 99, 235, 0.35);
 
     /* clip palette */
     --c-video: #6a9bd8;
@@ -91,23 +91,23 @@
     --fg-3: oklch(0.6 0.012 240);
     --fg-muted: oklch(0.48 0.012 240);
     --hover: oklch(0.22 0.009 240);
-    --selected: oklch(0.30 0.03 162);
+    --selected: oklch(0.30 0.06 262);
     --shadow-sm: 0 1px 0 oklch(0 0 0 / 0.4), 0 1px 2px oklch(0 0 0 / 0.3);
     --shadow-md: 0 1px 0 oklch(0 0 0 / 0.5), 0 6px 24px oklch(0 0 0 / 0.4);
     --shadow-lg: 0 1px 0 oklch(0 0 0 / 0.6), 0 24px 60px oklch(0 0 0 / 0.5);
     --track-bg: oklch(0.12 0.006 240);
     --tl-bg: oklch(0.1 0.005 240);
-    --waveform: oklch(0.78 0.16 162 / 0.85);
+    --waveform: oklch(0.72 0.14 262 / 0.85);
     --stage-bg: oklch(0.08 0.004 240);
     /* the preview "screen" itself (canvas + letterbox): black in dark */
     --screen-bg: oklch(0 0 0);
 
-    /* accent (brand emerald — matches the OpenReel logo) */
-    --accent: oklch(0.7 0.15 162);
-    --accent-strong: oklch(0.63 0.16 162);
-    --accent-soft: oklch(0.7 0.15 162 / 0.2);
+    /* accent (azul Vox) */
+    --accent: oklch(0.62 0.19 262);
+    --accent-strong: oklch(0.55 0.21 262);
+    --accent-soft: oklch(0.62 0.19 262 / 0.2);
     --accent-fg: oklch(0.99 0 0);
-    --accent-glow: oklch(0.7 0.15 162 / 0.45);
+    --accent-glow: oklch(0.62 0.19 262 / 0.45);
   }
 
   [data-density="compact"] {
@@ -130,7 +130,7 @@
     --card-foreground: 240 10% 4%;
     --popover: 0 0% 100%;
     --popover-foreground: 240 10% 4%;
-    --primary: 160 84% 39%;
+    --primary: 221 83% 53%;
     --primary-foreground: 0 0% 100%;
     --secondary: 240 5% 96%;
     --secondary-foreground: 240 6% 10%;
@@ -141,7 +141,7 @@
     --destructive: 0 84% 60%;
     --destructive-foreground: 0 0% 98%;
     --input: 240 6% 90%;
-    --ring: 160 84% 39%;
+    --ring: 221 83% 53%;
     --radius: 0.625rem;
   }
 
@@ -153,7 +153,7 @@
     --card-foreground: 0 0% 95%;
     --popover: 220 10% 13%;
     --popover-foreground: 0 0% 95%;
-    --primary: 158 64% 52%;
+    --primary: 217 91% 60%;
     --primary-foreground: 0 0% 100%;
     --secondary: 220 8% 18%;
     --secondary-foreground: 0 0% 95%;
@@ -164,7 +164,7 @@
     --destructive: 0 62% 50%;
     --destructive-foreground: 0 0% 95%;
     --input: 220 8% 24%;
-    --ring: 158 64% 52%;
+    --ring: 217 91% 60%;
   }
 
   html,

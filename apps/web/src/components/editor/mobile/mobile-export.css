@@ -12,7 +12,7 @@
 .mobile-export-segmented { display: flex; width: 100%; height: 34px; padding: 2px; gap: 2px; border: 0; border-radius: 9px; background: #2a2c31; }
 .mobile-export-segmented > button { flex: 1; height: 30px; min-height: 30px; min-width: 0; padding: 0; border: 0; border-radius: 7px; background: transparent; color: #e8e9ec; font: inherit; font-size: 14px; font-weight: 400; line-height: normal; box-shadow: none; }
 .mobile-export-segmented > button[data-state="on"] { background: #55585f; color: #e8e9ec; font-weight: 600; box-shadow: none; }
-.mobile-export-sheet .mobile-export-primary { height: 50px; min-height: 50px; min-width: 0; padding: 0 16px; border: 0; border-radius: 12px; background: #2bd49a; color: #062a1d; font: inherit; font-size: 16px; font-weight: 600; line-height: normal; }
+.mobile-export-sheet .mobile-export-primary { height: 50px; min-height: 50px; min-width: 0; padding: 0 16px; border: 0; border-radius: 12px; background: #4f8cff; color: #ffffff; font: inherit; font-size: 16px; font-weight: 600; line-height: normal; }
 .mobile-export-share { display: flex; flex-direction: column; gap: 10px; }
 .mobile-export-share > div { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 8px; }
 .mobile-export-sheet .mobile-export-share-target { height: auto; min-height: 0; min-width: 0; padding: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; border: 0; border-radius: 0; background: transparent; color: #e8e9ec; font: inherit; line-height: normal; }

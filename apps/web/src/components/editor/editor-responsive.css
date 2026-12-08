@@ -33,7 +33,7 @@
 .editor-compact .workspace-applied-effects [role="switch"]::before {
   content: ""; position: absolute; left: 8px; top: 14px; width: 28px; height: 16px; border-radius: 8px; background: #33363c;
 }
-.editor-compact .workspace-applied-effects [role="switch"][data-state="checked"]::before { background: #2bd49a; }
+.editor-compact .workspace-applied-effects [role="switch"][data-state="checked"]::before { background: #4f8cff; }
 .editor-compact .workspace-applied-effects [role="switch"] > span { position: absolute; left: 10px; top: 16px; width: 12px; height: 12px; }
 .editor-compact [role="switch"][data-state] {
   position: relative; width: 44px; height: 44px; min-width: 44px; min-height: 44px;
@@ -45,7 +45,7 @@
 }
 .editor-compact [role="switch"][data-state="checked"]::before { background: var(--accent); }
 .editor-compact [role="switch"] > span { position: absolute; left: 9px; top: 15px; width: 14px; height: 14px; background: #c4c6cc; transform: translateX(0); }
-.editor-compact [role="switch"][data-state="checked"] > span { background: #062a1d; transform: translateX(12px); }
+.editor-compact [role="switch"][data-state="checked"] > span { background: #ffffff; transform: translateX(12px); }
 .editor-compact .editor-rail { flex-shrink: 0; overflow-x: auto; }
 .editor-compact .editor-rail > nav { width: 100%; height: 48px; flex-direction: row; padding: 2px 4px; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--border); }
 .editor-compact .editor-rail > nav > .h-px { display: none; }
