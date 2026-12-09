@@ -12,8 +12,10 @@ import { compositionIdFromHash } from "./services/linked-comp-protocol";
 import { segmentWorkerFromHash } from "./services/export-queue/segment-worker-protocol";
 import { initWebI18n } from "./i18n/init";
 import { followLanguageDictionary } from "@openreel/i18n/translate";
+import { installClaudeArtifactHost } from "./artifact/claude-artifact";
 
 performance.mark("openreel:entry");
+installClaudeArtifactHost();
 initWebI18n();
 followLanguageDictionary();
 

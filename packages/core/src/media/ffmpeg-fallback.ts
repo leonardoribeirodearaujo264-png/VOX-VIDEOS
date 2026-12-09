@@ -4,6 +4,15 @@ const FFMPEG_CORE_BASE_URL = "https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm";
 const FFMPEG_DOWNLOAD_ATTEMPTS = 3;
 
 /**
+ * Where the ffmpeg core files come from. A host that cannot reach the CDN (the Vox Claude-artifact build, whose sandbox
+ * only allows its own files) ships them beside the app and sets `globalThis.__VOX_FFMPEG_BASE_URL` before first use.
+ */
+function ffmpegCoreBaseUrl(): string {
+  const override = (globalThis as { __VOX_FFMPEG_BASE_URL?: unknown }).__VOX_FFMPEG_BASE_URL;
+  return typeof override === "string" && override ? override.replace(/\/+$/, "") : FFMPEG_CORE_BASE_URL;
+}
+
+/**
  * Downloads one ffmpeg core file. A CDN can answer 200 and then cut the body short (seen on CI: a 26.9 MB wasm
  * arrived as ~0.3 MB and failed to compile, which broke every ffmpeg-backed feature for that page load), so the
  * byte count is checked against Content-Length and a short or failed download is retried.
@@ -12,7 +21,7 @@ async function fetchCoreFile(filename: string, signal: AbortSignal): Promise<Arr
   let lastError: unknown;
   for (let attempt = 1; attempt <= FFMPEG_DOWNLOAD_ATTEMPTS; attempt++) {
     try {
-      const response = await fetch(`${FFMPEG_CORE_BASE_URL}/${filename}`, { signal, ...(attempt > 1 ? { cache: "reload" as const } : {}) });
+      const response = await fetch(`${ffmpegCoreBaseUrl()}/${filename}`, { signal, ...(attempt > 1 ? { cache: "reload" as const } : {}) });
       if (!response.ok) throw new Error(`FFmpeg download failed (${response.status}): ${filename}`);
       const bytes = await response.arrayBuffer();
       const expected = Number(response.headers?.get("content-length"));

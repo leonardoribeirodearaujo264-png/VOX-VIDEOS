@@ -8,8 +8,9 @@
 // vite.config.ts handles the code side under VOX_ARTIFACT=1; this script runs that build and trims the output.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -25,6 +26,16 @@ execFileSync("pnpm", ["exec", "vite", "build", "--outDir", out, "--emptyOutDir"]
   env: { ...process.env, VOX_ARTIFACT: "1" },
   shell: process.platform === "win32",
 });
+
+// ffmpeg.wasm (single-threaded: the sandbox has no SharedArrayBuffer) ships beside the app, because the CDN the web
+// build downloads it from is outside the sandbox. The app points the ffmpeg fallback here (src/artifact/claude-artifact.ts).
+{
+  const require = createRequire(join(web, "package.json"));
+  const entry = require.resolve("@ffmpeg/core"); // .../@ffmpeg/core/dist/<format>/ffmpeg-core.js
+  const coreDir = join(dirname(dirname(entry)), "esm");
+  mkdirSync(join(out, "ffmpeg"), { recursive: true });
+  for (const name of ["ffmpeg-core.js", "ffmpeg-core.wasm"]) copyFileSync(join(coreDir, name), join(out, "ffmpeg", name));
+}
 
 // Host-reserved or useless in the sandbox.
 for (const name of ["_headers", "_redirects", "sw.js"]) rmSync(join(out, name), { force: true });
