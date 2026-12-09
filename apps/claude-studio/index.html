@@ -93,6 +93,8 @@ h3{margin:4px 0 8px;font-size:12px;letter-spacing:.02em;color:var(--ink3);font-w
 .tile:hover{border-color:var(--blue);background:var(--soft)}
 .tile svg{width:100%;height:100%;color:var(--ink)}
 .tile img{max-width:100%;max-height:100%}
+.t3d{display:block;width:100%;height:100%;background-repeat:no-repeat}
+.grid.big{grid-template-columns:repeat(4,minmax(0,1fr))}
 .tpl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0 14px}
 .tpl button{border:1px solid var(--line);border-radius:10px;background:#0f172a;color:#fff;min-height:64px;padding:8px;font-weight:800;line-height:1.1}
 .tpl button:hover{outline:2px solid var(--blue)}
@@ -254,6 +256,7 @@ $("undo").innerHTML = ICON.undo; $("redo").innerHTML = ICON.redo; $("back").inne
 const FORMATS = { "9:16": [1080, 1920, "Vertical", "Reels, TikTok, Shorts"], "1:1": [1080, 1080, "Quadrado", "Feed"], "4:5": [1080, 1350, "Retrato", "Feed do Instagram"], "16:9": [1920, 1080, "Horizontal", "YouTube"] };
 const FONTS = ["Inter", "Montserrat", "Poppins", "Anton", "Bebas Neue", "Playfair Display"];
 const COLORS = ["#ffffff", "#0f172a", "#2563eb", "#facc15", "#ef4444", "#22c55e", "#f97316", "#a855f7", "#ec4899", "#14b8a6"];
+const LOOPS = { none: "Parado", float: "Flutuar", pulse: "Pulsar", spin: "Girar", wiggle: "Balançar", bounce: "Quicar" };
 const ANIMS = { none: "Sem animação", fade: "Aparecer suave", pop: "Pular (pop)", slide: "Subir deslizando", zoom: "Zoom de entrada", typewriter: "Máquina de escrever" };
 const TEXT_STYLES = {
   titulo: { label: "Título forte", font: "Montserrat", size: 96, weight: 900, color: "#ffffff", stroke: "#0f172a", bg: null, upper: true },
@@ -265,8 +268,44 @@ const TEXT_STYLES = {
   simples: { label: "Simples", font: "Inter", size: 52, weight: 600, color: "#0f172a", stroke: null, bg: "#ffffff", upper: false },
 };
 const SHAPES = { retangulo: "Retângulo", circulo: "Círculo", estrela: "Estrela", seta: "Seta", balao: "Balão", faixa: "Faixa" };
-const EMOJIS = "🔥⭐✨💥✅❌⚠️💡🎯🚀💰💸📈📉❤️👍👏🙌👀😂😍🤔😎🎉🎁📣🔔⏰📅📌📍🏆🥇⚖️🔨🏠🚗✈️☕🍕📱💻🎬🎤🎵📸🛒💳🔒💪🙏👉👇☝️".match(/\p{Extended_Pictographic}️?/gu) || [];
+const EMOJIS_UNUSED = "🔥⭐✨💥✅❌⚠️💡🎯🚀💰💸📈📉❤️👍👏🙌👀😂😍🤔😎🎉🎁📣🔔⏰📅📌📍🏆🥇⚖️🔨🏠🚗✈️☕🍕📱💻🎬🎤🎵📸🛒💳🔒💪🙏👉👇☝️".match(/\p{Extended_Pictographic}️?/gu) || [];
 const PT = { estrela: "star", "coração": "heart", coracao: "heart", seta: "arrow-right", "seta para baixo": "arrow-down", "seta para cima": "arrow-up", dinheiro: "banknote", moeda: "coins", "cifrão": "dollar-sign", "balança": "scale", balanca: "scale", justiça: "scale", justica: "scale", lei: "scale", martelo: "gavel", juiz: "gavel", "sentença": "gavel", casa: "house", "imóvel": "house", telefone: "phone", whatsapp: "message-circle", mensagem: "message-circle", conversa: "messages-square", foguete: "rocket", fogo: "flame", "troféu": "trophy", trofeu: "trophy", "relógio": "clock", relogio: "clock", tempo: "timer", "calendário": "calendar", calendario: "calendar", data: "calendar", certo: "check", check: "check", ok: "circle-check", errado: "x", "não": "circle-x", alerta: "triangle-alert", atenção: "triangle-alert", "lâmpada": "lightbulb", ideia: "lightbulb", presente: "gift", carrinho: "shopping-cart", compra: "shopping-bag", sacola: "shopping-bag", cadeado: "lock", "segurança": "shield-check", escudo: "shield", pessoa: "user", cliente: "user", pessoas: "users", equipe: "users", olho: "eye", ver: "eye", curtir: "thumbs-up", like: "thumbs-up", "música": "music", musica: "music", "câmera": "camera", camera: "camera", "vídeo": "video", video: "video", microfone: "mic", email: "mail", "e-mail": "mail", "localização": "map-pin", local: "map-pin", mapa: "map", "gráfico": "chart-column", grafico: "chart-column", crescimento: "trending-up", subir: "trending-up", queda: "trending-down", livro: "book-open", documento: "file-text", contrato: "file-signature", play: "play", pausa: "pause", brilho: "sparkles", coroa: "crown", medalha: "medal", alvo: "target", meta: "target", raio: "zap", energia: "zap", sol: "sun", lua: "moon", nuvem: "cloud", carro: "car", "avião": "plane", aviao: "plane", viagem: "plane", comida: "utensils", "café": "coffee", cafe: "coffee", "saúde": "heart-pulse", hospital: "hospital", escola: "school", trabalho: "briefcase", empresa: "building-2", computador: "laptop", celular: "smartphone", busca: "search", lupa: "search", "configuração": "settings", compartilhar: "share-2", sino: "bell", "notificação": "bell", pergunta: "circle-help", "dúvida": "circle-help", info: "info", mais: "plus", "cartão": "credit-card", banco: "landmark", porcentagem: "percent", desconto: "badge-percent", etiqueta: "tag", "preço": "tag", bandeira: "flag", "mão": "hand", acordo: "handshake", parceria: "handshake", aperto: "handshake", "atenção": "triangle-alert", tesoura: "scissors", corte: "scissors", chave: "key", "família": "users", bebe: "baby", "bebê": "baby", cachorro: "dog", gato: "cat", flor: "flower", "árvore": "tree-pine", planeta: "globe", mundo: "globe", internet: "globe", wifi: "wifi", download: "download", seguir: "user-plus", inscrever: "bell-ring", ouvir: "headphones", fone: "headphones", microfone2: "mic-vocal", ganhar: "trophy", vencer: "trophy", certificado: "award", "prêmio": "award", premio: "award" };
+
+/* ---------- 3D elements (Microsoft Fluent Emoji 3D, MIT) ---------- */
+// elements/index.json lists ~1,600 elements; their images are packed 8x8 into elements/atlas-NN.webp (tools/build-elements.py).
+const LIB = { items: [], cell: 256, cols: 8, rows: {}, ready: false };
+const atlasImgs = new Map();
+function atlasImg(n) {
+  let a = atlasImgs.get(n);
+  if (!a) { a = { img: new Image(), ok: false }; a.img.onload = () => { a.ok = true; renderElementsKeep(); }; a.img.src = "elements/atlas-" + String(n).padStart(2, "0") + ".webp"; atlasImgs.set(n, a); }
+  return a.ok ? a.img : null;
+}
+fetch("elements/index.json").then((r) => r.json()).then((d) => { LIB.items = d.items.map((it, i) => ({ ...it, i, hay: (it.n + " " + it.k + " " + it.e).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "") })); LIB.cell = d.cell; LIB.cols = d.cols; for (const it of d.items) LIB.rows[it.a] = Math.max(LIB.rows[it.a] || 0, Math.floor(it.c / d.cols) + 1); LIB.ready = true; renderElementsKeep(); }).catch(() => {});
+const fold = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+const PICKS = ["troféu", "saco de dinheiro", "nota de dólar", "gráfico subindo", "foguete", "fogo", "lâmpada", "megafone", "sino", "balança", "presente", "estrela brilhante", "marca de seleção", "sinal de aviso", "calendário", "relógio despertador", "alvo", "coroa", "coração vermelho", "polegar para cima", "casa", "telefone celular", "cadeado", "pasta de arquivo"];
+function search3d(q, limit = 40) {
+  if (!LIB.ready) return [];
+  const f = fold(q);
+  if (!f) { const byName = new Map(LIB.items.map((it) => [fold(it.n), it])); const picks = PICKS.map((n) => byName.get(fold(n))).filter(Boolean); return [...picks, ...LIB.items.filter((it) => !picks.includes(it))].slice(0, limit); }
+  const words = f.split(/\s+/);
+  const scored = [];
+  for (const it of LIB.items) {
+    if (!words.every((w) => it.hay.includes(w))) continue;
+    const n = fold(it.n); let sc = 0;
+    if (n === f) sc += 100; else if (n.startsWith(f)) sc += 60; else if ((" " + n + " ").includes(" " + f + " ")) sc += 40; else if (n.includes(f)) sc += 25;
+    if ((" " + it.hay + " ").includes(" " + f + " ")) sc += 10;
+    sc -= n.length / 40;
+    scored.push([sc, it]);
+  }
+  return scored.sort((a, b) => b[0] - a[0]).slice(0, limit).map(([, it]) => it);
+}
+function find3d(q) { if (typeof q === "number" || /^\d+$/.test(String(q))) return LIB.items[Number(q)] || null; return search3d(q, 1)[0] || null; }
+function tile3d(it) {
+  atlasImg(it.a);
+  const rows = LIB.rows[it.a] || LIB.cols, col = it.c % LIB.cols, row = Math.floor(it.c / LIB.cols);
+  const px = (col * 100) / (LIB.cols - 1), py = rows > 1 ? (row * 100) / (rows - 1) : 0;
+  return `<span class="t3d" style="background-image:url(elements/atlas-${String(it.a).padStart(2, "0")}.webp);background-size:${LIB.cols * 100}% ${rows * 100}%;background-position:${px}% ${py}%"></span>`;
+}
 
 /* ---------- icons (Lucide, ISC) ---------- */
 const lucide = window.lucide;
@@ -363,13 +402,14 @@ function opAddText(a, who) {
 function opAddElement(a, who) {
   let kind = "icon", value = "star", svg = null;
   if (a.svg) { kind = "svg"; svg = sanitizeSvg(String(a.svg)); if (!svg) throw new Error("SVG inválido"); value = a.name || "Elemento criado"; }
-  else if (a.emoji) { kind = "emoji"; value = String(a.emoji).slice(0, 8); }
+  else if (a.element !== undefined && a.element !== null && a.element !== "") { const hit = find3d(a.element); if (!hit) throw new Error("Nenhum elemento 3D para “" + a.element + "”. Use search_elements ou desenhe um svg."); kind = "3d"; value = hit.i; }
+  else if (a.emoji) { const hit = LIB.items.find((x) => x.n && a.emoji && fold(x.n) === fold(a.emoji)) || find3d(a.emoji); if (hit) { kind = "3d"; value = hit.i; } else { kind = "emoji"; value = String(a.emoji).slice(0, 8); } }
   else if (a.shape && SHAPES[a.shape]) { kind = "shape"; value = a.shape; }
   else if (a.image) { kind = "image"; value = String(a.image); }
   else { const hit = ICON_BY_KEBAB.has(a.icon) ? a.icon : searchIcons(a.icon || a.query || "star")[0]; if (!hit) throw new Error("Nenhum ícone para “" + (a.icon || a.query) + "”. Use search_elements."); value = hit; }
   const [s, e] = defaultSpan(a.start, a.end);
   const [x, y] = posOf(a.position, 0.5, 0.45);
-  const it = { id: uid(), type: "element", kind, value, svg, color: a.color || (kind === "shape" ? "#2563eb" : "#ffffff"), x, y, w: clamp(num(a.size, kind === "shape" ? 0.5 : 0.28), 0.04, 1.2), start: s, end: e, anim: ANIMS[a.animation] ? a.animation : "pop", rot: num(a.rotation, 0), opacity: 1, assetId: a.assetId || null };
+  const it = { id: uid(), type: "element", kind, value, svg, color: a.color || (kind === "shape" ? "#2563eb" : "#ffffff"), x, y, w: clamp(num(a.size, kind === "shape" ? 0.5 : 0.3), 0.04, 1.2), start: s, end: e, anim: ANIMS[a.animation] ? a.animation : "pop", loop: LOOPS[a.loop] ? a.loop : kind === "3d" ? "float" : "none", rot: num(a.rotation, 0), opacity: 1, assetId: a.assetId || null };
   begin(); P.items.push(it); S.sel = it.id; commit("Elemento " + labelOf(it), who, [it.id]);
   return it;
 }
@@ -385,6 +425,7 @@ function opUpdate(id, f, who) {
   if ("bg" in f) it.bg = f.bg ? String(f.bg) : null;
   if ("stroke" in f) it.stroke = f.stroke ? String(f.stroke) : null;
   if ("animation" in f && ANIMS[f.animation]) it.anim = f.animation;
+  if ("loop" in f && LOOPS[f.loop]) it.loop = f.loop;
   if ("rotation" in f) it.rot = num(f.rotation, it.rot);
   if ("opacity" in f) it.opacity = clamp(num(f.opacity, 1), 0.05, 1);
   if ("position" in f) [it.x, it.y] = posOf(f.position, it.x, it.y);
@@ -394,7 +435,8 @@ function opUpdate(id, f, who) {
   if ("end" in f) it.end = Math.max(it.start + 0.1, num(f.end, it.end));
   if (it.type === "element") {
     if (f.icon || f.query) { const hit = ICON_BY_KEBAB.has(f.icon) ? f.icon : searchIcons(f.icon || f.query)[0]; if (!hit) throw new Error("Nenhum ícone para “" + (f.icon || f.query) + "”"); Object.assign(it, { kind: "icon", value: hit, svg: null }); }
-    if (f.emoji) Object.assign(it, { kind: "emoji", value: String(f.emoji).slice(0, 8), svg: null });
+    if (f.element !== undefined && f.element !== null && f.element !== "") { const hit = find3d(f.element); if (!hit) throw new Error("Nenhum elemento 3D para “" + f.element + "”"); Object.assign(it, { kind: "3d", value: hit.i, svg: null }); }
+    if (f.emoji) { const hit = find3d(f.emoji); Object.assign(it, hit ? { kind: "3d", value: hit.i, svg: null } : { kind: "emoji", value: String(f.emoji).slice(0, 8), svg: null }); }
     if (f.shape && SHAPES[f.shape]) Object.assign(it, { kind: "shape", value: f.shape, svg: null });
     if (f.svg) { const svg = sanitizeSvg(String(f.svg)); if (!svg) throw new Error("SVG inválido"); Object.assign(it, { kind: "svg", svg, value: f.name || "Elemento criado" }); }
   }
@@ -414,7 +456,7 @@ function opCut(a, b, who) {
 }
 function opRestoreCut(id, who) { begin(); P.cuts = P.cuts.filter((c) => c.id !== id); commit("Devolveu um trecho", who); }
 function opFormat(f, who) { if (!FORMATS[f]) throw new Error("Formato desconhecido"); begin(); P.format = f; commit("Formato " + f, who); sizeCanvas(); }
-function labelOf(it) { return it.type === "text" ? "texto “" + it.text.slice(0, 18) + "”" : it.kind === "icon" ? "ícone " + it.value : it.kind === "emoji" ? "emoji " + it.value : it.kind === "shape" ? (SHAPES[it.value] || "forma").toLowerCase() : it.kind === "image" ? "imagem" : String(it.value || "elemento"); }
+function labelOf(it) { return it.type === "text" ? "texto “" + it.text.slice(0, 18) + "”" : it.kind === "3d" ? (LIB.items[it.value]?.n || "elemento 3D") : it.kind === "icon" ? "ícone " + it.value : it.kind === "emoji" ? "emoji " + it.value : it.kind === "shape" ? (SHAPES[it.value] || "forma").toLowerCase() : it.kind === "image" ? "imagem" : String(it.value || "elemento"); }
 
 function sanitizeSvg(src) {
   const m = src.match(/<svg[\s\S]*?<\/svg>/i); if (!m) return null;
@@ -498,7 +540,17 @@ function drawItem(it, t) {
   const b = itemBox(it), W = cv.width;
   ctx.save(); ctx.globalAlpha = a.o;
   const cx = b.x + b.w / 2, cy = b.y + b.h / 2 + a.dy * cv.height;
-  ctx.translate(cx, cy); ctx.rotate((it.rot || 0) * Math.PI / 180); ctx.scale(a.s, a.s); ctx.translate(-b.w / 2, -b.h / 2);
+  // Continuous motion while playing, eased like Remotion springs: float, pulse, spin, wiggle, bounce.
+  let ly = 0, lr = 0, ls = 1;
+  if ((S.playing || S.exporting) && it.loop && it.loop !== "none") {
+    const u = t - it.start, H = cv.height;
+    if (it.loop === "float") ly = Math.sin(u * 2.2) * H * 0.008;
+    if (it.loop === "pulse") ls = 1 + Math.sin(u * 5) * 0.05;
+    if (it.loop === "spin") lr = u * 90;
+    if (it.loop === "wiggle") lr = Math.sin(u * 7) * 7;
+    if (it.loop === "bounce") ly = -Math.abs(Math.sin(u * 3.2)) * H * 0.018;
+  }
+  ctx.translate(cx, cy + ly); ctx.rotate(((it.rot || 0) + lr) * Math.PI / 180); ctx.scale(a.s * ls, a.s * ls); ctx.translate(-b.w / 2, -b.h / 2);
   const box = { x: 0, y: 0, w: b.w, h: b.h };
   if (it.type === "text") {
     if (it.bg) { ctx.fillStyle = it.bg; ctx.beginPath(); ctx.roundRect(0, 0, b.w, b.h, 18 * W / 1080); ctx.fill(); }
@@ -511,6 +563,9 @@ function drawItem(it, t) {
       else if (!it.bg) { ctx.shadowColor = "rgba(0,0,0,.45)"; ctx.shadowBlur = 12; }
       ctx.fillStyle = it.color; ctx.fillText(shown, b.w / 2, ty); ctx.shadowBlur = 0;
     });
+  } else if (it.kind === "3d") {
+    const e = LIB.items[it.value]; const img = e && atlasImg(e.a);
+    if (img) { const c = LIB.cell; ctx.shadowColor = "rgba(0,0,0,.28)"; ctx.shadowBlur = b.w * 0.06; ctx.shadowOffsetY = b.w * 0.03; ctx.drawImage(img, (e.c % LIB.cols) * c, Math.floor(e.c / LIB.cols) * c, c, c, 0, 0, b.w, b.h); ctx.shadowBlur = 0; ctx.shadowOffsetY = 0; }
   } else if (it.kind === "emoji") {
     ctx.font = `${b.w * 0.86}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(it.value, b.w / 2, b.h / 2 + b.w * 0.04);
   } else if (it.kind === "shape") drawShape(it, box);
@@ -656,13 +711,13 @@ tabs("rtabs", [["p-props", "Ajustes"], ["p-hist", "Histórico"]]);
 
 function renderElements() {
   const q = $("esearch")?.value || "";
-  const icons = searchIcons(q, 40);
-  const ems = EMOJIS;
+  const els = search3d(q, 48);
+  const icons = q ? searchIcons(q, 10) : [];
   $("p-elem").innerHTML = `
-    <input class="search" id="esearch" placeholder="Procurar: estrela, dinheiro, balança…" value="${esc(q)}" aria-label="Procurar elementos">
+    <input class="search" id="esearch" placeholder="Procurar: troféu, dinheiro, balança, foguete…" value="${esc(q)}" aria-label="Procurar elementos">
     <p class="hint">${S.sel && P.items.find((i) => i.id === S.sel)?.type === "element" ? "Clique num elemento para <b>trocar</b> o selecionado." : "Clique para colocar no vídeo, no tempo da agulha."}</p>
-    <h3>ÍCONES</h3><div class="grid" id="gIcons">${icons.map((n) => `<button class="tile" data-icon="${esc(n)}" title="${esc(n)}" aria-label="Ícone ${esc(n)}">${iconSvg(n, "currentColor") || ""}</button>`).join("") || '<p class="empty">Nada encontrado. Tente outra palavra.</p>'}</div>
-    <h3>EMOJIS</h3><div class="grid" id="gEmoji">${ems.slice(0, 40).map((e) => `<button class="tile" data-emoji="${esc(e)}" aria-label="Emoji ${esc(e)}">${esc(e)}</button>`).join("")}</div>
+    <h3>ELEMENTOS 3D</h3><div class="grid big" id="g3d">${!LIB.ready ? '<p class="empty">Carregando a biblioteca 3D…</p>' : els.map((it) => `<button class="tile" data-el="${it.i}" title="${esc(it.n)}" aria-label="${esc(it.n)}">${tile3d(it)}</button>`).join("") || '<p class="empty">Nenhum elemento 3D com esse nome. Peça ao Claude para desenhar um, ou crie a partir de uma foto abaixo.</p>'}</div>
+    ${icons.length ? `<h3>ÍCONES DE LINHA</h3><div class="grid" id="gIcons">${icons.map((n) => `<button class="tile" data-icon="${esc(n)}" title="${esc(n)}" aria-label="Ícone ${esc(n)}">${iconSvg(n, "currentColor") || ""}</button>`).join("")}</div>` : ""}
     <h3>FORMAS</h3><div class="grid" id="gShape">${Object.entries(SHAPES).map(([k, v]) => `<button class="tile" data-shape="${k}" title="${v}" aria-label="${v}" style="font-size:12px;font-weight:600">${v}</button>`).join("")}</div>
     <h3>CRIAR A PARTIR DE UMA FOTO</h3>
     <p class="hint">Mande a foto de um logo, produto ou desenho. O Claude recria como elemento no estilo do vídeo.</p>
@@ -672,7 +727,7 @@ function renderElements() {
   $("p-elem").onclick = (e) => {
     const b = e.target.closest("button"); if (!b) return;
     const sel = P.items.find((i) => i.id === S.sel && i.type === "element");
-    const spec = b.dataset.icon ? { icon: b.dataset.icon } : b.dataset.emoji ? { emoji: b.dataset.emoji } : b.dataset.shape ? { shape: b.dataset.shape } : null;
+    const spec = b.dataset.el ? { element: Number(b.dataset.el) } : b.dataset.icon ? { icon: b.dataset.icon } : b.dataset.shape ? { shape: b.dataset.shape } : null;
     if (spec) { try { sel ? opUpdate(sel.id, spec, "Você") : opAddElement(spec, "Você"); } catch (err) { toast(err.message); } return; }
     if (b.id === "addImage") $("fileImage").click();
     if (b.id === "fromPhoto") $("filePhoto").click();
@@ -727,12 +782,13 @@ function renderProps() {
   ${it.kind === "icon" || it.kind === "shape" ? `<div class="field"><span class="lbl">Cor</span>${colorRow("color", it.color)}</div>` : ""}`}
   <div class="field"><label for="fSize">Tamanho</label><input type="range" id="fSize" min="${it.type === "text" ? 16 : 4}" max="${it.type === "text" ? 260 : 120}" value="${it.type === "text" ? it.size : Math.round(it.w * 100)}"></div>
   <div class="field"><label for="fRot">Giro (°)</label><input type="range" id="fRot" min="-180" max="180" value="${it.rot || 0}"></div>
+  ${it.type === "element" ? `<div class="field"><label for="fLoop">Movimento contínuo</label><select id="fLoop">${Object.entries(LOOPS).map(([k, v]) => `<option value="${k}" ${k === (it.loop || "none") ? "selected" : ""}>${v}</option>`).join("")}</select></div>` : ""}
   <div class="field"><label for="fAnim">Animação de entrada</label><select id="fAnim">${Object.entries(ANIMS).map(([k, v]) => `<option value="${k}" ${k === it.anim ? "selected" : ""}>${v}</option>`).join("")}</select></div>
   <div class="two"><div class="field"><label for="fStart">Começa (s)</label><input type="number" step="0.1" id="fStart" value="${it.start.toFixed(1)}"></div><div class="field"><label for="fEnd">Termina (s)</label><input type="number" step="0.1" id="fEnd" value="${it.end.toFixed(1)}"></div></div>
   <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="dup">Duplicar</button><button class="btn" id="del" style="color:var(--red)">Apagar</button></div>`;
   const upd = (f) => { try { opUpdate(it.id, f, "Você"); } catch (e) { toast(e.message); } };
   host.onclick = (e) => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.k) upd({ [b.dataset.k]: b.dataset.c || null }); if (b.id === "dup") opDuplicate(it.id, "Você"); if (b.id === "del") opRemove(it.id, "Você"); if (b.id === "swapEl") { $("ltabs").querySelector('[data-p="p-elem"]').click(); $("esearch")?.focus(); } };
-  host.onchange = (e) => { const id = e.target.id; if (id === "fText") upd({ text: e.target.value }); if (id === "fFont") upd({ font: e.target.value }); if (id === "fStyle" && e.target.value) upd({ style: e.target.value }); if (id === "fUpper") upd({ upper: e.target.checked }); if (id === "fAnim") upd({ animation: e.target.value }); if (id === "fStart") upd({ start: e.target.value }); if (id === "fEnd") upd({ end: e.target.value }); if (id === "fSize" || id === "fRot") commit((id === "fSize" ? "Tamanho de " : "Giro de ") + labelOf(it)); };
+  host.onchange = (e) => { const id = e.target.id; if (id === "fText") upd({ text: e.target.value }); if (id === "fFont") upd({ font: e.target.value }); if (id === "fStyle" && e.target.value) upd({ style: e.target.value }); if (id === "fUpper") upd({ upper: e.target.checked }); if (id === "fAnim") upd({ animation: e.target.value }); if (id === "fLoop") upd({ loop: e.target.value }); if (id === "fStart") upd({ start: e.target.value }); if (id === "fEnd") upd({ end: e.target.value }); if (id === "fSize" || id === "fRot") commit((id === "fSize" ? "Tamanho de " : "Giro de ") + labelOf(it)); };
   host.oninput = (e) => { const id = e.target.id; if (id === "fSize" || id === "fRot") { begin(); if (id === "fRot") it.rot = Number(e.target.value); else if (it.type === "text") it.size = Number(e.target.value); else it.w = Number(e.target.value) / 100; } if (id === "fText") { begin(); it.text = e.target.value; } };
 }
 function renderHist() {
@@ -830,20 +886,22 @@ const RULES = `Você é o editor de vídeo do Vox, dentro do Claude. O usuário 
 Regras:
 - Tempos em segundos do vídeo final (depois dos cortes). Posição: use palavras ("topo","centro","baixo","canto superior direito"...) ou {x,y} de 0 a 1 (centro do item).
 - "Isso/esse elemento/o selecionado" = o item cujo id está em "selecionado".
-- Para trocar um elemento por outro, use update_item com icon/emoji/shape/svg (não apague e recrie).
-- Antes de usar um ícone de que não tem certeza do nome, use search_elements. Pode desenhar um elemento novo mandando svg (viewBox 0 0 512 512, flat, sem texto, sem scripts).
+- Elementos: prefira SEMPRE os elementos 3D profissionais (campo element, com o nome em português, ex. "troféu", "saco de dinheiro", "foguete", "balança"). Use search_elements para achar o nome certo; ela devolve os nomes 3D disponíveis.
+- Para trocar um elemento por outro, use update_item com element (ou icon/shape/svg). Não apague e recrie.
+- Se não existir elemento 3D para o assunto, desenhe um mandando svg (viewBox 0 0 512 512, estilo 3D/flat com sombras suaves e gradientes, sem texto, sem scripts). Ícones de linha (icon) só para coisas muito simples.
+- Movimento contínuo dos elementos (loop): ${Object.keys(LOOPS).join(", ")}. Elementos 3D ficam bem com "float" ou "pulse".
 - Textos curtos e fortes, em português do Brasil. Estilos de texto: ${Object.keys(TEXT_STYLES).join(", ")}. Animações: ${Object.keys(ANIMS).join(", ")}.
 - Não cubra o rosto da pessoa: prefira topo ou parte de baixo. Elementos costumam ficar ao lado do texto.
 - Depois de editar, responda em 1 ou 2 frases curtas dizendo o que mudou. Não invente que fez algo que não fez.`;
 const TOOLS = [
   { name: "add_text", description: "Adiciona um texto/título/legenda sobre o vídeo. Retorna o id.", inputSchema: { type: "object", properties: { text: { type: "string" }, style: { type: "string", enum: Object.keys(TEXT_STYLES) }, start: { type: "number" }, end: { type: "number" }, position: {}, color: { type: "string" }, animation: { type: "string", enum: Object.keys(ANIMS) } }, required: ["text"] }, execute: (a) => act(() => opAddText(a, "Claude").id, "Adicionou texto “" + String(a.text || "").slice(0, 30) + "”") },
-  { name: "add_element", description: "Adiciona um elemento gráfico: icon (nome Lucide ou palavra em português), emoji, shape (" + Object.keys(SHAPES).join("/") + ") ou svg desenhado por você. Retorna o id.", inputSchema: { type: "object", properties: { icon: { type: "string" }, emoji: { type: "string" }, shape: { type: "string", enum: Object.keys(SHAPES) }, svg: { type: "string" }, name: { type: "string" }, color: { type: "string" }, size: { type: "number", description: "largura de 0.05 a 1 (fração da tela)" }, start: { type: "number" }, end: { type: "number" }, position: {}, animation: { type: "string", enum: Object.keys(ANIMS) } } }, execute: (a) => act(() => { const it = opAddElement(a, "Claude"); return { id: it.id, elemento: labelOf(it) }; }, "Colocou elemento") },
-  { name: "update_item", description: "Altera um texto ou elemento pelo id: text, style, color, bg, stroke, size, position, x, y, start, end, animation, rotation, opacity; para elementos também icon/emoji/shape/svg para TROCAR o elemento.", inputSchema: { type: "object", properties: { id: { type: "string" }, text: { type: "string" }, style: { type: "string" }, color: { type: "string" }, bg: { type: ["string", "null"] }, stroke: { type: ["string", "null"] }, size: { type: "number" }, position: {}, x: { type: "number" }, y: { type: "number" }, start: { type: "number" }, end: { type: "number" }, animation: { type: "string" }, rotation: { type: "number" }, icon: { type: "string" }, emoji: { type: "string" }, shape: { type: "string" }, svg: { type: "string" } }, required: ["id"] }, execute: (a) => act(() => { const it = opUpdate(a.id, a, "Claude"); return { ok: true, agora: labelOf(it) }; }, "Alterou um item") },
+  { name: "add_element", description: "Adiciona um elemento gráfico. Prefira element (elemento 3D profissional pelo nome em português, ex. \"troféu\"). Também: icon (ícone de linha), shape (" + Object.keys(SHAPES).join("/") + ") ou svg desenhado por você. Retorna o id.", inputSchema: { type: "object", properties: { element: { type: "string", description: "nome do elemento 3D em português" }, icon: { type: "string" }, loop: { type: "string", enum: Object.keys(LOOPS) }, shape: { type: "string", enum: Object.keys(SHAPES) }, svg: { type: "string" }, name: { type: "string" }, color: { type: "string" }, size: { type: "number", description: "largura de 0.05 a 1 (fração da tela)" }, start: { type: "number" }, end: { type: "number" }, position: {}, animation: { type: "string", enum: Object.keys(ANIMS) } } }, execute: (a) => act(() => { const it = opAddElement(a, "Claude"); return { id: it.id, elemento: labelOf(it) }; }, "Colocou elemento") },
+  { name: "update_item", description: "Altera um texto ou elemento pelo id: text, style, color, bg, stroke, size, position, x, y, start, end, animation, loop, rotation, opacity; para elementos também element (3D), icon, shape ou svg para TROCAR o elemento.", inputSchema: { type: "object", properties: { id: { type: "string" }, element: { type: "string" }, loop: { type: "string" }, text: { type: "string" }, style: { type: "string" }, color: { type: "string" }, bg: { type: ["string", "null"] }, stroke: { type: ["string", "null"] }, size: { type: "number" }, position: {}, x: { type: "number" }, y: { type: "number" }, start: { type: "number" }, end: { type: "number" }, animation: { type: "string" }, rotation: { type: "number" }, icon: { type: "string" }, emoji: { type: "string" }, shape: { type: "string" }, svg: { type: "string" } }, required: ["id"] }, execute: (a) => act(() => { const it = opUpdate(a.id, a, "Claude"); return { ok: true, agora: labelOf(it) }; }, "Alterou um item") },
   { name: "remove_item", description: "Apaga um texto ou elemento pelo id.", inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] }, execute: (a) => act(() => { opRemove(a.id, "Claude"); return "apagado"; }, "Apagou um item") },
   { name: "cut_range", description: "Remove um trecho do vídeo, entre start e end (segundos do vídeo final). Os itens depois do corte andam junto.", inputSchema: { type: "object", properties: { start: { type: "number" }, end: { type: "number" } }, required: ["start", "end"] }, execute: (a) => act(() => { opCut(num(a.start, 0), num(a.end, 0), "Claude"); return { nova_duracao_s: +outDuration().toFixed(2) }; }, "Cortou um trecho") },
   { name: "add_captions", description: "Cria legendas distribuídas ao longo do vídeo a partir de um texto (roteiro).", inputSchema: { type: "object", properties: { text: { type: "string" }, style: { type: "string", enum: Object.keys(TEXT_STYLES) }, words_per_caption: { type: "number" } }, required: ["text"] }, execute: (a) => act(() => ({ legendas: addCaptions(a.text, "Claude", TEXT_STYLES[a.style] ? a.style : "legenda", clamp(num(a.words_per_caption, 4), 1, 10)) }), "Criou legendas") },
   { name: "set_format", description: "Muda o formato: 9:16, 1:1, 4:5 ou 16:9.", inputSchema: { type: "object", properties: { format: { type: "string", enum: Object.keys(FORMATS) } }, required: ["format"] }, execute: (a) => act(() => { opFormat(a.format, "Claude"); return "ok"; }, "Mudou o formato") },
-  { name: "search_elements", description: "Procura ícones pelo assunto (português ou inglês). Retorna nomes para usar em icon.", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] }, execute: (a) => searchIcons(a.query, 15) },
+  { name: "search_elements", description: "Procura elementos 3D pelo assunto (português ou inglês). Retorna os nomes para usar em element; se vier vazio, desenhe um svg.", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] }, execute: (a) => ({ elementos_3d: search3d(a.query, 12).map((x) => x.n), icones_de_linha: searchIcons(a.query, 5) }) },
   { name: "get_project", description: "Lê o estado atual do projeto (itens, tempos, seleção).", execute: () => JSON.parse(projectBrief()) },
 ];
 let curActs = null;
