@@ -301,6 +301,10 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
   if (typeof window !== "undefined" && window.openreel?.platform === "desktop") {
     return null;
   }
+  // Claude artifacts run in a sandbox that refuses service workers.
+  if (import.meta.env.VITE_VOX_ARTIFACT === "1") {
+    return null;
+  }
   // Only register in production or if explicitly enabled
   if (import.meta.env.DEV && !import.meta.env.VITE_ENABLE_SW) {
     return null;

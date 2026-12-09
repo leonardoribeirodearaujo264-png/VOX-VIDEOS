@@ -7,6 +7,13 @@ import { desktopPreloadPlugin } from "./vite-plugins/desktop-preload";
 import { ortRuntimePlugin } from "./vite-plugins/ort-runtime";
 
 const isDesktop = process.env.OPENREEL_DESKTOP === "1";
+/**
+ * Vox: the build that runs as a Claude artifact (`VOX_ARTIFACT=1`, see scripts/build-artifact.mjs). It is packaged like the
+ * desktop renderer (relative paths, fewer chunks, local fonts, no ffmpeg.wasm) because the artifact host caps a version at
+ * 512 files, serves it under a sub-path and runs it in a sandbox without SharedArrayBuffer or service workers.
+ */
+const isArtifact = process.env.VOX_ARTIFACT === "1";
+const isPackaged = isDesktop || isArtifact;
 
 /**
  * Desktop: the small @openreel/ui components the welcome entry does not use (dialog, dropdown-menu, tabs, slider, toggle, card,
@@ -22,7 +29,7 @@ function desktopHtmlPlugin() {
   return {
     name: "openreel-desktop-html",
     transformIndexHtml(html: string) {
-      if (!isDesktop) return html;
+      if (!isPackaged) return html;
       let out = html
         .replace(/href="\/favicon\.svg"/g, 'href="./favicon.svg"')
         .replace(/href="\/manifest\.json"/g, 'href="./manifest.json"')
@@ -41,8 +48,9 @@ function desktopHtmlPlugin() {
 }
 
 export default defineConfig({
-  base: isDesktop ? "./" : "/",
-  plugins: [react(), desktopHtmlPlugin(), stripFfmpegPlugin(isDesktop), pruneFontsPlugin(isDesktop), desktopPreloadPlugin(isDesktop), ortRuntimePlugin()],
+  base: isPackaged ? "./" : "/",
+  plugins: [react(), desktopHtmlPlugin(), stripFfmpegPlugin(isPackaged), pruneFontsPlugin(isPackaged), desktopPreloadPlugin(isPackaged), ortRuntimePlugin()],
+  define: { "import.meta.env.VITE_VOX_ARTIFACT": JSON.stringify(isArtifact ? "1" : "") },
   assetsInclude: ["**/*.wasm"],
   resolve: {
     // onnxruntime-web's own switch for "do not bundle the .wasm": every ONNX user fetches the one runtime under ort/ instead.
@@ -72,6 +80,8 @@ export default defineConfig({
   },
   build: {
     target: "esnext",
+    // The artifact sandbox refuses fetch() of data: URLs, so a small .wasm must stay a file there.
+    ...(isArtifact ? { assetsInlineLimit: (file: string) => (file.endsWith(".wasm") ? false : undefined) } : {}),
     // Profiling aid (perf-harness): keep component names readable in CPU profiles.
     minify: process.env.OPENREEL_NO_MINIFY === "1" ? false : undefined,
     rollupOptions: {
@@ -79,7 +89,7 @@ export default defineConfig({
         // Desktop: every chunk is a request through the app:// protocol handler and a V8 compile unit, and the
         // core barrel's small shared modules (executor, smart-bins, sequence-par, ...) were each split into a
         // chunk of their own by the lazy dialogs. Fold chunks under this size into their neighbours.
-        ...(isDesktop ? { experimentalMinChunkSize: 70_000 } : {}),
+        ...(isPackaged ? { experimentalMinChunkSize: 70_000 } : {}),
         manualChunks: (id) => {
           // Exact package match: a prefix test also caught react-markdown / react-syntax-highlighter, and Rollup then pulled
           // their whole dependency trees (unified, micromark, highlight.js, ~100 KB gzip) into the chunk every page preloads.
@@ -92,28 +102,28 @@ export default defineConfig({
           // path, each a round trip through the desktop protocol handler). One chunk, one request.
           // Desktop only: over HTTP/2 the tiny chunks are cheap, so the web build keeps its smaller
           // initial closure (bundle-budgets.json).
-          if (isDesktop && id.includes("node_modules/lucide-react")) return "icons";
+          if (isPackaged && id.includes("node_modules/lucide-react")) return "icons";
           // Desktop: multicam-workflow is shared by the lazy multicam panel and the agent bridge but is
           // only ~13 KB, so experimentalMinChunkSize folded it into the chunk that also holds the desktop
           // shell's WindowControls, and the welcome screen then statically imported the whole export
           // engine through it. A chunk of its own keeps the shell's closure small.
-          if (isDesktop && id.includes("/components/editor/inspector/multicam-workflow")) return "multicam-workflow";
+          if (isPackaged && id.includes("/components/editor/inspector/multicam-workflow")) return "multicam-workflow";
           // Desktop: Vite's dynamic-import helper (__vitePreload) is imported by every chunk that has a dynamic import. Left to Rollup
           // it lands in whichever manual chunk happens to contain a module with a dynamic import (it was the agent text tools chunk,
           // then the three.js renderers), and the whole app, the entry first, then statically imports that chunk for the helper.
           // It is tiny and has no dependencies, so it lives with react, which every page loads first anyway.
-          if (isDesktop && id.includes("vite/preload-helper")) return "react";
+          if (isPackaged && id.includes("vite/preload-helper")) return "react";
           // Desktop: the two three.js renderers are lazy (dynamic imports, used only by a 3D layer or text), but
           // experimentalMinChunkSize folded them into the shared engine chunk, which then statically imported
           // the 960 KB three chunk: ~18 ms of compile on every editor open for code a 2D project never runs.
-          if (isDesktop && /\/(?:packages\/core\/src\/(?:motion\/motion|video\/overlay)-three-renderer|apps\/web\/src\/components\/editor\/preview\/threejs-layer-renderer)\.ts$/.test(id)) return "three-renderers";
+          if (isPackaged && /\/(?:packages\/core\/src\/(?:motion\/motion|video\/overlay)-three-renderer|apps\/web\/src\/components\/editor\/preview\/threejs-layer-renderer)\.ts$/.test(id)) return "three-renderers";
           // ...and their small dependencies that the shared engines also use stay out of that chunk, or a manual chunk
           // would drag them in and the engines would import the renderers (and three) back for them.
-          if (isDesktop && /\/packages\/core\/src\/(?:graphics\/shape-path|motion\/motion-object-sampling|motion\/motion-render-quality)\.ts$/.test(id)) return "three-renderer-deps";
-          if (isDesktop && DESKTOP_SHARED_UI.test(id)) return "ui-components";
+          if (isPackaged && /\/packages\/core\/src\/(?:graphics\/shape-path|motion\/motion-object-sampling|motion\/motion-render-quality)\.ts$/.test(id)) return "three-renderer-deps";
+          if (isPackaged && DESKTOP_SHARED_UI.test(id)) return "ui-components";
           // The class-name helpers shared by every ui component stay with react: otherwise Rollup moves them into ui-components,
           // which then imports the entry chunk back (a cycle) or the entry imports the ui chunk for them.
-          if (isDesktop && (id.includes("node_modules/clsx") || id.includes("node_modules/tailwind-merge") || id.includes("node_modules/class-variance-authority") || id.endsWith("/packages/ui/src/lib/utils.ts"))) return "react";
+          if (isPackaged && (id.includes("node_modules/clsx") || id.includes("node_modules/tailwind-merge") || id.includes("node_modules/class-variance-authority") || id.endsWith("/packages/ui/src/lib/utils.ts"))) return "react";
         },
       },
     },

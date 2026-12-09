@@ -23,7 +23,8 @@
     "clean": "pnpm -r clean",
     "claude:help": "cat scripts/claude-review.md",
     "issues": "gh issue list --label needs-claude-review",
-    "prs": "gh pr list --label needs-claude-review"
+    "prs": "gh pr list --label needs-claude-review",
+    "build:artifact": "pnpm build:wasm && node scripts/build-artifact.mjs"
   },
   "keywords": [
     "video-editor",
