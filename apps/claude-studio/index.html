@@ -132,6 +132,16 @@ input[type=range]{width:100%;accent-color:var(--blue)}
 .clip.text{background:#dbeafe;color:#1e3a8a}
 .clip.element{background:#e0f2fe;color:#075985}
 .clip.music{background:#ede9fe;color:#5b21b6;cursor:grab}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(37,99,235,.6)}50%{box-shadow:0 0 0 10px rgba(37,99,235,0)}}
+#safeT[aria-pressed=true]{background:#fee2e2;border-color:#ef4444;color:#991b1b}
+.btn.pulse{animation:pulse 1.2s ease-in-out infinite}
+.clip.cap{background:#fef9c3;color:#713f12;border-color:#facc15;font-size:11px}
+.clip.zoomc{background:#fee2e2;color:#991b1b}
+.clip.brollc{background:#dcfce7;color:#166534}
+.capgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
+.capgrid button{border:1px solid var(--line);border-radius:10px;padding:10px 8px;background:#0f172a;color:#fff;font-weight:800;text-align:left;line-height:1.2}
+.capgrid button[aria-pressed=true]{outline:3px solid var(--blue);outline-offset:1px}
+.capgrid small{display:block;font-weight:500;color:#cbd5e1;font-size:11px;margin-top:3px}
 .clip.video+.clip.video{margin-left:2px}
 .clip.sel{border-color:var(--blue);box-shadow:0 0 0 2px rgba(37,99,235,.35)}
 .clip .h{position:absolute;top:0;bottom:0;width:8px;cursor:ew-resize}
@@ -139,7 +149,7 @@ input[type=range]{width:100%;accent-color:var(--blue)}
 .mark{position:absolute;top:22px;bottom:0;background:rgba(37,99,235,.10);border-left:2px solid var(--blue);border-right:2px solid var(--blue);pointer-events:none;z-index:1}
 .ph{position:absolute;top:0;bottom:0;width:2px;background:var(--blue);z-index:4;pointer-events:none}
 .ph::before{content:"";position:absolute;top:0;left:-6px;width:14px;height:12px;background:var(--blue);border-radius:3px 3px 7px 7px}
-.toast{position:fixed;bottom:226px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:9px 14px;border-radius:10px;font-size:13px;z-index:50;display:none;max-width:90vw}
+.toast{pointer-events:none;position:fixed;bottom:226px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:9px 14px;border-radius:10px;font-size:13px;z-index:50;display:none;max-width:90vw}
 .toast.on{display:block}
 .home{position:fixed;inset:0;background:var(--bg);z-index:40;overflow:auto;display:none}
 .home.on{display:block}
@@ -219,6 +229,7 @@ input[type=range]{width:100%;accent-color:var(--blue)}
       <button class="btn" id="cutBtn" disabled>Remover trecho</button>
       <span class="note" id="cutNote">Clique num trecho vermelho para devolvê-lo.</span>
       <span class="sp"></span>
+      <button class="btn" id="safeT" aria-pressed="false" title="Mostra onde os botões do TikTok, Reels e Shorts cobrem o vídeo">Área segura</button>
       <label class="note" for="zoom">Zoom</label><input type="range" id="zoom" min="20" max="200" value="60" style="width:120px">
     </div>
     <div class="tlbody" id="tlbody"><div class="tlin" id="tlin"></div></div>
@@ -236,6 +247,7 @@ input[type=range]{width:100%;accent-color:var(--blue)}
 <div class="toast" id="toast" role="status"></div>
 <input type="file" id="fileVideo" accept="video/*" multiple hidden>
 <input type="file" id="fileClips" accept="video/*,image/*" multiple hidden>
+<input type="file" id="fileBroll" accept="video/*,image/*" hidden>
 <input type="file" id="fileMusic" accept="audio/*" multiple hidden>
 <input type="file" id="fileImage" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" hidden>
 <input type="file" id="fileModel" accept=".glb,model/gltf-binary" hidden>
@@ -419,12 +431,12 @@ function searchIcons(q, limit = 30) {
 // Project v2. clips: the main track, played one after another (videos and photos). music: audio tracks.
 // items: texts and elements on top. Clip in/out/cuts are seconds of the clip's own file; item and music
 // start/end are seconds of the final video. x,y are the centre (0..1 of the frame); w is width as a fraction.
-const blank = (format = "9:16") => ({ v: 2, name: tr("Novo vídeo"), format, clips: [], music: [], items: [], bg: "#0b1020", style: "", rev: 0, by: "" });
+const blank = (format = "9:16") => ({ v: 2, name: tr("Novo vídeo"), format, clips: [], music: [], items: [], captions: null, zooms: [], broll: [], bg: "#0b1020", style: "", rev: 0, by: "" });
 const TRANSITIONS = { none: "Corte seco", fade: "Fade", slide: "Deslizar", zoom: "Zoom", wipe: "Cortina" };
 const IMAGE_SECONDS = 4;
 let P = blank();
 let pid = null;
-const S = { t: 0, playing: false, sel: null, markIn: null, markOut: null, zoom: 60, exporting: false, flash: new Map(), hist: [], undo: [], redo: [] };
+const S = { safe: false, t: 0, playing: false, sel: null, markIn: null, markOut: null, zoom: 60, exporting: false, flash: new Map(), hist: [], undo: [], redo: [] };
 const localUrls = new Map(); // clip/music id -> object URL of a file that is not saved in Claude (this session only)
 
 const str = (v, d = "", max = 300) => (typeof v === "string" ? v.slice(0, max) : d);
@@ -474,7 +486,181 @@ function normalizeProject(raw) {
     }
     p.items.push(o);
   }
+  p.captions = normCaptions(r.captions); p.zooms = normZooms(r.zooms); p.broll = normBroll(r.broll);
   return p;
+}
+
+/* ---------- viral captions, punch-in zooms and B-roll ---------- */
+// Word-by-word captions. Each page shows 1 to 3 words; the word being spoken is highlighted with a spring.
+const CAPTION_PRESETS = {
+  hormozi: { label: "Hormozi", desc: "amarelo e branco, maiúsculas", font: "Montserrat", weight: 800, upper: true, size: 92, color: "#ffffff", active: "#facc15", stroke: "#000000", strokeW: 0.16, shadow: true, pop: 1.14, words: 3 },
+  mrbeast: { label: "MrBeast", desc: "contorno grosso, pop", font: "Montserrat", weight: 900, upper: true, size: 104, color: "#ffffff", active: "#22c55e", cycle: ["#22c55e", "#facc15", "#ef4444", "#38bdf8"], stroke: "#000000", strokeW: 0.3, shadow: true, pop: 1.32, words: 2 },
+  clean: { label: "Clean", desc: "branco minimalista", font: "Inter", weight: 800, upper: false, size: 70, color: "rgba(255,255,255,0.55)", active: "#ffffff", stroke: null, shadow: true, pop: 1.04, words: 3 },
+  karaoke: { label: "Karaoke", desc: "a palavra acende", font: "Montserrat", weight: 900, upper: true, size: 84, color: "rgba(255,255,255,0.5)", active: "#facc15", spoken: "#facc15", stroke: "#000000", strokeW: 0.1, glow: true, pop: 1.08, words: 3 },
+  box: { label: "Box", desc: "fundo colorido atrás da palavra", font: "Poppins", weight: 800, upper: false, size: 80, color: "#ffffff", active: "#ffffff", box: "#7c3aed", stroke: null, shadow: true, pop: 1.1, words: 2 },
+};
+// Damped spring like Remotion's spring(): 0 → 1 with a little overshoot.
+function spring(t, f = 2.4, z = 0.48) {
+  if (t <= 0) return 0;
+  const w = 2 * Math.PI * f, wd = w * Math.sqrt(1 - z * z);
+  return 1 - Math.exp(-z * w * t) * (Math.cos(wd * t) + (z * w / wd) * Math.sin(wd * t));
+}
+function normCaptions(c) {
+  if (!c || typeof c !== "object" || !Array.isArray(c.pages)) return null;
+  const pages = [];
+  for (const pg of c.pages.slice(0, 3000)) {
+    if (!pg || typeof pg !== "object" || !Array.isArray(pg.words)) continue;
+    const words = pg.words.filter((w) => w && typeof w === "object" && String(w.t ?? "").trim()).slice(0, 12).map((w) => {
+      const s = fin(w.s, 0, 0, 36000); const o = { t: String(w.t).trim().slice(0, 40), s, e: fin(w.e, s + 0.3, s + 0.02, 36000) };
+      if (w.emoji) o.emoji = String(w.emoji).slice(0, 8); return o;
+    });
+    if (!words.length) continue;
+    const start = fin(pg.start, words[0].s, 0, 36000), end = fin(pg.end, words[words.length - 1].e, start + 0.05, 36000);
+    pages.push({ id: str(pg.id, "", 40).replace(/[^\w-]/g, "") || uid(), start, end, words });
+  }
+  pages.sort((a, b) => a.start - b.start);
+  return { preset: CAPTION_PRESETS[c.preset] ? c.preset : "hormozi", y: fin(c.y, 0.7, 0.1, 0.9), size: fin(c.size, 1, 0.5, 1.8), pages };
+}
+function normZooms(z) {
+  return (Array.isArray(z) ? z : []).filter((x) => x && typeof x === "object").slice(0, 500).map((x) => { const s = fin(x.start, 0, 0, 36000); return { id: str(x.id, "", 40).replace(/[^\w-]/g, "") || uid(), start: s, end: fin(x.end, s + 1.5, s + 0.1, 36000), scale: fin(x.scale, 1.25, 1.02, 2.5), x: fin(x.x, 0.5, 0, 1), y: fin(x.y, 0.42, 0, 1) }; });
+}
+function normBroll(list) {
+  const out = [];
+  for (const b of (Array.isArray(list) ? list : []).slice(0, 200)) {
+    if (!b || typeof b !== "object") continue;
+    const kind = b.kind === "image" ? "image" : "video", srcDur = kind === "image" ? 3600 : fin(b.srcDur, 0, 0, 36000);
+    if (!(srcDur > 0.1)) continue;
+    const bin = fin(b.in, 0, 0, Math.max(0, srcDur - 0.1));
+    out.push({ id: str(b.id, "", 40).replace(/[^\w-]/g, "") || uid(), kind, name: str(b.name, "", 120) || "B-roll", assetId: str(b.assetId, "", 80) || null, srcDur, in: bin, start: fin(b.start, 0, 0, 36000), len: fin(b.len, Math.min(3, srcDur - bin), 0.2, srcDur - bin), fit: b.fit === "contain" ? "contain" : "cover", credit: str(b.credit, "", 300) });
+  }
+  return out;
+}
+// Evenly timed captions from a script, for when there is no word timing (the agents send real timings from whisper.cpp).
+function captionsFromText(text, d, perPage = 3) {
+  const words = String(text).split(/\s+/).filter(Boolean); if (!words.length) throw new Error("Texto vazio");
+  const per = d / words.length, pages = [];
+  for (let i = 0; i < words.length; i += perPage) {
+    const ws = words.slice(i, i + perPage).map((t, j) => ({ t, s: (i + j) * per, e: (i + j + 1) * per - 0.02 }));
+    pages.push({ id: uid(), start: ws[0].s, end: ws[ws.length - 1].e + 0.02, words: ws });
+  }
+  return pages;
+}
+function opCaptions(f, who) {
+  begin();
+  if (f.text !== undefined) { const pr = CAPTION_PRESETS[f.preset] || CAPTION_PRESETS[P.captions?.preset] || CAPTION_PRESETS.hormozi; P.captions = { preset: P.captions?.preset || "hormozi", y: P.captions?.y ?? 0.7, size: P.captions?.size ?? 1, pages: captionsFromText(f.text, outDuration(), clamp(num(f.words_per_page, pr.words), 1, 3)) }; }
+  if (!P.captions) P.captions = { preset: "hormozi", y: 0.7, size: 1, pages: [] };
+  if (f.preset !== undefined) { if (!CAPTION_PRESETS[f.preset]) { S.before = null; throw new Error("Preset de legenda: " + Object.keys(CAPTION_PRESETS).join(", ")); } P.captions.preset = f.preset; }
+  if (f.y !== undefined) P.captions.y = clamp(num(f.y, 0.7), 0.1, 0.9);
+  if (f.size !== undefined) P.captions.size = clamp(num(f.size, 1), 0.5, 1.8);
+  commit(f.text !== undefined ? "Legendas " + CAPTION_PRESETS[P.captions.preset].label : "Ajustou as legendas", who);
+  return { preset: P.captions.preset, paginas: P.captions.pages.length };
+}
+// Fixing a caption by hand: same number of words keeps the timing; otherwise the words share the page's time evenly.
+function opEditCaption(id, text, who) {
+  const pg = P.captions?.pages.find((p) => p.id === id); if (!pg) throw new Error("Essa legenda não existe.");
+  const ts = String(text).split(/\s+/).filter(Boolean).slice(0, 12);
+  begin();
+  if (!ts.length) P.captions.pages = P.captions.pages.filter((p) => p !== pg);
+  else if (ts.length === pg.words.length) pg.words.forEach((w, i) => (w.t = ts[i]));
+  else { const per = (pg.end - pg.start) / ts.length; pg.words = ts.map((t, i) => ({ t, s: pg.start + i * per, e: pg.start + (i + 1) * per - 0.02 })); }
+  commit("Corrigiu a legenda", who);
+}
+function opZoom(a, who) {
+  const s = clamp(num(a.start, S.t), 0, 36000), e = clamp(num(a.end, s + 1.5), s + 0.1, 36000);
+  const z = { id: uid(), start: s, end: e, scale: clamp(num(a.scale, 1.25), 1.02, 2.5), x: clamp(num(a.x, 0.5), 0, 1), y: clamp(num(a.y, 0.42), 0, 1) };
+  begin(); P.zooms.push(z); S.sel = "zoom:" + z.id; commit("Zoom " + z.scale.toFixed(2) + "× em " + fmtT(s), who);
+  return z.id;
+}
+function opRemoveZoom(id, who) { const z = P.zooms.find((x) => x.id === id); if (!z) throw new Error("Esse zoom não existe."); begin(); P.zooms = P.zooms.filter((x) => x !== z); commit("Tirou um zoom", who); }
+function opRemoveBroll(id, who) { const b = P.broll.find((x) => x.id === id); if (!b) throw new Error("Esse B-roll não existe."); begin(); P.broll = P.broll.filter((x) => x !== b); commit("Tirou o B-roll " + b.name, who); }
+// Shifts captions, zooms and B-roll after a cut of [lo, hi].
+function shiftAfterCut(lo, hi) {
+  const len = hi - lo, inCut = (s, e) => s >= lo && e <= hi;
+  const mv = (t) => (t >= hi ? t - len : t > lo ? lo : t);
+  if (P.captions) {
+    P.captions.pages = P.captions.pages.filter((p) => !inCut(p.start, p.end)).map((p) => ({ ...p, start: mv(p.start), end: Math.max(mv(p.start) + 0.05, mv(p.end)), words: p.words.filter((w) => !inCut(w.s, w.e)).map((w) => ({ ...w, s: mv(w.s), e: Math.max(mv(w.s) + 0.02, mv(w.e)) })) })).filter((p) => p.words.length);
+  }
+  P.zooms = P.zooms.filter((z) => !inCut(z.start, z.end)).map((z) => ({ ...z, start: mv(z.start), end: Math.max(mv(z.start) + 0.1, mv(z.end)) }));
+  P.broll = P.broll.filter((b) => !inCut(b.start, b.start + b.len)).map((b) => ({ ...b, start: mv(b.start) }));
+}
+function zoomAt(t) {
+  let best = null;
+  for (const z of P.zooms) if (t >= z.start - 0.001 && t < z.end + 0.25) { best = z; }
+  if (!best) return null;
+  const inK = spring(t - best.start, 3.2, 0.62), outK = t > best.end ? spring(t - best.end, 3.2, 0.9) : 0;
+  const k = clamp(inK - outK, 0, 1.15); if (k <= 0.001) return null;
+  return { s: 1 + (best.scale - 1) * k, x: best.x, y: best.y };
+}
+function brollAt(t) { for (let i = P.broll.length - 1; i >= 0; i--) { const b = P.broll[i]; if (t >= b.start && t < b.start + b.len) return b; } return null; }
+function drawBroll(t) {
+  const b = brollAt(t); if (!b) return;
+  const m = mediaFor(b); if (!isReady(m)) return;
+  if (m.kind === "video") m.el.muted = true;
+  const W = cv.width, H = cv.height, el = m.el, vw = m.kind === "image" ? el.naturalWidth : el.videoWidth, vh = m.kind === "image" ? el.naturalHeight : el.videoHeight;
+  if (!vw || !vh) return;
+  const u = t - b.start, a = clamp(Math.min(u / 0.12, (b.len - u) / 0.12), 0, 1);
+  let sc = b.fit === "contain" ? Math.min(W / vw, H / vh) : Math.max(W / vw, H / vh);
+  if (m.kind === "image") sc *= 1 + 0.06 * clamp(u / b.len, 0, 1);
+  ctx.save(); ctx.globalAlpha = a; ctx.drawImage(el, (W - vw * sc) / 2, (H - vh * sc) / 2, vw * sc, vh * sc); ctx.restore();
+}
+function brollSrcTime(b, t) { return clamp(b.in + (t - b.start), b.in, b.in + b.len); }
+function syncBroll(t, playing) {
+  for (const b of P.broll) {
+    if (b.kind !== "video") continue;
+    const on = t >= b.start - 0.4 && t < b.start + b.len;
+    const m = on ? mediaFor(b) : media.get(b.id); if (!m) continue;
+    m.el.muted = true;
+    if (!on) { if (!m.el.paused) m.el.pause(); continue; }
+    const want = brollSrcTime(b, Math.max(t, b.start));
+    if (playing && t >= b.start) { if (m.el.paused && m.el.readyState >= 2) m.el.play().catch(() => {}); if (Math.abs(m.el.currentTime - want) > 0.25) m.el.currentTime = want; }
+    else { if (!m.el.paused) m.el.pause(); if (Math.abs(m.el.currentTime - want) > 0.04) m.el.currentTime = want; }
+  }
+}
+function capPageAt(t) { const ps = P.captions?.pages; if (!ps) return null; for (const p of ps) if (t >= p.start && t < p.end) return p; return null; }
+function drawCaptions(t) {
+  const cap = P.captions, pg = capPageAt(t); if (!cap || !pg) return;
+  const pr = CAPTION_PRESETS[cap.preset] || CAPTION_PRESETS.hormozi, W = cv.width, H = cv.height;
+  const fs = pr.size * (W / 1080) * cap.size, maxW = W * 0.86, gap = fs * 0.28;
+  ctx.save();
+  ctx.font = `${pr.weight} ${fs}px "${pr.font}"`; ctx.textBaseline = "middle"; ctx.textAlign = "center"; ctx.lineJoin = "round";
+  const words = pg.words.map((w) => ({ ...w, txt: pr.upper ? w.t.toLocaleUpperCase() : w.t }));
+  for (const w of words) { w.w = ctx.measureText(w.txt).width; w.slot = w.w * pr.pop + (pr.stroke ? fs * pr.strokeW : 0) + (pr.box ? fs * 0.44 : 0); }
+  const lines = [[]]; let lw = 0;
+  for (const w of words) { const add = (lines[lines.length - 1].length ? gap : 0) + w.slot; if (lw + add > maxW && lines[lines.length - 1].length) { lines.push([w]); lw = w.slot; } else { lines[lines.length - 1].push(w); lw += add; } }
+  const lh = fs * 1.18, y0 = cap.y * H - (lines.length - 1) * lh / 2;
+  const enter = 0.9 + 0.1 * clamp(spring(t - pg.start, 3, 0.6), 0, 1.1);
+  lines.forEach((ln, li) => {
+    const total = ln.reduce((a, w, i) => a + w.slot + (i ? gap : 0), 0); let x = W / 2 - total / 2;
+    for (const w of ln) {
+      const i = pg.words.findIndex((o) => o.s === w.s && o.t === w.t);
+      const active = t >= w.s && t < w.e, spoken = t >= w.e;
+      const pop = active ? 1 + (pr.pop - 1) * clamp(spring(t - w.s), 0, 1.3) : spoken && t - w.e < 0.4 ? 1 + (pr.pop - 1) * clamp(1 - spring(t - w.e, 3), 0, 1) : 1;
+      const cx = x + w.slot / 2, cy = y0 + li * lh;
+      ctx.save(); ctx.translate(cx, cy); ctx.scale(pop * enter, pop * enter);
+      if (pr.box && active) { const px = fs * 0.22, py = fs * 0.12; ctx.fillStyle = pr.box; ctx.beginPath(); ctx.roundRect(-w.w / 2 - px, -fs * 0.62 - py / 2, w.w + px * 2, fs * 1.24 + py, fs * 0.2); ctx.fill(); }
+      let col = pr.color;
+      if (active) col = pr.cycle ? pr.cycle[Math.max(0, i) % pr.cycle.length] : pr.active;
+      else if (spoken && pr.spoken) col = pr.spoken;
+      else if (spoken && !pr.spoken && pr.color.startsWith("rgba")) col = pr.color;
+      if (pr.stroke) { ctx.lineWidth = fs * pr.strokeW; ctx.strokeStyle = pr.stroke; ctx.strokeText(w.txt, 0, 0); }
+      if (pr.shadow) { ctx.shadowColor = "rgba(0,0,0,.55)"; ctx.shadowBlur = fs * 0.22; ctx.shadowOffsetY = fs * 0.06; }
+      if (pr.glow && (active || spoken)) { ctx.shadowColor = pr.active; ctx.shadowBlur = fs * 0.35; ctx.shadowOffsetY = 0; }
+      ctx.fillStyle = col; ctx.fillText(w.txt, 0, 0);
+      ctx.restore();
+      if (active && w.emoji) { const k = clamp(spring(t - w.s, 2.6, 0.45), 0, 1.2), es = fs * 1.25 * k; ctx.save(); ctx.font = `${es}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`; ctx.fillText(w.emoji, cx, y0 - lh * 0.5 - fs * 0.75); ctx.restore(); }
+      x += w.slot + gap;
+    }
+  });
+  ctx.restore();
+}
+// Guides for where TikTok, Reels and Shorts put their own buttons and captions (shown only while editing).
+function drawSafeArea() {
+  if (!S.safe || S.exporting || P.format !== "9:16") return;
+  const W = cv.width, H = cv.height;
+  ctx.save(); ctx.fillStyle = "rgba(239,68,68,.16)";
+  ctx.fillRect(0, 0, W, H * 0.11); ctx.fillRect(0, H * 0.8, W, H * 0.2); ctx.fillRect(W * 0.86, H * 0.38, W * 0.14, H * 0.42);
+  ctx.strokeStyle = "rgba(255,255,255,.7)"; ctx.setLineDash([16, 12]); ctx.lineWidth = 3; ctx.strokeRect(W * 0.06, H * 0.11, W * 0.8, H * 0.69);
+  ctx.restore();
 }
 
 /* ---------- timeline map ---------- */
@@ -516,7 +702,7 @@ function musicGain(m, t) {
 }
 
 /* ---------- history ---------- */
-const snap = () => JSON.stringify({ name: P.name, format: P.format, bg: P.bg, style: P.style, clips: P.clips, music: P.music, items: P.items });
+const snap = () => JSON.stringify({ name: P.name, format: P.format, bg: P.bg, style: P.style, clips: P.clips, music: P.music, items: P.items, captions: P.captions, zooms: P.zooms, broll: P.broll });
 function commit(label, who = "Você", ids = []) {
   S.undo.push(S.before ?? snap()); S.before = null; S.redo = [];
   if (S.undo.length > 80) S.undo.shift();
@@ -528,7 +714,7 @@ function commit(label, who = "Você", ids = []) {
 }
 function begin() { if (!S.before) S.before = snap(); }
 function restore(json) { Object.assign(P, JSON.parse(json)); if (S.sel && !selExists()) S.sel = null; changed(); }
-function selExists() { const s = String(S.sel || ""); if (s.startsWith("clip:")) return P.clips.some((c) => "clip:" + c.id === s); if (s.startsWith("music:")) return P.music.some((m) => "music:" + m.id === s); return P.items.some((i) => i.id === s); }
+function selExists() { const s = String(S.sel || ""); if (s.startsWith("clip:")) return P.clips.some((c) => "clip:" + c.id === s); if (s.startsWith("music:")) return P.music.some((m) => "music:" + m.id === s); if (s.startsWith("cap:")) return !!P.captions?.pages.some((x) => "cap:" + x.id === s); if (s.startsWith("zoom:")) return P.zooms.some((x) => "zoom:" + x.id === s); if (s.startsWith("broll:")) return P.broll.some((x) => "broll:" + x.id === s); return P.items.some((i) => i.id === s); }
 function undo() { if (!S.undo.length) return; S.redo.push(snap()); restore(S.undo.pop()); S.hist.unshift({ label: "Desfez", who: "Você", at: Date.now() }); }
 function redo() { if (!S.redo.length) return; S.undo.push(snap()); restore(S.redo.pop()); }
 
@@ -617,6 +803,7 @@ function opCut(a, b, who) {
   const len = hi - lo;
   for (const it of P.items) { if (it.start >= hi) { it.start -= len; it.end -= len; } else if (it.end > lo) it.end = Math.max(it.start + 0.2, it.end - Math.min(len, it.end - lo)); }
   for (const m of P.music) if (m.start >= hi) m.start -= len;
+  shiftAfterCut(lo, hi);
   commit("Cortou " + fmtT(lo) + "–" + fmtT(hi), who);
 }
 function opRestoreCut(clipId, cutId, who) { const c = findClip(clipId); begin(); c.cuts = c.cuts.filter((x) => x.id !== cutId); commit("Devolveu um trecho", who); }
@@ -903,8 +1090,14 @@ function drawItem(it, t) {
 function render() {
   const W = cv.width, H = cv.height, t = S.t;
   ctx.fillStyle = P.bg || "#0b1020"; ctx.fillRect(0, 0, W, H);
+  const z = zoomAt(t);
+  if (z) { ctx.save(); ctx.translate(z.x * W, z.y * H); ctx.scale(z.s, z.s); ctx.translate(-z.x * W, -z.y * H); }
   drawMainTrack(t);
+  if (z) ctx.restore();
+  drawBroll(t);
   for (const it of P.items) if (t >= it.start && t < it.end) drawItem(it, t);
+  drawCaptions(t);
+  drawSafeArea();
   const sel = P.items.find((i) => i.id === S.sel);
   if (sel && !S.exporting && t >= sel.start && t < sel.end) {
     const b = itemBox(sel); ctx.save(); ctx.strokeStyle = "#2563eb"; ctx.lineWidth = 4 * W / 1080; ctx.setLineDash([14 * W / 1080, 10 * W / 1080]);
@@ -960,7 +1153,7 @@ function tick(now) {
     } else S.t += dt;
     if (S.t >= d) { S.t = d; if (S.rt) finishExport(); else pause(); }
   }
-  syncMusic();
+  syncMusic(); if (!S.exporting || S.rt) syncBroll(S.t, S.playing);
   if (!S.exporting || S.rt) { render(); drawPlayhead(); $("time").textContent = fmtT(S.t) + " / " + fmtT(d); }
   requestAnimationFrame(tick);
 }
@@ -1019,11 +1212,14 @@ function renderTimeline() {
   } else h += '<div class="note" style="padding:8px 10px">Sem vídeo: os textos e elementos aparecem sobre o fundo.</div>';
   h += "</div>";
   for (const m of P.music) h += `<div class="row"><div class="clip music ${S.sel === "music:" + m.id ? "sel" : ""}" data-music="${esc(m.id)}" style="left:${m.start * px}px;width:${Math.max(16, m.len * px)}px"><span class="h l" data-h="l"></span>♪ ${esc(m.name)}<span class="h r" data-h="r"></span></div></div>`;
+  if (P.captions?.pages.length) h += `<div class="row">${P.captions.pages.map((pg) => `<div class="clip cap ${S.sel === "cap:" + pg.id ? "sel" : ""}" data-cap="${esc(pg.id)}" style="left:${pg.start * px}px;width:${Math.max(8, (pg.end - pg.start) * px - 1)}px" title="${esc(pg.words.map((w) => w.t).join(" "))}">${esc(pg.words.map((w) => w.t).join(" "))}</div>`).join("")}</div>`;
+  if (P.zooms.length) h += `<div class="row">${P.zooms.map((zm) => `<div class="clip zoomc ${S.sel === "zoom:" + zm.id ? "sel" : ""}" data-zoom="${esc(zm.id)}" style="left:${zm.start * px}px;width:${Math.max(14, (zm.end - zm.start) * px)}px">🔍 ${zm.scale.toFixed(2)}×</div>`).join("")}</div>`;
+  for (const b of P.broll) h += `<div class="row"><div class="clip brollc ${S.sel === "broll:" + b.id ? "sel" : ""}" data-broll="${esc(b.id)}" style="left:${b.start * px}px;width:${Math.max(16, b.len * px)}px">B-roll · ${esc(b.name)}</div></div>`;
   for (const it of P.items) h += `<div class="row"><div class="clip ${it.type} ${it.id === S.sel ? "sel" : ""}" data-id="${esc(it.id)}" style="left:${it.start * px}px;width:${Math.max(16, (it.end - it.start) * px)}px"><span class="h l" data-h="l"></span>${esc(labelOf(it))}<span class="h r" data-h="r"></span></div></div>`;
   if (S.markIn !== null || S.markOut !== null) { const a = S.markIn ?? S.t, b = S.markOut ?? S.t; h += `<div class="mark" style="left:${Math.min(a, b) * px}px;width:${Math.abs(b - a) * px}px"></div>`; }
   h += '<div class="ph" id="ph"></div>';
   tlin.innerHTML = h;
-  tlin.style.height = Math.max($("tlbody").clientHeight, 22 + 34 * (P.items.length + P.music.length + 1)) + "px";
+  tlin.style.height = Math.max($("tlbody").clientHeight, 22 + 34 * (P.items.length + P.music.length + P.broll.length + (P.captions?.pages.length ? 1 : 0) + (P.zooms.length ? 1 : 0) + 1)) + "px";
   $("cutBtn").disabled = !(P.clips.length && S.markIn !== null && S.markOut !== null && Math.abs(S.markOut - S.markIn) > 0.05);
   drawPlayhead();
 }
@@ -1035,6 +1231,8 @@ $("tlin").addEventListener("pointerdown", (ev) => {
   if (cut) { const [cid, xid] = cut.dataset.cut.split("|"); try { opRestoreCut(cid, xid, "Você"); } catch (e) { toast(e.message); } return; }
   const clipEl = ev.target.closest("[data-clip]");
   if (clipEl) { S.sel = "clip:" + clipEl.dataset.clip; seek(t); renderPanels(); renderTimeline(); return; }
+  const capEl = ev.target.closest("[data-cap]"), zEl = ev.target.closest("[data-zoom]"), bEl = ev.target.closest("[data-broll]");
+  if (capEl || zEl || bEl) { S.sel = capEl ? "cap:" + capEl.dataset.cap : zEl ? "zoom:" + zEl.dataset.zoom : "broll:" + bEl.dataset.broll; seek(t); renderPanels(); renderTimeline(); return; }
   const musEl = ev.target.closest("[data-music]");
   if (musEl) {
     const m = P.music.find((x) => x.id === musEl.dataset.music); if (!m) return;
@@ -1115,13 +1313,16 @@ function renderElements() {
 function renderTexts() {
   $("p-text").innerHTML = `<h3>ESTILOS</h3><div class="tpl">${Object.entries(TEXT_STYLES).map(([k, s]) => `<button data-st="${k}" style="font-family:'${s.font}';color:${s.color};background:${s.bg || "#0f172a"};${s.stroke ? `-webkit-text-stroke:1px ${s.stroke};` : ""}text-transform:${s.upper ? "uppercase" : "none"}">${esc(s.label)}</button>`).join("")}</div>
   <p class="hint">O texto entra no tempo da agulha, por 3 segundos. Ajuste na linha do tempo ou à direita.</p>
-  <h3>LEGENDAS A PARTIR DO ROTEIRO</h3>
+  <h3>LEGENDAS PALAVRA POR PALAVRA</h3>
+  <p class="hint">Escolha o estilo. Com o vídeo analisado pelo agente de legendas, cada palavra entra no tempo exato da fala; aqui, a partir do roteiro, o tempo é dividido por igual.</p>
+  ${capCards(P.captions?.preset || S.capPreset || "hormozi")}
   <div class="field"><textarea id="script" placeholder="Cole aqui o que é falado no vídeo. O Vox divide em legendas ao longo do vídeo."></textarea></div>
   <button class="btn" id="mkCaps">Gerar legendas</button>`;
   $("p-text").onclick = (e) => {
     const b = e.target.closest("button"); if (!b) return;
     if (b.dataset.st) opAddText({ text: tr(b.dataset.st === "legenda" ? "Sua legenda aqui" : "Seu texto aqui"), style: b.dataset.st });
-    if (b.id === "mkCaps") { const txt = $("script").value.trim(); if (!txt) return toast("Cole o roteiro primeiro."); addCaptions(txt, "Você"); }
+    if (b.dataset.cpreset) { S.capPreset = b.dataset.cpreset; if (P.captions) opCaptions({ preset: b.dataset.cpreset }, "Você"); else renderTexts(); }
+    if (b.id === "mkCaps") { const txt = $("script").value.trim(); if (!txt) return toast("Cole o roteiro primeiro."); opCaptions({ text: txt, preset: S.capPreset || P.captions?.preset || "hormozi" }, "Você"); }
   };
 }
 function addCaptions(text, who, style = "legenda", wordsPer = 4) {
@@ -1144,6 +1345,10 @@ function renderMedia() {
   <h3 style="margin-top:16px">MÚSICA</h3>
   ${P.music.length ? P.music.map((m) => row(`<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">♪ ${esc(m.name)}<br><span class="note">${fmtT(m.start)} → ${fmtT(m.start + m.len)} · volume ${Math.round(m.volume * 100)}%${m.duck ? " · abaixa na fala" : ""}</span></span>`, ib(`data-medit="${esc(m.id)}"`, "Ajustar", "Ajustar a música"))).join("") : '<p class="empty">Nenhuma música.</p>'}
   <button class="btn" id="mMusic">Adicionar música</button>
+  <h3 style="margin-top:16px">B-ROLL</h3>
+  ${P.broll.length ? P.broll.map((b) => row(`<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(b.name)}<br><span class="note">${fmtT(b.start)} → ${fmtT(b.start + b.len)}</span></span>` + ib(`data-bedit="${esc(b.id)}"`, "Ajustar", "Ajustar o B-roll"))).join("") : ""}
+  <button class="btn" id="mBroll">Adicionar B-roll na agulha</button>
+  <p class="note">Cobre a imagem principal sem tirar a fala, por até 3 segundos.</p>
   <p class="note">Use só música com licença livre (Pixabay Music, YouTube Audio Library, Jamendo, Free Music Archive com Creative Commons). Música comercial gera bloqueio por direitos autorais.</p>
   <div class="field" style="margin-top:12px"><span class="lbl">Cor de fundo</span><div class="colors">${["#0b1020", "#000000", "#ffffff", "#2563eb", "#f5f8ff", "#facc15"].map((c) => `<button class="sw" data-bg="${c}" style="background:${c}" aria-label="Fundo ${c}" aria-pressed="${P.bg === c}"></button>`).join("")}</div></div>`;
   $("p-media").onclick = (e) => {
@@ -1151,6 +1356,8 @@ function renderMedia() {
     try {
       if (b.id === "mClips") $("fileClips").click();
       if (b.id === "mMusic") $("fileMusic").click();
+      if (b.id === "mBroll") $("fileBroll").click();
+      if (b.dataset.bedit) { const br = P.broll.find((x) => x.id === b.dataset.bedit); S.sel = "broll:" + b.dataset.bedit; if (br) seek(br.start); renderPanels(); renderTimeline(); }
       if (b.dataset.cup) opMoveClip(b.dataset.cup, P.clips.findIndex((c) => c.id === b.dataset.cup), "Você");
       if (b.dataset.cdown) opMoveClip(b.dataset.cdown, P.clips.findIndex((c) => c.id === b.dataset.cdown) + 2, "Você");
       if (b.dataset.cedit) { S.sel = "clip:" + b.dataset.cedit; seek(L.starts.get(b.dataset.cedit) || 0); renderPanels(); renderTimeline(); }
@@ -1187,10 +1394,46 @@ function renderMusicProps(host, m) {
   host.oninput = (e) => { if (e.target.id === "mVol") { begin(); m.volume = Number(e.target.value) / 100; } };
   host.onchange = (e) => { const id = e.target.id; if (id === "mVol") commit("Volume da música"); if (id === "mStart") upd({ start: e.target.value }); if (id === "mLen") upd({ length: e.target.value }); if (id === "mFi") upd({ fade_in: e.target.value }); if (id === "mFo") upd({ fade_out: e.target.value }); if (id === "mDuck") upd({ duck: e.target.checked }); };
 }
+const capCards = (cur) => `<div class="capgrid">${Object.entries(CAPTION_PRESETS).map(([k, p]) => `<button data-cpreset="${k}" aria-pressed="${k === cur}" style="font-family:'${p.font}';${p.box ? `background:${p.box};` : ""}"><span style="color:${p.cycle ? p.cycle[0] : p.active};${p.upper ? "text-transform:uppercase;" : ""}${p.stroke ? "text-shadow:0 2px 0 #000,0 -1px 0 #000,1px 0 0 #000,-1px 0 0 #000;" : ""}">${esc(p.label)}</span><small>${esc(p.desc)}</small></button>`).join("")}</div>`;
+function renderCapProps(host, pg) {
+  const c = P.captions, i = c.pages.indexOf(pg);
+  host.innerHTML = `<h3>LEGENDA ${i + 1} DE ${c.pages.length}</h3>
+  <div class="field"><label for="capText">Texto (corrija à mão)</label><textarea id="capText" rows="2">${esc(pg.words.map((w) => w.t).join(" "))}</textarea></div>
+  <p class="note">${fmtT(pg.start)} → ${fmtT(pg.end)} · ${pg.words.map((w) => esc(w.t) + (w.emoji ? " " + esc(w.emoji) : "")).join(" · ")}</p>
+  <h3 style="margin-top:10px">ESTILO DAS LEGENDAS</h3>${capCards(c.preset)}
+  <div class="field"><label for="capY">Altura na tela</label><input type="range" id="capY" min="10" max="90" value="${Math.round(c.y * 100)}"></div>
+  <div class="field"><label for="capSize">Tamanho</label><input type="range" id="capSize" min="50" max="180" value="${Math.round(c.size * 100)}"></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="capDel" style="color:var(--red)">Apagar esta legenda</button><button class="btn" id="capAll" style="color:var(--red)">Apagar todas</button></div>`;
+  host.onclick = (e) => { const b = e.target.closest("button"); if (!b) return; try { if (b.dataset.cpreset) opCaptions({ preset: b.dataset.cpreset }, "Você"); if (b.id === "capDel") opEditCaption(pg.id, "", "Você"); if (b.id === "capAll") { begin(); P.captions = null; S.sel = null; commit("Apagou as legendas"); } } catch (err) { toast(err.message); } };
+  host.onchange = (e) => { try { if (e.target.id === "capText") opEditCaption(pg.id, e.target.value, "Você"); if (e.target.id === "capY") opCaptions({ y: e.target.value / 100 }, "Você"); if (e.target.id === "capSize") opCaptions({ size: e.target.value / 100 }, "Você"); } catch (err) { toast(err.message); } };
+  host.oninput = null;
+}
+function renderZoomProps(host, zm) {
+  host.innerHTML = `<h3>ZOOM (PUNCH-IN)</h3>
+  <div class="field"><label for="zScale">Quanto aproxima (${zm.scale.toFixed(2)}×)</label><input type="range" id="zScale" min="102" max="200" value="${Math.round(zm.scale * 100)}"></div>
+  <div class="two"><div class="field"><label for="zX">Foco horizontal</label><input type="range" id="zX" min="0" max="100" value="${Math.round(zm.x * 100)}"></div><div class="field"><label for="zY">Foco vertical</label><input type="range" id="zY" min="0" max="100" value="${Math.round(zm.y * 100)}"></div></div>
+  <div class="two"><div class="field"><label for="zStart">Começa (s)</label><input type="number" step="0.1" id="zStart" value="${zm.start.toFixed(1)}"></div><div class="field"><label for="zEnd">Termina (s)</label><input type="number" step="0.1" id="zEnd" value="${zm.end.toFixed(1)}"></div></div>
+  <button class="btn" id="zDel" style="color:var(--red)">Apagar</button>`;
+  host.onclick = (e) => { if (e.target.id === "zDel") opRemoveZoom(zm.id, "Você"); };
+  host.oninput = (e) => { const id = e.target.id; if (id === "zScale" || id === "zX" || id === "zY") { begin(); zm[id === "zScale" ? "scale" : id === "zX" ? "x" : "y"] = e.target.value / 100; render(); } };
+  host.onchange = (e) => { const id = e.target.id; begin(); if (id === "zStart") zm.start = clamp(num(e.target.value, zm.start), 0, zm.end - 0.1); if (id === "zEnd") zm.end = Math.max(zm.start + 0.1, num(e.target.value, zm.end)); commit("Ajustou o zoom"); };
+}
+function renderBrollProps(host, b) {
+  host.innerHTML = `<h3>B-ROLL</h3><p class="note">${esc(b.name)}${b.credit ? " · " + esc(b.credit) : ""}<br>Cobre a imagem principal sem som; a fala continua.</p>
+  <div class="two"><div class="field"><label for="bStart">Começa (s)</label><input type="number" step="0.1" id="bStart" value="${b.start.toFixed(1)}"></div><div class="field"><label for="bLen">Duração (s)</label><input type="number" step="0.1" id="bLen" value="${b.len.toFixed(1)}"></div></div>
+  ${b.kind === "video" ? `<div class="field"><label for="bIn">Começa no (s do arquivo)</label><input type="number" step="0.1" id="bIn" value="${b.in.toFixed(1)}"></div>` : ""}
+  <button class="btn" id="bDel" style="color:var(--red)">Tirar do vídeo</button>`;
+  host.onclick = (e) => { if (e.target.id === "bDel") opRemoveBroll(b.id, "Você"); };
+  host.oninput = null;
+  host.onchange = (e) => { const id = e.target.id, v = num(e.target.value, 0); begin(); if (id === "bStart") b.start = clamp(v, 0, 36000); if (id === "bLen") b.len = clamp(v, 0.2, b.srcDur - b.in); if (id === "bIn") { b.in = clamp(v, 0, Math.max(0, b.srcDur - 0.2)); b.len = Math.min(b.len, b.srcDur - b.in); } commit("Ajustou o B-roll"); };
+}
 function renderProps() {
   const host = $("p-props"), sel = String(S.sel || "");
   if (sel.startsWith("clip:")) { const c = P.clips.find((x) => "clip:" + x.id === sel); if (c) return renderClipProps(host, c); }
   if (sel.startsWith("music:")) { const m = P.music.find((x) => "music:" + x.id === sel); if (m) return renderMusicProps(host, m); }
+  if (sel.startsWith("cap:")) { const pg = P.captions?.pages.find((x) => "cap:" + x.id === sel); if (pg) return renderCapProps(host, pg); }
+  if (sel.startsWith("zoom:")) { const zm = P.zooms.find((x) => "zoom:" + x.id === sel); if (zm) return renderZoomProps(host, zm); }
+  if (sel.startsWith("broll:")) { const b = P.broll.find((x) => "broll:" + x.id === sel); if (b) return renderBrollProps(host, b); }
   const it = P.items.find((i) => i.id === S.sel);
   if (!it) {
     host.innerHTML = `<p class="empty">Selecione um texto ou elemento na prévia ou na linha do tempo para ajustar.</p>
@@ -1231,6 +1474,7 @@ setLang.after = () => { renderPanels(); renderTimeline(); renderMedia(); renderT
 function renderPanels() { renderProps(); renderHist(); renderFormatSeg(); if (!$("p-elem").hidden) renderElementsKeep(); }
 function renderElementsKeep() { const q = $("esearch"); const had = document.activeElement === q; if (!had) renderElements(); }
 $("pname").onchange = (e) => { begin(); P.name = e.target.value.slice(0, 80) || tr("Novo vídeo"); commit("Renomeou o projeto"); };
+$("safeT").onclick = () => { S.safe = !S.safe; $("safeT").setAttribute("aria-pressed", String(S.safe)); render(); };
 $("undo").onclick = undo; $("redo").onclick = redo;
 
 function changed() {
@@ -1240,7 +1484,7 @@ function changed() {
 document.addEventListener("keydown", (e) => {
   if (e.target.closest("input,textarea,select")) return;
   if (e.code === "Space") { e.preventDefault(); S.playing ? pause() : play(); }
-  else if ((e.key === "Delete" || e.key === "Backspace") && S.sel) { const s = String(S.sel); try { if (s.startsWith("clip:")) opRemoveClip(s.slice(5), "Você"); else if (s.startsWith("music:")) opRemoveMusic(s.slice(6), "Você"); else opRemove(s, "Você"); } catch (err) { toast(err.message); } }
+  else if ((e.key === "Delete" || e.key === "Backspace") && S.sel) { const s = String(S.sel); try { if (s.startsWith("clip:")) opRemoveClip(s.slice(5), "Você"); else if (s.startsWith("music:")) opRemoveMusic(s.slice(6), "Você"); else if (s.startsWith("cap:")) opEditCaption(s.slice(4), "", "Você"); else if (s.startsWith("zoom:")) opRemoveZoom(s.slice(5), "Você"); else if (s.startsWith("broll:")) opRemoveBroll(s.slice(6), "Você"); else opRemove(s, "Você"); } catch (err) { toast(err.message); } }
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); }
   else if (e.key === "i" || e.key === "I") $("markIn").click();
   else if (e.key === "o" || e.key === "O") $("markOut").click();
@@ -1302,6 +1546,18 @@ const loadVideoFile = (file) => addClipFile(file);
 $("pickVideo").onclick = () => $("fileClips").click();
 $("fileVideo").onchange = (e) => { const fs = [...e.target.files]; e.target.value = ""; addFiles(fs); };
 $("fileClips").onchange = (e) => { const fs = [...e.target.files]; e.target.value = ""; addFiles(fs); };
+async function addBrollFile(file, who = "Você", at = S.t, credit = "") {
+  const kind = file.type.startsWith("image/") ? "image" : file.type.startsWith("video/") ? "video" : null;
+  if (!kind) throw new Error("Escolha vídeos ou fotos.");
+  const { assetId, local } = await storeFile(file);
+  const meta = await probe(kind, local);
+  const srcDur = kind === "image" ? 3600 : meta.dur;
+  const b = { id: uid(), kind, name: file.name, assetId, srcDur, in: 0, start: clamp(at, 0, 36000), len: Math.min(3, kind === "image" ? 3 : srcDur), fit: "cover", credit };
+  if (!assetId) localUrls.set(b.id, local);
+  begin(); P.broll.push(b); S.sel = "broll:" + b.id; commit("B-roll " + file.name, who);
+  return b;
+}
+$("fileBroll").onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) addBrollFile(f).catch((err) => toast(err.message)); };
 $("fileMusic").onchange = (e) => { const fs = [...e.target.files]; e.target.value = ""; addFiles(fs); };
 const scr = $("screen");
 scr.addEventListener("dragover", (e) => { e.preventDefault(); scr.classList.add("dragover"); });
@@ -1375,6 +1631,9 @@ function projectBrief() {
   return JSON.stringify({ formato: P.format, estilo: P.style || null, duracao_s: +outDuration().toFixed(2), agulha_s: +S.t.toFixed(2), selecionado: S.sel,
     clipes: P.clips.map((c, i) => ({ n: i + 1, id: c.id, tipo: c.kind === "image" ? "foto" : "video", nome: c.name, inicio_s: +(L.starts.get(c.id) || 0).toFixed(2), duracao_s: +clipLen(c).toFixed(2), transicao: c.trans.type, volume: c.volume, cortes: c.cuts.length })),
     musicas: P.music.map((m, i) => ({ n: i + 1, id: m.id, nome: m.name, inicio_s: +m.start.toFixed(2), duracao_s: +m.len.toFixed(2), volume: m.volume, abaixa_na_fala: m.duck })),
+    legendas: P.captions ? { preset: P.captions.preset, y: P.captions.y, paginas: P.captions.pages.slice(0, 80).map((pg) => ({ id: pg.id, inicio: +pg.start.toFixed(2), fim: +pg.end.toFixed(2), texto: pg.words.map((w) => w.t).join(" ") })) } : null,
+    zooms: P.zooms.map((z) => ({ id: z.id, inicio: +z.start.toFixed(2), fim: +z.end.toFixed(2), escala: z.scale })),
+    broll: P.broll.map((b) => ({ id: b.id, nome: b.name, inicio: +b.start.toFixed(2), duracao: +b.len.toFixed(2) })),
     itens: P.items.map((i) => ({ id: i.id, tipo: i.type, rotulo: labelOf(i), texto: i.type === "text" ? i.text : undefined, estilo: i.style, cor: i.color, inicio: +i.start.toFixed(2), fim: +i.end.toFixed(2), x: +i.x.toFixed(2), y: +i.y.toFixed(2), animacao: i.anim })) });
 }
 const RULES = `Você é o editor de vídeo do Vox, dentro do Claude. O usuário vê a prévia do vídeo ao vivo enquanto você edita, como um editor sentado ao lado dele.
@@ -1388,6 +1647,8 @@ REGRAS DE EDIÇÃO:
 - Tempos em segundos do vídeo final (depois dos cortes). Posição: palavras ("topo","centro","baixo","canto superior direito"...) ou {x,y} de 0 a 1 (centro do item).
 - "Isso/esse elemento/o selecionado" = o item cujo id está em "selecionado".
 - Estilo escolhido: use apply_style; ele ajusta os textos. Siga o ritmo e o jeito do estilo (veja list_styles).
+- Legendas: use add_captions (palavra por palavra) com um preset: hormozi, mrbeast, clean, karaoke ou box. Pergunte o estilo se a pessoa não disse. Para corrigir uma palavra, edit_caption.
+- Zoom punch-in (add_zoom) só nas frases importantes, 1 a cada 6-10 s, de 1.15 a 1.35.
 - Modelos 3D .glb: a pessoa coloca pelo botão "Colocar modelo 3D (.glb)" na aba Elementos, arrastando o arquivo ou pelo Drive (drive_import). Eles giram em 3D com loop "spin"; para virar o modelo use update_item com turn (graus). Você não baixa modelos da internet: sugira Poly Pizza, Kenney ou Sketchfab com licença livre e peça para a pessoa trazer o arquivo.
 - Elementos (só quando pedidos): prefira os elementos 3D profissionais (campo element, nome em português, ex. "troféu", "saco de dinheiro"). Use search_elements para achar o nome. Para TROCAR um elemento use update_item com element. Se não houver 3D para o assunto, desenhe um svg (viewBox 0 0 512 512, sem texto, sem scripts). Movimento contínuo: ${Object.keys(LOOPS).join(", ")}.
 - Imagens e prints: a pessoa coloca pelo painel Elementos, arrastando, ou colando (Ctrl+V) um print. Do Google Drive dela você pode buscar e trazer arquivos (drive_search, drive_import) quando ela pedir. Você não consegue baixar imagens da internet daqui: se ela quiser uma imagem da web, peça para salvar e colar/arrastar, ou ofereça desenhar um elemento.
@@ -1402,7 +1663,12 @@ const TOOLS = [
   { name: "update_item", description: "Altera um texto ou elemento pelo id: text, style, color, bg, stroke, size, position, x, y, start, end, animation, loop, rotation, opacity; para elementos também element (3D), icon, shape ou svg para TROCAR o elemento. Modelos 3D (.glb): turn (graus, vira em 3D).", inputSchema: { type: "object", properties: { turn: { type: "number" },  id: { type: "string" }, element: { type: "string" }, loop: { type: "string" }, text: { type: "string" }, style: { type: "string" }, color: { type: "string" }, bg: { type: ["string", "null"] }, stroke: { type: ["string", "null"] }, size: { type: "number" }, position: {}, x: { type: "number" }, y: { type: "number" }, start: { type: "number" }, end: { type: "number" }, animation: { type: "string" }, rotation: { type: "number" }, icon: { type: "string" }, emoji: { type: "string" }, shape: { type: "string" }, svg: { type: "string" } }, required: ["id"] }, execute: (a) => act(() => { const it = opUpdate(a.id, a, "Claude"); return { ok: true, agora: labelOf(it) }; }, "Alterou um item") },
   { name: "remove_item", description: "Apaga um texto ou elemento pelo id.", inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] }, execute: (a) => act(() => { opRemove(a.id, "Claude"); return "apagado"; }, "Apagou um item") },
   { name: "cut_range", description: "Remove um trecho do vídeo, entre start e end (segundos do vídeo final). Os itens depois do corte andam junto.", inputSchema: { type: "object", properties: { start: { type: "number" }, end: { type: "number" } }, required: ["start", "end"] }, execute: (a) => act(() => { opCut(num(a.start, 0), num(a.end, 0), "Claude"); return { nova_duracao_s: +outDuration().toFixed(2) }; }, "Cortou um trecho") },
-  { name: "add_captions", description: "Cria legendas distribuídas ao longo do vídeo a partir de um texto (roteiro).", inputSchema: { type: "object", properties: { text: { type: "string" }, style: { type: "string", enum: Object.keys(TEXT_STYLES) }, words_per_caption: { type: "number" } }, required: ["text"] }, execute: (a) => act(() => ({ legendas: addCaptions(a.text, "Claude", TEXT_STYLES[a.style] ? a.style : "legenda", clamp(num(a.words_per_caption, 4), 1, 10)) }), "Criou legendas") },
+  { name: "add_captions", description: "Cria legendas palavra por palavra (1 a 3 palavras por vez, palavra ativa em destaque) a partir do texto falado, com o tempo dividido por igual. preset: " + Object.entries(CAPTION_PRESETS).map(([k, p]) => k + " (" + p.desc + ")").join(", ") + ".", inputSchema: { type: "object", properties: { text: { type: "string" }, preset: { type: "string", enum: Object.keys(CAPTION_PRESETS) }, words_per_page: { type: "number" } }, required: ["text"] }, execute: (a) => act(() => opCaptions({ text: a.text, preset: a.preset || "hormozi", words_per_page: a.words_per_page }, "Claude"), "Criou legendas") },
+  { name: "set_captions", description: "Muda o estilo das legendas (preset), a altura na tela (y, 0.1 a 0.9; padrão 0.7, terço inferior) ou o tamanho (size, 0.5 a 1.8).", inputSchema: { type: "object", properties: { preset: { type: "string", enum: Object.keys(CAPTION_PRESETS) }, y: { type: "number" }, size: { type: "number" } } }, execute: (a) => act(() => opCaptions(a, "Claude"), "Ajustou as legendas") },
+  { name: "edit_caption", description: "Corrige o texto de uma página de legenda pelo id (veja legendas.paginas em get_project). Texto vazio apaga a página.", inputSchema: { type: "object", properties: { id: { type: "string" }, text: { type: "string" } }, required: ["id", "text"] }, execute: (a) => act(() => { opEditCaption(a.id, a.text, "Claude"); return "ok"; }, "Corrigiu a legenda") },
+  { name: "add_zoom", description: "Zoom punch-in na imagem principal entre start e end (s do vídeo final), para frases importantes. scale 1.1 a 1.5 (padrão 1.25); x e y = ponto de foco (0 a 1, padrão rosto 0.5/0.42).", inputSchema: { type: "object", properties: { start: { type: "number" }, end: { type: "number" }, scale: { type: "number" }, x: { type: "number" }, y: { type: "number" } }, required: ["start", "end"] }, execute: (a) => act(() => opZoom(a, "Claude"), "Deu zoom") },
+  { name: "remove_zoom", description: "Tira um zoom pelo id.", inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] }, execute: (a) => act(() => { opRemoveZoom(a.id, "Claude"); return "ok"; }, "Tirou um zoom") },
+  { name: "remove_broll", description: "Tira um B-roll pelo id (só com pedido da pessoa).", inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] }, execute: (a) => act(() => { opRemoveBroll(a.id, "Claude"); return "ok"; }, "Tirou um B-roll") },
   { name: "set_format", description: "Muda o formato: 9:16, 1:1, 4:5 ou 16:9.", inputSchema: { type: "object", properties: { format: { type: "string", enum: Object.keys(FORMATS) } }, required: ["format"] }, execute: (a) => act(() => { opFormat(a.format, "Claude"); return "ok"; }, "Mudou o formato") },
   { name: "search_elements", description: "Procura elementos 3D pelo assunto (português ou inglês). Retorna os nomes para usar em element; se vier vazio, desenhe um svg.", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] }, execute: (a) => ({ elementos_3d: search3d(a.query, 12).map((x) => x.n), icones_de_linha: searchIcons(a.query, 5) }) },
   { name: "list_styles", description: "Lista os estilos de vídeo (Instagram, TikTok, notícia, jurídico...) com a descrição de cada um.", execute: () => Object.entries(VSTYLES).map(([k, v]) => ({ id: k, nome: v.label, onde: v.where, como_e: v.desc, palavras_por_legenda: v.words })) },
@@ -1459,6 +1725,8 @@ function waitSeek(el, time) {
 }
 async function waitImage(m) { if (!m || m.kind !== "image" || m.ok) return; await new Promise((ok) => { m.el.addEventListener("load", ok, { once: true }); setTimeout(ok, 5000); }); m.ok = m.el.naturalWidth > 0; }
 async function prepareFrame(t, L) {
+  const br = brollAt(t);
+  if (br) { const bm = mediaFor(br); if (bm && bm.kind === "video") { bm.el.muted = true; await waitSeek(bm.el, brollSrcTime(br, t)); } else await waitImage(bm); }
   const g = P.clips.length ? locate(t, L) : null; if (!g) return;
   const m = mediaFor(g.c);
   if (m && m.kind === "video") await waitSeek(m.el, g.src); else await waitImage(m);
@@ -1718,6 +1986,8 @@ async function flush() {
   catch (e) { $("status").textContent = "Não salvo"; dirty = true; }
   saving = false; if (dirty) saveTimer = setTimeout(flush, 700);
 }
+// An agent asked for the MP4: the person exports with one click (the browser needs that click for the download).
+function askExport() { const b = $("exportBtn"); b.classList.add("pulse"); toast("O Claude terminou a edição. Clique em Exportar para baixar o MP4.", 8000); setTimeout(() => b.classList.remove("pulse"), 20000); }
 function listen() {
   unsub?.(); if (!db || !pid) return;
   unsub = db.doc("projects/" + pid).onSnapshot((s) => {
@@ -1731,6 +2001,7 @@ function listen() {
     for (const it of P.items) if (!prevIds.has(it.id + JSON.stringify(it))) S.flash.set(it.id, performance.now());
     changed(); S.applyingRemote = false;
     if (d.by === "claude") { setLive(true, "Claude editou o projeto"); setTimeout(() => setLive(false), 1800); }
+    if (Number(d.exportAsk) > (S.exportAsk || 0)) { const first = !S.exportAsk; S.exportAsk = Number(d.exportAsk); if (!first || Date.now() - S.exportAsk < 120000) askExport(); }
   }, () => {});
 }
 /* ---------- projects home ---------- */
@@ -1755,7 +2026,7 @@ async function openProject(id) {
 }
 
 // For checks and for people extending the Vox: the same tools Claude uses, callable from the console.
-window.__vox = { tools: TOOLS, project: () => JSON.parse(JSON.stringify(P)), normalize: (x) => normalizeProject(x), lastExport: () => lastExport && { name: lastExport.filename, size: lastExport.blob.size, mime: lastExport.mime } };
+window.__vox = { tools: TOOLS, project: () => JSON.parse(JSON.stringify(P)), normalize: (x) => normalizeProject(x), load: (d) => { begin(); const keep = P.clips; P = normalizeProject(d); if (!P.clips.length) P.clips = keep; commit("Projeto do agente", "Claude"); }, lastExport: () => lastExport && { name: lastExport.filename, size: lastExport.blob.size, mime: lastExport.mime } };
 
 /* ---------- start ---------- */
 renderElements(); renderTexts(); renderMedia(); renderFormatSeg(); changed(); requestAnimationFrame(tick);

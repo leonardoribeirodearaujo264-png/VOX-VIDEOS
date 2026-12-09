@@ -112,3 +112,11 @@ apps/desktop/.cache/
 
 # Vox: Claude artifact build output
 apps/web/dist-artifact/
+
+# Vox agents
+tools/vox/.whisper/
+projects/*/
+!projects/README.md
+.env
+!/CLAUDE.md
+!docs/vox/
