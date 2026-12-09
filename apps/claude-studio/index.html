@@ -42,15 +42,19 @@ header{display:flex;align-items:center;gap:12px;padding:0 14px;background:var(--
 .seg{display:inline-flex;border:1px solid var(--line2);border-radius:9px;overflow:hidden}
 .seg button{border:0;background:var(--panel);padding:0 10px;min-height:34px;font-weight:600;font-size:13px}
 .seg button[aria-pressed=true]{background:var(--blue);color:#fff}
+.seg.lang button{min-height:30px;padding:0 9px;font-size:12px}
+.home .logo .sp{flex:1}
 .status{font-size:12.5px;color:var(--ink3);white-space:nowrap}
 .main{display:grid;grid-template-columns:340px minmax(0,1fr) 300px;min-height:0}
 .side{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
 .side.right{border-right:0;border-left:1px solid var(--line)}
 .tabs{display:flex;gap:2px;padding:8px 8px 0;border-bottom:1px solid var(--line);overflow-x:auto}
-.tabs button{border:0;background:transparent;padding:8px 10px;border-radius:8px 8px 0 0;font-weight:600;color:var(--ink3);border-bottom:2px solid transparent;white-space:nowrap}
+.tabs button{border:0;background:transparent;padding:8px 7px;font-size:13.5px;border-radius:8px 8px 0 0;font-weight:600;color:var(--ink3);border-bottom:2px solid transparent;white-space:nowrap}
 .tabs button[aria-selected=true]{color:var(--blue);border-bottom-color:var(--blue)}
 .pane{flex:1;min-height:0;overflow:auto;padding:12px}
 .pane[hidden]{display:none}
+[hidden]{display:none!important}
+.tabs{scrollbar-width:none}
 h3{margin:4px 0 8px;font-size:12px;letter-spacing:.02em;color:var(--ink3);font-weight:700}
 .hint{color:var(--ink3);font-size:12.5px;margin:6px 0}
 /* stage */
@@ -171,6 +175,7 @@ input[type=range]{width:100%;accent-color:var(--blue)}
     <input class="pname" id="pname" aria-label="Nome do projeto" value="Novo vídeo">
     <div class="seg" id="fmtseg" role="group" aria-label="Formato"></div>
     <span class="sp"></span>
+    <div class="seg lang" id="langseg" role="group" aria-label="Idioma" data-notr></div>
     <span class="status" id="status">Não salvo</span>
     <button class="btn ghost icon-btn" id="undo" title="Desfazer (Ctrl+Z)" aria-label="Desfazer"></button>
     <button class="btn ghost icon-btn" id="redo" title="Refazer (Ctrl+Shift+Z)" aria-label="Refazer"></button>
@@ -220,7 +225,7 @@ input[type=range]{width:100%;accent-color:var(--blue)}
   </section>
 </div>
 <div class="home" id="home"><div class="homein">
-  <div class="logo"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="16" fill="#2563EB"/><path d="M17 19 L32 46 L47 19" stroke="#fff" stroke-width="7" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="47" cy="19" r="4.5" fill="#93C5FD"/></svg>Vox Studio</div>
+  <div class="logo"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="16" fill="#2563EB"/><path d="M17 19 L32 46 L47 19" stroke="#fff" stroke-width="7" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="47" cy="19" r="4.5" fill="#93C5FD"/></svg>Vox Studio<span class="sp"></span><div class="seg lang" id="langseg2" role="group" aria-label="Idioma" data-notr></div></div>
   <h1>Edite o vídeo conversando com o Claude.</h1>
   <p class="lead">Peça, veja a mudança na prévia na hora e ajuste à mão. Quem abrir este projeto acompanha cada edição ao vivo.</p>
   <h3>NOVO PROJETO</h3>
@@ -236,6 +241,7 @@ input[type=range]{width:100%;accent-color:var(--blue)}
 <input type="file" id="filePhoto" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
 
 <script src="https://cdn.jsdelivr.net/npm/lucide@0.468.0/dist/umd/lucide.min.js"></script>
+<script src="i18n.js"></script>
 <script>
 {
 /* ---------- helpers ---------- */
@@ -246,6 +252,63 @@ const num = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
 const uid = () => Math.random().toString(36).slice(2, 9);
 const fmtT = (t) => { t = Math.max(0, t); const m = Math.floor(t / 60), s = t - m * 60; return String(m).padStart(2, "0") + ":" + s.toFixed(1).padStart(4, "0"); };
 const toast = (msg, ms = 2600) => { const el = $("toast"); el.textContent = msg; el.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("on"), ms); };
+
+/* ---------- language: Portuguese or English, the person chooses (i18n.js holds the English strings) ---------- */
+let LANG = "";
+try { LANG = localStorage.getItem("vox.lang") || ""; } catch {}
+if (LANG !== "pt" && LANG !== "en") LANG = /^pt/i.test(navigator.language || "pt") ? "pt" : "en";
+const I18 = window.VOX_I18N || { en: {}, re: [] };
+const ELNAMES = new Map(); // 3D element names, Portuguese → English (filled when the library loads)
+function trOne(k, depth = 0) {
+  const d = I18.en[k]; if (d !== undefined) return d;
+  const e = ELNAMES.get(k); if (e) return e;
+  if (depth > 2) return null;
+  for (const [re, to] of I18.re) { const m = k.match(re); if (m) return to.replace(/\$(\d)/g, (_, i) => { const g = m[+i] ?? ""; return trCore(g, depth + 1) ?? g; }); }
+  return null;
+}
+function trCore(k, depth = 0) {
+  let r = trOne(k, depth);
+  if (r == null && k.includes(" · ")) { const parts = k.split(" · "), t = parts.map((x) => trOne(x.trim(), depth + 1) ?? x); if (t.some((x, i) => x !== parts[i])) r = t.join(" · "); }
+  return r;
+}
+function tr(s) {
+  if (LANG !== "en" || s == null) return s;
+  const str = String(s), k = str.trim(); if (!k) return str;
+  const r = trCore(k);
+  return r == null ? str : str.replace(k, () => r);
+}
+// Translate what the page shows. Text the person or Claude wrote sits under [data-notr] and is left alone.
+const TR_ATTRS = ["placeholder", "title", "aria-label"], TR_TXT = new WeakMap(), TR_ATT = new WeakMap();
+function trText(n) {
+  let o = TR_TXT.get(n); if (LANG === "pt" && !o) return;
+  const p = n.parentElement; if (!p || p.closest("[data-notr],script,style,textarea")) return;
+  const cur = n.nodeValue; if (!o || cur !== o.out) o = { pt: cur };
+  const want = LANG === "en" ? tr(o.pt) : o.pt; o.out = want; TR_TXT.set(n, o); if (cur !== want) n.nodeValue = want;
+}
+function trAttrs(el) {
+  let m = TR_ATT.get(el); if (LANG === "pt" && !m) return; if (el.closest("[data-notr]")) return;
+  for (const a of TR_ATTRS) {
+    const cur = el.getAttribute(a); if (cur == null) continue; if (!m) TR_ATT.set(el, (m = {}));
+    let o = m[a]; if (!o || cur !== o.out) o = { pt: cur };
+    const want = LANG === "en" ? tr(o.pt) : o.pt; o.out = want; m[a] = o; if (cur !== want) el.setAttribute(a, want);
+  }
+}
+function trTree(root) {
+  if (root.nodeType === 3) return trText(root); if (root.nodeType !== 1) return;
+  trAttrs(root); const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT); let n;
+  while ((n = w.nextNode())) n.nodeType === 3 ? trText(n) : trAttrs(n);
+}
+new MutationObserver((ms) => { for (const m of ms) { if (m.type === "childList") m.addedNodes.forEach(trTree); else if (m.type === "characterData") trText(m.target); else trAttrs(m.target); } })
+  .observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: TR_ATTRS });
+function renderLangSeg() { for (const id of ["langseg", "langseg2"]) $(id).innerHTML = [["pt", "PT", "Português"], ["en", "EN", "English"]].map(([l, t, n]) => `<button data-l="${l}" aria-pressed="${l === LANG}" title="${n}">${t}</button>`).join(""); }
+function setLang(l) {
+  if (l === LANG || (l !== "pt" && l !== "en")) return;
+  LANG = l; try { localStorage.setItem("vox.lang", l); } catch {}
+  document.documentElement.lang = l === "en" ? "en" : "pt-BR"; renderLangSeg(); trTree(document.body); setLang.after?.();
+}
+for (const id of ["langseg", "langseg2"]) $(id).onclick = (e) => { const b = e.target.closest("[data-l]"); if (b) setLang(b.dataset.l); };
+document.documentElement.lang = LANG === "en" ? "en" : "pt-BR"; renderLangSeg();
+queueMicrotask(() => trTree(document.body));
 
 const ICON = {
   undo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>',
@@ -295,7 +358,7 @@ function atlasImg(n) {
   if (!a) { a = { img: new Image(), ok: false }; a.img.onload = () => { a.ok = true; renderElementsKeep(); }; a.img.src = "elements/atlas-" + String(n).padStart(2, "0") + ".webp"; atlasImgs.set(n, a); }
   return a.ok ? a.img : null;
 }
-fetch("elements/index.json").then((r) => r.json()).then((d) => { LIB.items = d.items.map((it, i) => ({ ...it, i, hay: (it.n + " " + it.k + " " + it.e).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "") })); LIB.cell = d.cell; LIB.cols = d.cols; for (const it of d.items) LIB.rows[it.a] = Math.max(LIB.rows[it.a] || 0, Math.floor(it.c / d.cols) + 1); LIB.ready = true; renderElementsKeep(); }).catch(() => {});
+fetch("elements/index.json").then((r) => r.json()).then((d) => { for (const it of d.items) if (it.n && it.e) ELNAMES.set(it.n, it.e); LIB.items = d.items.map((it, i) => ({ ...it, i, hay: (it.n + " " + it.k + " " + it.e).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "") })); LIB.cell = d.cell; LIB.cols = d.cols; for (const it of d.items) LIB.rows[it.a] = Math.max(LIB.rows[it.a] || 0, Math.floor(it.c / d.cols) + 1); LIB.ready = true; renderElementsKeep(); }).catch(() => {});
 const fold = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
 const PICKS = ["troféu", "saco de dinheiro", "nota de dólar", "gráfico subindo", "foguete", "fogo", "lâmpada", "megafone", "sino", "balança", "presente", "estrela brilhante", "marca de seleção", "sinal de aviso", "calendário", "relógio despertador", "alvo", "coroa", "coração vermelho", "polegar para cima", "casa", "telefone celular", "cadeado", "pasta de arquivo"];
 function search3d(q, limit = 40) {
@@ -355,7 +418,7 @@ function searchIcons(q, limit = 30) {
 // Project v2. clips: the main track, played one after another (videos and photos). music: audio tracks.
 // items: texts and elements on top. Clip in/out/cuts are seconds of the clip's own file; item and music
 // start/end are seconds of the final video. x,y are the centre (0..1 of the frame); w is width as a fraction.
-const blank = (format = "9:16") => ({ v: 2, name: "Novo vídeo", format, clips: [], music: [], items: [], bg: "#0b1020", style: "", rev: 0, by: "" });
+const blank = (format = "9:16") => ({ v: 2, name: tr("Novo vídeo"), format, clips: [], music: [], items: [], bg: "#0b1020", style: "", rev: 0, by: "" });
 const TRANSITIONS = { none: "Corte seco", fade: "Fade", slide: "Deslizar", zoom: "Zoom", wipe: "Cortina" };
 const IMAGE_SECONDS = 4;
 let P = blank();
@@ -486,7 +549,7 @@ function opAddText(a, who) {
   const base = TEXT_STYLES[st];
   const [s, e] = defaultSpan(a.start, a.end);
   const [x, y] = posOf(a.position, 0.5, st === "legenda" ? 0.8 : 0.3);
-  const it = { id: uid(), type: "text", text: String(a.text || "Seu texto").slice(0, 300), style: st, font: FONTS.includes(a.font) ? a.font : base.font, size: clamp(num(a.size, base.size), 16, 260), weight: base.weight, color: a.color || base.color, stroke: a.stroke === undefined ? base.stroke : a.stroke, bg: a.bg === undefined ? base.bg : a.bg, upper: a.upper === undefined ? base.upper : !!a.upper, x, y, w: 0.86, start: s, end: e, anim: ANIMS[a.animation] ? a.animation : "pop", rot: 0 };
+  const it = { id: uid(), type: "text", text: String(a.text || tr("Seu texto")).slice(0, 300), style: st, font: FONTS.includes(a.font) ? a.font : base.font, size: clamp(num(a.size, base.size), 16, 260), weight: base.weight, color: a.color || base.color, stroke: a.stroke === undefined ? base.stroke : a.stroke, bg: a.bg === undefined ? base.bg : a.bg, upper: a.upper === undefined ? base.upper : !!a.upper, x, y, w: 0.86, start: s, end: e, anim: ANIMS[a.animation] ? a.animation : "pop", rot: 0 };
   begin(); P.items.push(it); S.sel = it.id; commit("Texto “" + it.text.slice(0, 24) + "”", who, [it.id]);
   return it;
 }
@@ -1001,7 +1064,7 @@ function renderTexts() {
   <button class="btn" id="mkCaps">Gerar legendas</button>`;
   $("p-text").onclick = (e) => {
     const b = e.target.closest("button"); if (!b) return;
-    if (b.dataset.st) opAddText({ text: b.dataset.st === "legenda" ? "Sua legenda aqui" : "Seu texto aqui", style: b.dataset.st });
+    if (b.dataset.st) opAddText({ text: tr(b.dataset.st === "legenda" ? "Sua legenda aqui" : "Seu texto aqui"), style: b.dataset.st });
     if (b.id === "mkCaps") { const txt = $("script").value.trim(); if (!txt) return toast("Cole o roteiro primeiro."); addCaptions(txt, "Você"); }
   };
 }
@@ -1107,9 +1170,10 @@ function renderHist() {
 }
 function renderFormatSeg() { $("fmtseg").innerHTML = Object.keys(FORMATS).map((f) => `<button data-f="${f}" aria-pressed="${f === P.format}" title="${FORMATS[f][2]}">${f}</button>`).join(""); }
 $("fmtseg").onclick = (e) => { const b = e.target.closest("button"); if (b && b.dataset.f !== P.format) opFormat(b.dataset.f, "Você"); };
+setLang.after = () => { renderPanels(); renderTimeline(); renderMedia(); renderTexts(); renderElementsKeep(); if (typeof renderConn === "function") renderConn(); if ($("home").classList.contains("on")) loadList(); };
 function renderPanels() { renderProps(); renderHist(); renderFormatSeg(); if (!$("p-elem").hidden) renderElementsKeep(); }
 function renderElementsKeep() { const q = $("esearch"); const had = document.activeElement === q; if (!had) renderElements(); }
-$("pname").onchange = (e) => { begin(); P.name = e.target.value.slice(0, 80) || "Novo vídeo"; commit("Renomeou o projeto"); };
+$("pname").onchange = (e) => { begin(); P.name = e.target.value.slice(0, 80) || tr("Novo vídeo"); commit("Renomeou o projeto"); };
 $("undo").onclick = undo; $("redo").onclick = redo;
 
 function changed() {
@@ -1232,7 +1296,7 @@ $("chips").onclick = (e) => { const b = e.target.closest(".chip"); if (b) { $("a
 $("ask").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
 $("send").onclick = send;
 $("stop").onclick = () => chat.ctl?.abort();
-function addMsg(cls, text) { const m = document.createElement("div"); m.className = "msg " + cls; m.textContent = text; $("msgs").append(m); $("msgs").scrollTop = 1e9; return m; }
+function addMsg(cls, text) { const m = document.createElement("div"); m.className = "msg " + cls; if (cls === "me") m.dataset.notr = ""; m.textContent = text; $("msgs").append(m); $("msgs").scrollTop = 1e9; return m; }
 function setLive(on, txt) { $("live").classList.toggle("on", !!on); if (txt) $("liveTxt").textContent = txt; }
 function sampleErr(e) {
   const c = e && e.code;
@@ -1290,17 +1354,17 @@ async function send() {
   const q = $("ask").value.trim(); if (!q || chat.busy) return;
   if (!sample) { toast("A IA do Claude não está disponível nesta visualização."); return; }
   $("ask").value = ""; addMsg("me", q);
-  const bubble = addMsg("ai", "Pensando…"); const body = document.createElement("div"); bubble.textContent = ""; bubble.append(body); body.textContent = "Pensando…";
+  const bubble = addMsg("ai", "Pensando…"); const body = document.createElement("div"); body.dataset.notr = ""; bubble.textContent = ""; bubble.append(body); body.textContent = tr("Pensando…");
   curActs = document.createElement("div"); curActs.className = "acts"; bubble.append(curActs);
   chat.busy = true; chat.ctl = new AbortController(); $("send").hidden = true; $("stop").hidden = false; setLive(true, "Claude pensando…");
   const turns = [...chat.turns.slice(-8), { role: "user", content: "Estado do projeto agora: " + projectBrief() + "\n\nPedido: " + q }];
-  const opts = { tools: TOOLS, signal: chat.ctl.signal, modelTier: $("tier").value, onText: ({ text }) => { body.textContent = text.replace(/\n?\s*OP[ÇC](?:Õ|O)ES\s*:[^\n]*$/i, ""); $("msgs").scrollTop = 1e9; } };
+  const opts = { tools: TOOLS, signal: chat.ctl.signal, modelTier: $("tier").value, onText: ({ text }) => { body.textContent = text.replace(/\n?\s*(?:OP[ÇC](?:Õ|O)ES|OPTIONS)\s*:[^\n]*$/i, ""); $("msgs").scrollTop = 1e9; } };
   try {
     if ($("seeFrame").checked) { const lim = await sample.limits().catch(() => null); if (lim?.images) opts.images = [await frameBlob()]; }
-    const { text } = await sample([{ role: "user", content: RULES }, ...turns], opts);
-    const m = text.match(/\n?\s*OP[ÇC](?:Õ|O)ES\s*:\s*(.+)\s*$/i);
+    const { text } = await sample([{ role: "user", content: RULES + (LANG === "en" ? "\n\nIDIOMA: esta pessoa usa o Vox em INGLÊS. Responda sempre em inglês (English), inclusive as opções no fim, que começam com \"OPTIONS:\". Textos e legendas que você colocar no vídeo ficam no idioma da fala do vídeo ou no que a pessoa pedir." : "") }, ...turns], opts);
+    const m = text.match(/\n?\s*(?:OP[ÇC](?:Õ|O)ES|OPTIONS)\s*:\s*(.+)\s*$/i);
     body.textContent = m ? text.slice(0, m.index).trim() : text;
-    if (m) { const row = document.createElement("div"); row.className = "chips"; row.style.padding = "8px 0 0"; for (const o of m[1].split("|").map((x) => x.trim()).filter(Boolean).slice(0, 6)) { const c = document.createElement("button"); c.className = "chip"; c.textContent = o; c.onclick = () => { $("ask").value = o; send(); }; row.append(c); } bubble.append(row); }
+    if (m) { const row = document.createElement("div"); row.className = "chips"; row.dataset.notr = ""; row.style.padding = "8px 0 0"; for (const o of m[1].split("|").map((x) => x.trim()).filter(Boolean).slice(0, 6)) { const c = document.createElement("button"); c.className = "chip"; c.textContent = o; c.onclick = () => { $("ask").value = o; send(); }; row.append(c); } bubble.append(row); }
     chat.turns.push({ role: "user", content: q }, { role: "assistant", content: text });
   } catch (e) { body.textContent = (e && e.text) || ""; const n = document.createElement("div"); n.className = "note"; n.textContent = sampleErr(e); bubble.append(n); if (e && e.code === "not_granted") $("aiNote").textContent = "A IA não está liberada para este Vox."; }
   chat.busy = false; curActs = null; $("send").hidden = false; $("stop").hidden = true; setLive(false);
@@ -1607,7 +1671,7 @@ async function loadList() {
   if (!db) { el.innerHTML = '<p class="empty">Os projetos ficam salvos quando o Vox está aberto no Claude.</p>'; return; }
   try {
     const q = await db.collection("projects").orderBy("updated", "desc").limit(30).get();
-    el.innerHTML = q.docs.length ? q.docs.map((d) => { const p = d.data(); return `<button data-pid="${esc(d.id)}"><span><b>${esc(p.name || "Sem nome")}</b><br><span class="note">${esc(p.format)} · ${(p.items || []).length} itens</span></span><span class="note">${p.updated ? new Date(p.updated).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : ""}</span></button>`; }).join("") : '<p class="empty">Nenhum projeto ainda. Escolha um formato acima.</p>';
+    el.innerHTML = q.docs.length ? q.docs.map((d) => { const p = d.data(); return `<button data-pid="${esc(d.id)}"><span><b data-notr>${esc(p.name || tr("Sem nome"))}</b><br><span class="note">${esc(p.format)} · ${(p.clips || []).length} ${LANG === "en" ? "clips" : "clipes"} · ${(p.items || []).length} ${LANG === "en" ? "items" : "itens"}</span></span><span class="note">${p.updated ? new Date(p.updated).toLocaleString(LANG === "en" ? "en-US" : "pt-BR", { dateStyle: "short", timeStyle: "short" }) : ""}</span></button>`; }).join("") : '<p class="empty">Nenhum projeto ainda. Escolha um formato acima.</p>';
   } catch { el.innerHTML = '<p class="empty">Não consegui ler os projetos agora.</p>'; }
 }
 $("plist").onclick = (e) => { const b = e.target.closest("[data-pid]"); if (b) openProject(b.dataset.pid); };
