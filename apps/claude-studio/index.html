@@ -182,6 +182,7 @@ input[type=range]{width:100%;accent-color:var(--blue)}
       <div class="pane" id="p-elem" hidden></div>
       <div class="pane" id="p-text" hidden></div>
       <div class="pane" id="p-media" hidden></div>
+      <div class="pane" id="p-conn" hidden></div>
     </section>
     <section class="stage" aria-label="Prévia">
       <div class="live" id="live"><span class="dot"></span><span id="liveTxt">Claude editando…</span></div>
@@ -729,7 +730,7 @@ function tabs(host, list, onPick) {
   $(host).innerHTML = list.map(([id, label], i) => `<button role="tab" aria-selected="${i === 0}" data-p="${id}">${label}</button>`).join("");
   $(host).onclick = (e) => { const b = e.target.closest("button"); if (!b) return; for (const x of $(host).children) x.setAttribute("aria-selected", x === b); for (const [id] of list) $(id).hidden = id !== b.dataset.p; onPick?.(b.dataset.p); };
 }
-tabs("ltabs", [["p-claude", "Claude"], ["p-elem", "Elementos"], ["p-text", "Textos"], ["p-media", "Mídia"]]);
+tabs("ltabs", [["p-claude", "Claude"], ["p-elem", "Elementos"], ["p-text", "Textos"], ["p-media", "Mídia"], ["p-conn", "Conexões"]], (id) => { if (id === "p-conn") renderConn(); });
 tabs("rtabs", [["p-props", "Ajustes"], ["p-hist", "Histórico"]]);
 
 function renderElements() {
@@ -840,7 +841,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 /* ---------- media in ---------- */
-let assets = null, db = null, sample = null, downloads = null;
+let assets = null, db = null, sample = null, downloads = null, mcp = null;
 async function loadVideoFile(file) {
   if (!file || !file.type.startsWith("video/")) return toast("Escolha um arquivo de vídeo.");
   const local = URL.createObjectURL(file);
@@ -864,10 +865,10 @@ const scr = $("screen");
 scr.addEventListener("dragover", (e) => { e.preventDefault(); scr.classList.add("dragover"); });
 scr.addEventListener("dragleave", () => scr.classList.remove("dragover"));
 scr.addEventListener("drop", (e) => { e.preventDefault(); scr.classList.remove("dragover"); const f = [...e.dataTransfer.files][0]; if (!f) return; if (f.type.startsWith("video/")) loadVideoFile(f).catch(() => {}); else if (f.type.startsWith("image/")) addImageFile(f); });
-async function addImageFile(file) {
+async function addImageFile(file, who = "Você") {
   let src = URL.createObjectURL(file), assetId = null;
   if (assets && file.size < 32 * 1024 * 1024) { try { const r = await assets.upload(file); assetId = r.id; src = "/_blob/" + r.id; } catch {} }
-  opAddElement({ image: src, assetId, size: 0.5 }, "Você");
+  opAddElement({ image: src, assetId, size: 0.5 }, who);
 }
 // Paste a screenshot (Ctrl+V / Cmd+V) anywhere outside a text field: it becomes an image element.
 document.addEventListener("paste", (e) => {
@@ -925,7 +926,7 @@ REGRAS DE EDIÇÃO:
 - "Isso/esse elemento/o selecionado" = o item cujo id está em "selecionado".
 - Estilo escolhido: use apply_style; ele ajusta os textos. Siga o ritmo e o jeito do estilo (veja list_styles).
 - Elementos (só quando pedidos): prefira os elementos 3D profissionais (campo element, nome em português, ex. "troféu", "saco de dinheiro"). Use search_elements para achar o nome. Para TROCAR um elemento use update_item com element. Se não houver 3D para o assunto, desenhe um svg (viewBox 0 0 512 512, sem texto, sem scripts). Movimento contínuo: ${Object.keys(LOOPS).join(", ")}.
-- Imagens e prints: a pessoa coloca pelo painel Elementos, arrastando, ou colando (Ctrl+V) um print. Você não consegue baixar imagens da internet daqui: se ela quiser uma imagem da web, peça para ela salvar e colar/arrastar, ou ofereça desenhar um elemento.
+- Imagens e prints: a pessoa coloca pelo painel Elementos, arrastando, ou colando (Ctrl+V) um print. Do Google Drive dela você pode buscar e trazer arquivos (drive_search, drive_import) quando ela pedir. Você não consegue baixar imagens da internet daqui: se ela quiser uma imagem da web, peça para salvar e colar/arrastar, ou ofereça desenhar um elemento.
 - Textos curtos e fortes, português do Brasil. Estilos de texto: ${Object.keys(TEXT_STYLES).join(", ")}. Animações de entrada: ${Object.keys(ANIMS).join(", ")}.
 - Não cubra o rosto: prefira topo ou parte de baixo.
 - Não invente que fez algo que não fez.`;
@@ -940,6 +941,8 @@ const TOOLS = [
   { name: "search_elements", description: "Procura elementos 3D pelo assunto (português ou inglês). Retorna os nomes para usar em element; se vier vazio, desenhe um svg.", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] }, execute: (a) => ({ elementos_3d: search3d(a.query, 12).map((x) => x.n), icones_de_linha: searchIcons(a.query, 5) }) },
   { name: "list_styles", description: "Lista os estilos de vídeo (Instagram, TikTok, notícia, jurídico...) com a descrição de cada um.", execute: () => Object.entries(VSTYLES).map(([k, v]) => ({ id: k, nome: v.label, onde: v.where, como_e: v.desc, palavras_por_legenda: v.words })) },
   { name: "apply_style", description: "Aplica um estilo de vídeo ao projeto: ajusta fontes, cores e animações dos textos. Use o id de list_styles.", inputSchema: { type: "object", properties: { style: { type: "string", enum: Object.keys(VSTYLES) } }, required: ["style"] }, execute: (a) => act(() => { const st = opApplyStyle(String(a.style), "Claude"); return { estilo: st.label, legenda_palavras: st.words, ritmo: st.desc }; }, "Aplicou o estilo") },
+  { name: "drive_search", description: "Procura vídeos e imagens no Google Drive da pessoa (conector dela). Retorna id, nome e tipo. Use só quando ela pedir algo do Drive.", inputSchema: { type: "object", properties: { query: { type: "string" } } }, execute: async (a) => { if (!mcp) throw new Error("Conectores indisponíveis aqui."); try { return (await driveSearch(String(a.query || ""))).slice(0, 15).map((f) => ({ id: f.id, nome: f.name, tipo: f.mime })); } catch (e) { throw new Error(connError(e, DRIVE)); } } },
+  { name: "drive_import", description: "Traz um arquivo do Google Drive para o projeto: vídeo vira o vídeo principal; imagem entra como elemento (só com pedido da pessoa).", inputSchema: { type: "object", properties: { id: { type: "string" }, name: { type: "string" } }, required: ["id"] }, execute: async (a) => act(async () => { try { return { trouxe: await driveImport({ id: String(a.id), name: String(a.name || "arquivo") }, "Claude") }; } catch (e) { throw new Error(connError(e, DRIVE)); } }, "Trouxe do Drive") },
   { name: "get_project", description: "Lê o estado atual do projeto (itens, tempos, seleção).", execute: () => JSON.parse(projectBrief()) },
 ];
 let curActs = null;
@@ -982,12 +985,119 @@ $("exportBtn").onclick = async () => {
     S.exporting = false; pause(); $("exportBtn").textContent = "Exportar"; setLive(false);
     const blob = new Blob(chunks, { type: mime.split(";")[0] }); const ext = mime.includes("mp4") ? "mp4" : "webm";
     const name = (P.name || "vox").replace(/[^\p{L}\p{N} _-]/gu, "").trim().slice(0, 60) || "vox";
+    lastExport = { blob, filename: name + "." + ext, mime: mime.split(";")[0] }; renderConn();
     if (!downloads) { toast("Download não disponível aqui."); return; }
     try { await downloads.save({ filename: name + "." + ext, data: blob }); toast("Vídeo salvo."); } catch (e) { if (e?.code !== "declined") toast(e?.code === "too_large" ? "Arquivo grande demais para este app. Abra no navegador." : "Não deu para salvar o vídeo."); }
   };
   S.sel = null; S.exporting = true; seek(0); rec.start(500); play(); $("exportBtn").textContent = "Parar exportação"; setLive(true, "Exportando em tempo real…");
 };
 function finishExport() { if (rec && rec.state !== "inactive") rec.stop(); }
+
+/* ---------- connections: the VIEWER's own claude.ai connectors (Google Drive, Canva) ---------- */
+// Each person who opens the Vox uses their own accounts: the page calls their connectors through Claude and never sees
+// a password or token. Tool argument names are read from the connector itself (describeTool) when the person allows it,
+// because they can differ between connector versions.
+const DRIVE = "Google Drive", CANVA = "Canva";
+let lastExport = null;
+const conn = { drive: { files: [], q: "", busy: false, note: "" }, canva: { designs: [], q: "", busy: false, note: "" } };
+const schemaCache = new Map();
+async function propsOf(server, tool) {
+  const key = server + "/" + tool;
+  if (!schemaCache.has(key)) schemaCache.set(key, mcp.describeTool(server, tool).then((d) => d.inputSchema || {}).catch(() => ({})));
+  const sc = await schemaCache.get(key);
+  return { props: Object.keys(sc.properties || {}), required: sc.required || [] };
+}
+const pickProp = (props, wanted) => wanted.find((w) => props.includes(w)) || props.find((p) => wanted.some((w) => p.toLowerCase().includes(w.toLowerCase())));
+function connError(e, server) {
+  const c = e && e.code;
+  if (c === "server_not_connected" || c === "selection_required") return `Conecte o ${server} na sua conta: claude.ai → Configurações → Conectores → ${server} → Conectar. Depois volte aqui.`;
+  if (c === "needs_reauth") return `Reconecte o ${server} em claude.ai → Configurações → Conectores.`;
+  if (c === "not_in_manifest" || c === "approval_required") return `O ${server} não foi liberado para o Vox. Clique de novo e permita quando o Claude perguntar.`;
+  if (c === "response_too_large") return "Arquivo grande demais para trazer por aqui. Baixe e arraste para a prévia.";
+  if (c === "server_unavailable" || c === "upstream_error") return `O ${server} não respondeu agora. Tente de novo em instantes.`;
+  if (c === "held_export" && e.message) return e.message;
+  return (e && e.message) || "Algo deu errado.";
+}
+// Connectors answer in different shapes: find the list of files/designs in whatever came back.
+function findList(x, depth = 0) {
+  if (!x || depth > 4) return [];
+  if (Array.isArray(x)) return x.filter((v) => v && typeof v === "object");
+  if (typeof x === "object") { for (const v of Object.values(x)) { const l = findList(v, depth + 1); if (l.length) return l; } }
+  return [];
+}
+const fieldOf = (o, names) => { for (const n of names) if (o && o[n] != null && o[n] !== "") return o[n]; return ""; };
+function findBase64(result) {
+  for (const b of result.content || []) if (b.type === "image" && b.data) return { data: b.data, mime: b.mimeType };
+  let best = null;
+  const walk = (v, depth) => { if (depth > 5 || !v) return; if (typeof v === "string") { if (v.length > 200 && /^[A-Za-z0-9+/=\s]+$/.test(v.slice(0, 400)) && (!best || v.length > best.length)) best = v; return; } if (typeof v === "object") for (const x of Object.values(v)) walk(x, depth + 1); };
+  walk(result.payload ?? result.structuredContent, 0);
+  for (const b of result.content || []) if (b.type === "text") walk(b.text, 0);
+  return best ? { data: best.replace(/\s+/g, ""), mime: "" } : null;
+}
+async function driveSearch(q) {
+  const tool = q ? "search_files" : "list_recent_files";
+  const { props } = await propsOf(DRIVE, tool);
+  const input = {};
+  if (q) input[pickProp(props, ["query", "q", "search_query", "searchQuery", "text"]) || "query"] = q;
+  const res = await mcp.callTool(DRIVE, tool, input);
+  return findList(res.payload ?? res.structuredContent).map((f) => ({ id: String(fieldOf(f, ["id", "fileId", "file_id"])), name: String(fieldOf(f, ["name", "title"])), mime: String(fieldOf(f, ["mimeType", "mime_type", "type"])), size: Number(fieldOf(f, ["size", "fileSize"])) || 0, url: String(fieldOf(f, ["webViewLink", "url", "link"])) })).filter((f) => f.id);
+}
+async function driveImport(file, who = "Você") {
+  const { props } = await propsOf(DRIVE, "download_file_content");
+  const input = { [pickProp(props, ["fileId", "file_id", "id"]) || "fileId"]: file.id };
+  const res = await mcp.callTool(DRIVE, "download_file_content", input, { cache: false });
+  const b = findBase64(res); if (!b) throw new Error("O Drive não devolveu o conteúdo do arquivo.");
+  const bytes = Uint8Array.from(atob(b.data), (c) => c.charCodeAt(0));
+  const mime = b.mime || file.mime || "application/octet-stream";
+  const f = new File([bytes], file.name || "arquivo", { type: mime });
+  if (mime.startsWith("video/")) { await loadVideoFile(f); return "vídeo"; }
+  if (mime.startsWith("image/")) { await addImageFile(f, who); return "imagem"; }
+  throw new Error("Esse arquivo não é vídeo nem imagem.");
+}
+async function driveUpload(item, folderName) {
+  const all = await mcp.listTools().catch(() => ({}));
+  if (!all.fileArgs) throw new Error("Este app do Claude ainda não envia arquivos para conectores. Baixe o vídeo e envie ao Drive.");
+  const { props } = await propsOf(DRIVE, "create_file");
+  const input = {};
+  input[pickProp(props, ["name", "title", "fileName", "filename"]) || "name"] = (folderName ? folderName + " - " : "") + item.filename;
+  const mp = pickProp(props, ["mimeType", "contentMimeType", "mime_type"]); if (mp) input[mp] = item.mime;
+  input[pickProp(props, ["base64Content", "content", "data", "fileContent", "contents"]) || "content"] = { $file: { data: item.blob, name: item.filename, type: item.mime } };
+  const res = await mcp.callTool(DRIVE, "create_file", input, { cache: false });
+  return String(fieldOf(res.payload || {}, ["webViewLink", "url", "link"]));
+}
+async function canvaSearch(q) {
+  const { props } = await propsOf(CANVA, "search-designs");
+  const input = {}; if (q) input[pickProp(props, ["query", "q", "search"]) || "query"] = q;
+  const res = await mcp.callTool(CANVA, "search-designs", input);
+  return findList(res.payload ?? res.structuredContent).map((d) => ({ id: String(fieldOf(d, ["id", "design_id", "designId"])), name: String(fieldOf(d, ["title", "name"]) || "Design sem nome"), url: String(fieldOf(d, ["edit_url", "editUrl", "view_url", "url"]) || (d.urls && (d.urls.edit_url || d.urls.view_url)) || "") })).filter((d) => d.id);
+}
+function renderConn() {
+  const host = $("p-conn"); if (!host) return;
+  const off = !mcp;
+  const fileRow = (f) => `<div style="display:flex;gap:8px;align-items:center;border:1px solid var(--line);border-radius:10px;padding:8px;margin-bottom:6px"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(f.name)}">${esc(f.name)}</span>${/^(video|image)\//.test(f.mime) || !f.mime ? `<button class="btn" data-dimp="${esc(f.id)}" style="min-height:30px">Usar</button>` : `<span class="note">${esc(f.mime.split("/").pop())}</span>`}</div>`;
+  host.innerHTML = `<p class="hint">Cada pessoa usa as próprias contas. O Vox pede permissão ao Claude e nunca vê senhas.</p>
+  <h3>GOOGLE DRIVE</h3>
+  ${off ? '<p class="empty">Abra o Vox no Claude para usar seus conectores.</p>' : `<div style="display:flex;gap:6px"><input class="search" id="dq" placeholder="Procurar vídeos e imagens no Drive" value="${esc(conn.drive.q)}"><button class="btn" id="dgo">Buscar</button></div>
+  <p class="note">${esc(conn.drive.note)}</p><div id="dlist">${conn.drive.files.slice(0, 30).map(fileRow).join("")}</div>
+  <button class="btn" id="dsave" ${lastExport ? "" : "disabled"} style="margin-top:6px">Salvar o vídeo exportado no Drive</button>
+  ${lastExport ? "" : '<p class="note">Exporte o vídeo primeiro.</p>'}`}
+  <h3 style="margin-top:16px">CANVA</h3>
+  ${off ? '<p class="empty">Abra o Vox no Claude para usar seus conectores.</p>' : `<div style="display:flex;gap:6px"><input class="search" id="cq" placeholder="Procurar seus designs" value="${esc(conn.canva.q)}"><button class="btn" id="cgo">Buscar</button></div>
+  <p class="note">${esc(conn.canva.note)}</p>${conn.canva.designs.slice(0, 20).map((d) => `<div style="display:flex;gap:8px;align-items:center;border:1px solid var(--line);border-radius:10px;padding:8px;margin-bottom:6px"><span style="flex:1">${esc(d.name)}</span>${/^https:\/\//.test(d.url) ? `<a class="btn" href="${esc(d.url)}" target="_blank" rel="noopener" style="min-height:30px;text-decoration:none">Abrir no Canva</a>` : ""}</div>`).join("")}
+  <p class="note">Para usar uma arte do Canva no vídeo: no Canva, baixe ou salve no Drive como PNG, e traga pelo Drive ou arrastando para a prévia.</p>`}
+  <h3 style="margin-top:16px">MLABS</h3>
+  <p class="note">O mLabs ainda não tem conector para o Claude. Exporte o vídeo e salve no Drive (botão acima): o arquivo vai com o nome “mLabs - …”, pronto para você agendar no mLabs.</p>
+  <button class="btn" id="dmlabs" ${lastExport && !off ? "" : "disabled"}>Salvar para o mLabs (no Drive)</button>`;
+  host.onclick = async (e) => {
+    const b = e.target.closest("button"); if (!b || b.disabled) return;
+    const run = async (side, fn) => { conn[side].busy = true; b.disabled = true; try { await fn(); } catch (err) { conn[side].note = connError(err, side === "drive" ? DRIVE : CANVA); } conn[side].busy = false; renderConn(); };
+    if (b.id === "dgo") { conn.drive.q = $("dq").value.trim(); conn.drive.note = "Buscando…"; renderConn(); await run("drive", async () => { conn.drive.files = await driveSearch(conn.drive.q); conn.drive.note = conn.drive.files.length ? "" : "Nada encontrado."; }); }
+    if (b.dataset.dimp) { const f = conn.drive.files.find((x) => x.id === b.dataset.dimp); conn.drive.note = "Trazendo do Drive…"; renderConn(); await run("drive", async () => { const what = await driveImport(f); conn.drive.note = "Pronto: " + what + " no projeto."; }); }
+    if (b.id === "dsave" || b.id === "dmlabs") { conn.drive.note = "Enviando para o Drive…"; renderConn(); await run("drive", async () => { const url = await driveUpload(lastExport, b.id === "dmlabs" ? "mLabs" : ""); conn.drive.note = "Salvo no seu Drive." + (url ? " " + url : ""); }); }
+    if (b.id === "cgo") { conn.canva.q = $("cq").value.trim(); conn.canva.note = "Buscando…"; renderConn(); await run("canva", async () => { conn.canva.designs = await canvaSearch(conn.canva.q); conn.canva.note = conn.canva.designs.length ? "" : "Nada encontrado."; }); }
+  };
+  host.onkeydown = (e) => { if (e.key === "Enter" && e.target.id === "dq") $("dgo").click(); if (e.key === "Enter" && e.target.id === "cq") $("cgo").click(); };
+}
 
 /* ---------- saving (Claude db) & live viewers ---------- */
 let saveTimer = null, saving = false, dirty = false, unsub = null;
@@ -1051,7 +1161,8 @@ const hashId = (location.hash || "").replace("#", "");
 if (/^p[a-z0-9]{6,}$/.test(hashId)) openProject(hashId); else showHome(true);
 (async () => {
   const c = window.claude; if (!c) { $("status").textContent = "Só neste navegador"; return; }
-  [db, assets, sample, downloads] = await Promise.all(["db", "assets", "sample", "downloads"].map((n) => c.use(n).catch(() => null)));
+  [db, assets, sample, downloads, mcp] = await Promise.all(["db", "assets", "sample", "downloads", "mcp"].map((n) => c.use(n).catch(() => null)));
+  renderConn();
   if (!sample) { $("aiNote").textContent = "A IA não está disponível nesta visualização."; }
   if (db) { $("status").textContent = "Salvo no Claude"; if (pid) { await openProject(pid); } else loadList(); }
 })();
