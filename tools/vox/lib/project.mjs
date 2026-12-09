@@ -66,17 +66,18 @@ export function clipSegs(c) {
   if (at < c.out) out.push([at, c.out]);
   return out.filter(([s, e]) => e - s > 0.01);
 }
-export const clipLen = (c) => clipSegs(c).reduce((a, [s, e]) => a + e - s, 0);
+const spd = (c) => c.speed || 1;
+export const clipLen = (c) => clipSegs(c).reduce((a, [s, e]) => a + e - s, 0) / spd(c);
 export function layout(P) {
   const segs = [], starts = new Map(); let o = 0;
-  for (const c of P.clips) { starts.set(c.id, o); for (const [s, e] of clipSegs(c)) { segs.push({ c, s, e, o0: o }); o += e - s; } }
+  for (const c of P.clips) { starts.set(c.id, o); for (const [s, e] of clipSegs(c)) { segs.push({ c, s, e, o0: o }); o += (e - s) / spd(c); } }
   return { segs, starts, len: o };
 }
 export const outDuration = (P) => (P.clips.length ? layout(P).len : Math.max(10, ...P.items.map((i) => i.end), ...P.music.map((m) => m.start + m.len)));
 // Second `src` of clip c's file → second of the final video; null when that moment was cut.
 export function srcToOut(P, c, src) {
   const L = layout(P); let o = L.starts.get(c.id) ?? 0;
-  for (const [s, e] of clipSegs(c)) { if (src < s - 1e-6) return null; if (src <= e + 1e-6) return o + (src - s); o += e - s; }
+  for (const [s, e] of clipSegs(c)) { if (src < s - 1e-6) return null; if (src <= e + 1e-6) return o + (src - s) / spd(c); o += (e - s) / spd(c); }
   return null;
 }
 export function findClip(P, ref) {
@@ -144,7 +145,7 @@ export function cutSource(proj, a) {
 }
 function srcToOutClamp(P, c, src) {
   const L = layout(P); let o = L.starts.get(c.id) ?? 0;
-  for (const [s, e] of clipSegs(c)) { if (src <= s) return o; if (src <= e) return o + (src - s); o += e - s; }
+  for (const [s, e] of clipSegs(c)) { if (src <= s) return o; if (src <= e) return o + (src - s) / spd(c); o += (e - s) / spd(c); }
   return o;
 }
 // Removes a stretch of the final video (seconds of the output), across clips.
@@ -152,7 +153,7 @@ export function cutOutput(proj, a) {
   const P = proj.vox, lo = Math.min(num(a.start, 0), num(a.end, 0)), hi = Math.max(num(a.start, 0), num(a.end, 0));
   if (hi - lo < 0.05) throw new Error("Trecho curto demais.");
   const L = layout(P); let any = false;
-  for (const g of L.segs) { const g1 = g.o0 + (g.e - g.s), s = Math.max(lo, g.o0), e = Math.min(hi, g1); if (e - s > 0.02) { g.c.cuts.push({ id: uid(), s: r3(g.s + (s - g.o0)), e: r3(g.s + (e - g.o0)) }); any = true; } }
+  for (const g of L.segs) { const k = spd(g.c), g1 = g.o0 + (g.e - g.s) / k, s = Math.max(lo, g.o0), e = Math.min(hi, g1); if (e - s > 0.02) { g.c.cuts.push({ id: uid(), s: r3(g.s + (s - g.o0) * k), e: r3(g.s + (e - g.o0) * k) }); any = true; } }
   if (!any) throw new Error("Esse trecho está fora do vídeo.");
   shiftAfterCut(P, lo, hi);
   return { nova_duracao_s: r3(outDuration(P)) };
@@ -318,7 +319,7 @@ export function pull(proj, doc) {
   const old = proj.vox, files = new Map();
   for (const k of ["clips", "music", "broll", "items"]) for (const x of old[k] || []) if (x.file) files.set(x.id, { file: x.file, volume_db: x.volume_db });
   const keep = (x) => { const f = files.get(x.id); return f ? { ...x, ...f } : x; };
-  proj.vox = { v: 2, name: doc.name ?? old.name, format: doc.format ?? old.format, clips: doc.clips.map(keep), music: (doc.music || []).map(keep), items: (doc.items || []).map(keep), captions: doc.captions ?? null, zooms: doc.zooms || [], broll: (doc.broll || []).map(keep), bg: doc.bg ?? old.bg, style: doc.style ?? "", rev: Math.max(Number(doc.rev) || 0, old.rev || 0), by: doc.by || "voce" };
+  proj.vox = { ...doc, v: 2, name: doc.name ?? old.name, format: doc.format ?? old.format, clips: doc.clips.map(keep), music: (doc.music || []).map(keep), items: (doc.items || []).map(keep), captions: doc.captions ?? null, zooms: doc.zooms || [], broll: (doc.broll || []).map(keep), bg: doc.bg ?? old.bg, style: doc.style ?? "", rev: Math.max(Number(doc.rev) || 0, old.rev || 0), by: doc.by || "voce" };
   for (const m of proj.vox.music) if (m.volume_db === undefined && m.volume > 0) m.volume_db = r3(20 * Math.log10(m.volume));
   return { rev: proj.vox.rev, clipes: proj.vox.clips.length, itens: proj.vox.items.length };
 }
