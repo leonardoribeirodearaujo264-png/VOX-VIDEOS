@@ -51,6 +51,14 @@ if (sd) {
     const csv = readFileSync(path.join(sc, "scenes.csv"), "utf8").trim().split(/\r?\n/).slice(2).map((l) => l.split(","));
     const imgs = readdirSync(sc).filter((f) => f.endsWith(".jpg")).sort();
     scenes = csv.map((c, i) => ({ n: i + 1, start: r2(Number(c[3])), end: r2(Number(c[6])), frame: imgs[i] ? path.relative(ROOT, path.join(sc, imgs[i])) : null }));
+    // Dissolves and camera moves can hide cuts from the adaptive detector: retry with the content detector.
+    if (scenes.length <= 1 && meta.dur > 8) {
+      rmSync(sc, { recursive: true, force: true }); mkdirSync(sc, { recursive: true });
+      run(sd, ["-q", "-i", file, "-o", sc, "detect-content", "-t", "15", "list-scenes", "-f", "scenes.csv", "save-images", "-n", "1", "-H", "480"]);
+      const csv2 = readFileSync(path.join(sc, "scenes.csv"), "utf8").trim().split(/\r?\n/).slice(2).map((l) => l.split(","));
+      const imgs2 = readdirSync(sc).filter((f) => f.endsWith(".jpg")).sort();
+      if (csv2.length > 1) scenes = csv2.map((c, i) => ({ n: i + 1, start: r2(Number(c[3])), end: r2(Number(c[6])), frame: imgs2[i] ? path.relative(ROOT, path.join(sc, imgs2[i])) : null }));
+    }
   } catch (e) { log("PySceneDetect falhou: " + e.message.slice(0, 200)); }
 } else log("PySceneDetect não encontrado (rode npm run setup)");
 
@@ -90,7 +98,7 @@ writeFileSync(path.join(out, "analysis.json"), JSON.stringify(analysis, null, 1)
 const md = [
   `# Análise: ${path.basename(file)}`,
   `${meta.w}x${meta.h} · ${meta.dur.toFixed(1)} s · idioma ${tr.language} · ${tr.words.length} palavras (${analysis.words_per_minute}/min) · silêncio total ${silentTotal.toFixed(1)} s`,
-  ``, `## Fala (whisper.cpp)`, ...said.map((s) => `${s.n}. [${hms(s.start)}–${hms(s.end)}] ${s.text}`),
+  ``, `## Fala (whisper.cpp)`, ...(said.length ? said.map((s) => `${s.n}. [${hms(s.start)}–${hms(s.end)}] ${s.text}`) : ["SEM FALA: o whisper não ouviu voz (provavelmente só música). Não há legenda de fala: use textos na tela; os 'silêncios' abaixo não são pausas de fala."]),
   ``, `## Silêncios e pausas (auto-editor)`, silences.length ? silences.map((s) => `${hms(s.start)}–${hms(s.end)} (${(s.end - s.start).toFixed(1)} s)`).join(" · ") : "nenhum",
   ``, `## Trocas de cena (PySceneDetect)`, scenes.length ? scenes.map((s) => `cena ${s.n}: ${hms(s.start)}–${hms(s.end)}${s.frame ? " → " + s.frame : ""}`).join("\n") : "uma cena só",
   ``, `## Folhas de contato (olhe estas imagens: 8 quadros cada, tempo escrito no canto)`, ...sheets.map((s) => `- ${s.path} (${hms(s.from)}–${hms(s.to)})`),
