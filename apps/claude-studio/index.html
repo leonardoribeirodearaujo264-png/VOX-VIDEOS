@@ -2026,7 +2026,7 @@ async function openProject(id) {
 }
 
 // For checks and for people extending the Vox: the same tools Claude uses, callable from the console.
-window.__vox = { tools: TOOLS, project: () => JSON.parse(JSON.stringify(P)), normalize: (x) => normalizeProject(x), load: (d) => { begin(); const keep = P.clips; P = normalizeProject(d); if (!P.clips.length) P.clips = keep; commit("Projeto do agente", "Claude"); }, lastExport: () => lastExport && { name: lastExport.filename, size: lastExport.blob.size, mime: lastExport.mime } };
+window.__vox = { tools: TOOLS, project: () => JSON.parse(JSON.stringify(P)), normalize: (x) => normalizeProject(x), load: (d) => { begin(); const keep = P.clips; P = normalizeProject(d); if (!P.clips.length) P.clips = keep; commit("Projeto do agente", "Claude"); }, lastExport: () => lastExport && { name: lastExport.filename, size: lastExport.blob.size, mime: lastExport.mime }, exportBlob: () => lastExport?.blob || null };
 
 /* ---------- start ---------- */
 renderElements(); renderTexts(); renderMedia(); renderFormatSeg(); changed(); requestAnimationFrame(tick);
