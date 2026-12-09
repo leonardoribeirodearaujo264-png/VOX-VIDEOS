@@ -9,6 +9,7 @@ import {
 } from "@openreel/ui";
 import type { Track } from "@openreel/core";
 import { useT } from "@openreel/i18n/react";
+import { displayDefaultName } from "../../../i18n/default-names";
 import {
   patchLabel,
   resolveSourceChannelGroups,
@@ -287,7 +288,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = React.memo(function Track
                 className="workspace-track-name block truncate cursor-grab active:cursor-grabbing"
                 onDoubleClick={startRename}
               >
-                {track.name || trackInfo.label}
+                {track.name ? displayDefaultName(track.name, t) : trackInfo.label}
               </span>
             )}
             {(outputBus || sendCount > 0) && (

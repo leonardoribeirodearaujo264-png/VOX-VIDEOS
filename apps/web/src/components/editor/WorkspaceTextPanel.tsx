@@ -33,6 +33,16 @@ import {
   type LowerThirdPresetId,
 } from "../../services/lower-third-presets";
 import { useT } from "@openreel/i18n/react";
+import { languageStore } from "@openreel/i18n";
+
+// Mirrors WHISPER_LANGUAGES in ./inspector/useAutoCaptions without loading that module with the panel.
+const CAPTION_LANGUAGE_CODES = new Set(["en", "fr", "de", "es", "it", "pt", "hi", "ja", "ko", "zh", "ru", "tr", "pl", "vi"]);
+
+/** Auto-captions start in the language the editor is shown in (Portuguese for pt-BR), English otherwise. */
+function defaultCaptionLanguage(): string {
+  const base = languageStore.getLocale().split("-")[0];
+  return CAPTION_LANGUAGE_CODES.has(base) ? base : "en";
+}
 import { translateNow } from "@openreel/i18n/translate";
 
 const TranscriptPanel = lazy(() => import("./TranscriptPanel").then((m) => ({ default: m.TranscriptPanel })));
@@ -100,7 +110,7 @@ export function WorkspaceTextPanel({
   const mobileCaptionsOpen = useEditorWorkspaceStore(s => s.mobileCaptionsOpen);
   const [captionMounted, setCaptionMounted] = useState(tab === "captions" || mobileCaptionsOpen);
   useEffect(() => { if (tab === "captions" || mobileCaptionsOpen) setCaptionMounted(true); }, [tab, mobileCaptionsOpen]);
-  const [language, setLanguage] = useState("en");
+  const [language, setLanguage] = useState(defaultCaptionLanguage);
   const [captionStyle, setCaptionStyle] = useState("pop-words");
   const [addingLowerThird, setAddingLowerThird] = useState(false);
   const projectId = useProjectStore((s) => s.project.id);
@@ -177,7 +187,7 @@ export function WorkspaceTextPanel({
                 <span className="workspace-add-text-shortcut" aria-hidden="true">T</span>
               </Button>
               <div className="workspace-library-label">
-                <span>TITLES</span>
+                <span>{t("Titles").toLocaleUpperCase()}</span>
                 <Button variant="ghost" onClick={() => setShowAll(!showAll)}>
                   {showAll ? t("Show less") : t("See all")}
                 </Button>
@@ -202,7 +212,7 @@ export function WorkspaceTextPanel({
                 ))}
               </div>
               <div className="workspace-library-label">
-                <span>LOWER THIRDS</span>
+                <span>{t("Lower thirds").toLocaleUpperCase()}</span>
               </div>
               <div className="workspace-title-grid">
                 {LOWER_THIRD_PRESETS.map((preset) => (

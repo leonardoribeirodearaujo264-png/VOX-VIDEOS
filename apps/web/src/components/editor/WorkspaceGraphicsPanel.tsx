@@ -324,7 +324,7 @@ export function WorkspaceGraphicsPanel({
             <>
               {tab === "shapes" && (
                 <>
-                  <h3>SHAPES</h3>
+                  <h3>{t("Shapes").toLocaleUpperCase()}</h3>
                   <div className="workspace-shape-grid workspace-primary-shape-grid">
                     {shapes.map(
                       (shape) => (

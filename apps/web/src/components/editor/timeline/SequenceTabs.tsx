@@ -23,6 +23,7 @@ import {
 import { Copy, Edit3, Layers, Plus, Trash2, X } from "@/icons/lucide-compat";
 import { ensureSequences, type Sequence } from "@openreel/core";
 import { useT } from "@openreel/i18n/react";
+import { displayDefaultName } from "../../../i18n/default-names";
 import { useProjectStore } from "../../../stores/project-store";
 import { useUIStore } from "../../../stores/ui-store";
 import {
@@ -236,7 +237,7 @@ export const SequenceTabs: React.FC = React.memo(function SequenceTabs() {
                 {renamingId === sequence.id ? (
                   <SequenceNameEditor sequence={sequence} onDone={() => setRenamingId(null)} />
                 ) : (
-                  <span className="min-w-0 truncate" title={sequence.name} data-testid="sequence-tab-name">{sequence.name}</span>
+                  <span className="min-w-0 truncate" title={sequence.name} data-testid="sequence-tab-name">{displayDefaultName(sequence.name, t)}</span>
                 )}
                 {tabs.length > 1 && (
                   <button

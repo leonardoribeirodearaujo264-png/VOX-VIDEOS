@@ -70,7 +70,8 @@
     "kbps",
     "Mbps",
     "dB",
-    "N/A"
+    "N/A",
+    "Vox"
   ],
   "patterns": [
     "^\\d",
