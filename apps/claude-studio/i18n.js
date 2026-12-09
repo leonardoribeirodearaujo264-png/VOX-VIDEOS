@@ -119,7 +119,9 @@ window.VOX_I18N = {
     "YouTube Shorts / Reels": "YouTube Shorts / Reels", "Aplicar": "Apply",
     "Fade": "Fade", "fade": "fade", "deslizar": "slide", "zoom": "zoom", "cortina": "wipe", "Deslizar": "Slide", "Cortina": "Wipe", "Baixo": "Bottom", "Cima": "Top", "Direita": "Right", "Esquerda": "Left", "FOTO": "PHOTO", "Sem cor": "No color",
     "Depois →": "Later →", "← Antes": "← Earlier", "Enquadramento": "Framing", "Preencher": "Fill", "RECORTAR": "CROP", "Buscando…": "Searching…", "Salvo no seu Drive.": "Saved to your Drive.",
-    "Abrir no Canva": "Open in Canva", "Buscar": "Search", "Usar": "Use", "Modelo 3D": "3D model", "Sem nome": "Untitled", "Não consegui ler os projetos agora.": "Couldn't read the projects right now.",
+    "Abrir no Canva": "Open in Canva", "Buscar": "Search", "Usar": "Use", "Modelo 3D": "3D model", "modelo 3D": "3D model", "MODELOS 3D (.GLB)": "3D MODELS (.GLB)", "Colocar modelo 3D (.glb)": "Add 3D model (.glb)", "Virar em 3D (°)": "Turn in 3D (°)",
+    "Gira em 3D de verdade no vídeo. Modelos grátis: Poly Pizza, Kenney e Sketchfab (veja a licença; CC-BY pede crédito).": "Turns in real 3D in the video. Free models: Poly Pizza, Kenney and Sketchfab (check the license; CC-BY requires credit).",
+    "Escolha um modelo 3D .glb.": "Choose a .glb 3D model.", "Esse arquivo não é um .glb válido.": "That file isn't a valid .glb.", "Não consegui abrir esse modelo 3D.": "Couldn't open that 3D model.", "Este navegador está sem 3D (WebGL). Ative a aceleração de hardware ou use o Chrome.": "This browser has no 3D (WebGL). Turn on hardware acceleration or use Chrome.", "Sem nome": "Untitled", "Não consegui ler os projetos agora.": "Couldn't read the projects right now.",
   },
   // Patterns: "$1" etc. are filled with the captured text (translated when it is itself a known string).
   re: [
@@ -133,7 +135,7 @@ window.VOX_I18N = {
     [/^Enviando (.+)…$/, "Uploading $1…"], [/^Não consegui guardar (.+) no Claude: ele fica só nesta sessão\.$/, "Couldn't store $1 in Claude: it stays in this session only."],
     [/^(.+) tem mais de 32 MB: dá para editar agora, mas não fica salvo no Claude\.$/, "$1 is over 32 MB: you can edit it now, but it won't be saved in Claude."],
     [/^Não consegui ler a duração de (.+)\.$/, "Couldn't read the length of $1."],
-    [/^Exportando (.+) · parar$/, "Exporting $1 · stop"], [/^Exportando (.+)$/, "Exporting $1"], [/^ícone (.+)$/, "icon $1"], [/^Ícone (.+)$/, "Icon $1"],
+    [/^Exportando (.+) · parar$/, "Exporting $1 · stop"], [/^Exportando (.+)$/, "Exporting $1"], [/^modelo 3D (.+)$/, "3D model $1"], [/^ícone (.+)$/, "icon $1"], [/^Ícone (.+)$/, "Icon $1"],
     [/^Pronto: (.+)$/, "Done: $1"], [/^◆ (.+)$/, "◆ $1"], [/^entra com (.+)$/, "$1 in"], [/^(.+)…$/, "$1…"], [/^(.+) ·$/, "$1 ·"], [/^Fundo (#\w+)$/, "Background $1"], [/^(\d+) clipes?$/, "$1 clips"], [/^(\d+) músicas?$/, "$1 songs"], [/^(\d+) textos e elementos$/, "$1 texts and elements"],
     [/^volume (\d+%)$/, "volume $1"], [/^Nenhum ícone para “(.+)”$/, "No icon for “$1”"], [/^Nenhum elemento 3D para “(.+)”.*$/, "No 3D element for “$1”"],
     [/^Não existe a música (.+?)\..*$/, "There's no music $1."], [/^Não existe o clipe (.+?)\..*$/, "There's no clip $1."], [/^Estilo desconhecido: (.+)$/, "Unknown style: $1"],
