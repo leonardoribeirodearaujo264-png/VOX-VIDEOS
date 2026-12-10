@@ -1,3 +1,44 @@
+# Vox Studio
+
+Editor de vídeo para Reels, TikTok e Shorts em que **o Claude edita com você**, ao vivo.
+**Sem licença, sem chave de acesso e sem chave da API:** usa a sua assinatura do Claude.
+
+## Abrir o Vox
+
+**No Claude (completo: chat do Claude editando, projetos salvos, Drive e Canva):**
+https://claude.ai/artifact/1zGzFahDLmVudSeysLYeNt
+
+**No seu computador (Windows, Mac ou Linux), em http://localhost:8000:**
+
+```bash
+git clone https://github.com/leonardoribeirodearaujo264-png/VOX-VIDEOS.git
+cd VOX-VIDEOS
+npm run studio
+```
+
+Precisa só do Node.js 22 ou mais novo. No localhost você edita, vê a prévia e exporta;
+o chat do Claude e os projetos salvos funcionam quando o Vox está aberto no Claude.
+
+## Agentes de edição (Claude Code)
+
+```bash
+npm run setup     # FFmpeg, whisper.cpp, PySceneDetect, auto-editor, yt-dlp
+```
+
+Depois abra o Claude Code nesta pasta e mande um vídeo dizendo "edita pra viralizar".
+Fluxo e regras em `CLAUDE.md`; skills em `.claude/skills`; agentes em `.claude/agents`.
+
+## Onde está cada coisa
+
+- `apps/claude-studio/` — o Vox Studio (um único `index.html`).
+- `tools/vox/` — ferramentas dos agentes (servidor MCP, análise, legendas, mídia).
+- `legado/vox-1.2.9/` — o Vox antigo para Windows (com licença), guardado só como histórico. **Não use.**
+- `docs/vox/` — decisões e documentação.
+
+O restante deste repositório veio do OpenReel (MIT), usado como base de estudo; o README original segue abaixo.
+
+---
+
 # OpenReel Video
 
 **[English](README.md) | [简体中文](README.zh-CN.md)**

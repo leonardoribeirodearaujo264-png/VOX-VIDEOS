@@ -26,7 +26,8 @@
     "prs": "gh pr list --label needs-claude-review",
     "build:artifact": "pnpm build:wasm && node scripts/build-artifact.mjs",
     "setup": "node tools/vox/setup.mjs",
-    "vox": "node tools/vox/vox.mjs"
+    "vox": "node tools/vox/vox.mjs",
+    "studio": "node tools/vox/studio.mjs"
   },
   "keywords": [
     "video-editor",
